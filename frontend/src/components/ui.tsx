@@ -1,0 +1,311 @@
+"use client";
+
+import type { ButtonHTMLAttributes, ReactNode } from "react";
+import { TriBar } from "./brand";
+
+export function cx(...parts: (string | false | null | undefined)[]) {
+  return parts.filter(Boolean).join(" ");
+}
+
+type Variant = "primary" | "secondary" | "danger" | "ghost" | "success";
+
+const variants: Record<Variant, string> = {
+  primary: "bg-brand-700 text-white hover:bg-brand-800 focus-visible:ring-brand-400 disabled:bg-brand-700/45",
+  secondary: "bg-white text-brand-800 ring-1 ring-inset ring-slate-300 hover:bg-brand-50 hover:ring-brand-300 disabled:text-slate-400 disabled:hover:bg-white",
+  danger: "bg-cube-red text-white hover:bg-cube-red-dark focus-visible:ring-cube-red/50 disabled:bg-cube-red/45",
+  success: "bg-cube-green text-white hover:bg-cube-green-dark focus-visible:ring-cube-green/50 disabled:bg-cube-green/45",
+  ghost: "text-slate-600 hover:bg-slate-100 hover:text-brand-800 disabled:text-slate-400",
+};
+
+export function Button({
+  variant = "primary",
+  loading,
+  className,
+  children,
+  ...props
+}: ButtonHTMLAttributes<HTMLButtonElement> & { variant?: Variant; loading?: boolean }) {
+  return (
+    <button
+      {...props}
+      disabled={props.disabled || loading}
+      className={cx(
+        "inline-flex items-center justify-center gap-2 rounded-lg px-4 py-2 text-sm font-semibold shadow-sm transition focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-1 active:translate-y-px disabled:cursor-not-allowed disabled:active:translate-y-0",
+        variants[variant],
+        className,
+      )}
+    >
+      {loading && <Spinner className="h-4 w-4" />}
+      {children}
+    </button>
+  );
+}
+
+export function Spinner({ className }: { className?: string }) {
+  return (
+    <svg className={cx("animate-spin", className || "h-5 w-5")} viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
+      <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v4a4 4 0 00-4 4H4z" />
+    </svg>
+  );
+}
+
+export function Card({
+  title,
+  description,
+  actions,
+  children,
+  className,
+}: {
+  title?: ReactNode;
+  description?: ReactNode;
+  actions?: ReactNode;
+  children?: ReactNode;
+  className?: string;
+}) {
+  return (
+    <section className={cx("rounded-2xl border border-slate-200/80 bg-white shadow-card", className)}>
+      {(title || actions) && (
+        <header className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-100 px-5 py-4">
+          <div className="min-w-0">
+            {title && <h2 className="text-[15px] font-semibold text-brand-900">{title}</h2>}
+            {description && <p className="mt-0.5 text-sm text-slate-500">{description}</p>}
+          </div>
+          {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
+        </header>
+      )}
+      <div className="p-5">{children}</div>
+    </section>
+  );
+}
+
+type Tone = "info" | "success" | "warning" | "error";
+
+const tones: Record<Tone, string> = {
+  info: "border-brand-100 border-l-brand-500 bg-brand-50 text-brand-900",
+  success: "border-cube-green/25 border-l-cube-green bg-cube-green-light text-[#14532d]",
+  warning: "border-cube-yellow/40 border-l-cube-yellow bg-cube-yellow-light text-[#713f12]",
+  error: "border-cube-red/25 border-l-cube-red bg-cube-red-light text-[#7f1d1d]",
+};
+
+export function Alert({
+  tone = "info",
+  title,
+  children,
+  onClose,
+}: {
+  tone?: Tone;
+  title?: ReactNode;
+  children?: ReactNode;
+  onClose?: () => void;
+}) {
+  return (
+    <div role={tone === "error" ? "alert" : "status"} className={cx("flex gap-3 rounded-lg border border-l-4 px-4 py-3 text-sm", tones[tone])}>
+      <div className="min-w-0 flex-1">
+        {title && <p className="font-semibold">{title}</p>}
+        {children && <div className={cx(title ? "mt-1" : "", "break-words")}>{children}</div>}
+      </div>
+      {onClose && (
+        <button onClick={onClose} className="shrink-0 opacity-60 hover:opacity-100" aria-label="Dismiss">
+          ✕
+        </button>
+      )}
+    </div>
+  );
+}
+
+const statusColors: Record<string, string> = {
+  QUALIFIED: "bg-emerald-50 text-emerald-700 ring-emerald-600/20",
+  READY: "bg-emerald-50 text-emerald-700 ring-emerald-600/20",
+  REVIEW: "bg-amber-50 text-amber-700 ring-amber-600/20",
+  REJECTED: "bg-rose-50 text-rose-700 ring-rose-600/20",
+  NEW: "bg-slate-50 text-slate-600 ring-slate-500/20",
+  SENT: "bg-indigo-50 text-indigo-700 ring-indigo-600/20",
+  VALID: "bg-emerald-50 text-emerald-700 ring-emerald-600/20",
+  VERIFIED: "bg-emerald-50 text-emerald-700 ring-emerald-600/20",
+  INVALID: "bg-rose-50 text-rose-700 ring-rose-600/20",
+  UNKNOWN: "bg-slate-50 text-slate-600 ring-slate-500/20",
+  "DRY RUN": "bg-sky-50 text-sky-700 ring-sky-600/20",
+  ELIGIBLE: "bg-emerald-50 text-emerald-700 ring-emerald-600/20",
+  "NOT ELIGIBLE": "bg-slate-50 text-slate-600 ring-slate-500/20",
+  succeeded: "bg-emerald-50 text-emerald-700 ring-emerald-600/20",
+  running: "bg-sky-50 text-sky-700 ring-sky-600/20",
+  queued: "bg-slate-50 text-slate-600 ring-slate-500/20",
+  failed: "bg-rose-50 text-rose-700 ring-rose-600/20",
+  // Draft states
+  DRAFT: "bg-slate-50 text-slate-600 ring-slate-500/20",
+  AWAITING_REVIEW: "bg-amber-50 text-amber-700 ring-amber-600/20",
+  APPROVED: "bg-emerald-50 text-emerald-700 ring-emerald-600/20",
+  SENDING: "bg-sky-50 text-sky-700 ring-sky-600/20",
+  FAILED: "bg-rose-50 text-rose-700 ring-rose-600/20",
+  CANCELLED: "bg-slate-100 text-slate-500 ring-slate-500/20",
+  // Contact / account states
+  "NEW CONTACT": "bg-sky-50 text-sky-700 ring-sky-600/20",
+  "PREVIOUSLY CONTACTED": "bg-amber-50 text-amber-700 ring-amber-600/20",
+  "NEW ACCOUNT": "bg-violet-50 text-violet-700 ring-violet-600/20",
+  "EXISTING ACCOUNT": "bg-slate-50 text-slate-600 ring-slate-500/20",
+  ready: "bg-emerald-50 text-emerald-700 ring-emerald-600/20",
+  untested: "bg-amber-50 text-amber-700 ring-amber-600/20",
+  error: "bg-rose-50 text-rose-700 ring-rose-600/20",
+  cooldown: "bg-amber-50 text-amber-700 ring-amber-600/20",
+  limit_reached: "bg-amber-50 text-amber-700 ring-amber-600/20",
+  inactive: "bg-slate-100 text-slate-500 ring-slate-500/20",
+  // Prospect fit
+  customer: "bg-emerald-50 text-emerald-700 ring-emerald-600/20",
+  partner: "bg-sky-50 text-sky-700 ring-sky-600/20",
+  competitor: "bg-rose-50 text-rose-700 ring-rose-600/20",
+  uncertain: "bg-slate-50 text-slate-600 ring-slate-500/20",
+};
+
+export function Badge({ value, title }: { value: string | null | undefined; title?: string }) {
+  const v = value || "—";
+  const key = v.startsWith("FAILED") ? "REJECTED" : v;
+  return (
+    <span
+      title={title}
+      className={cx(
+        "inline-flex max-w-[16rem] items-center truncate rounded-md px-2 py-0.5 text-xs font-medium ring-1 ring-inset",
+        statusColors[key] || "bg-slate-50 text-slate-600 ring-slate-500/20",
+      )}
+    >
+      {v}
+    </span>
+  );
+}
+
+export function ScoreBar({ score }: { score: number | null | undefined }) {
+  const s = Math.max(0, Math.min(100, Number(score || 0)));
+  const color = s >= 80 ? "bg-cube-green" : s >= 40 ? "bg-cube-yellow" : "bg-cube-red";
+  return (
+    <div className="flex items-center gap-2">
+      <span className="w-7 text-right tabular-nums text-sm font-medium text-slate-700">{s}</span>
+      <div className="h-1.5 w-16 rounded-full bg-slate-100">
+        <div className={cx("h-1.5 rounded-full", color)} style={{ width: `${s}%` }} />
+      </div>
+    </div>
+  );
+}
+
+export function ProgressBar({ current, total }: { current: number; total: number }) {
+  const pct = total > 0 ? Math.round((current / total) * 100) : 0;
+  return (
+    <div className="h-2 w-full overflow-hidden rounded-full bg-slate-100" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100}>
+      <div
+        className={cx("h-2 rounded-full bg-gradient-to-r from-cube-green to-cube-yellow transition-all", total === 0 && "w-1/3 animate-pulse")}
+        style={total > 0 ? { width: `${pct}%` } : undefined}
+      />
+    </div>
+  );
+}
+
+export function Metric({
+  label,
+  value,
+  hint,
+  tone,
+  accentColor,
+}: {
+  label: string;
+  value: ReactNode;
+  hint?: string;
+  tone?: "default" | "good" | "warn" | "bad";
+  /** Tailwind bg class for the top accent strip when tone is default. */
+  accentColor?: string;
+}) {
+  const toneCls =
+    tone === "good" ? "text-cube-green-dark" : tone === "warn" ? "text-cube-yellow-dark" : tone === "bad" ? "text-cube-red" : "text-brand-900";
+  const accent =
+    tone === "good" ? "bg-cube-green" : tone === "warn" ? "bg-cube-yellow" : tone === "bad" ? "bg-cube-red" : accentColor || "bg-brand-600";
+  return (
+    <div className="relative overflow-hidden rounded-xl border border-slate-200/80 bg-white px-4 py-3 shadow-card">
+      <span className={cx("absolute inset-x-0 top-0 h-1", accent)} aria-hidden="true" />
+      <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">{label}</p>
+      <p className={cx("mt-1 text-2xl font-semibold tabular-nums", toneCls)}>{value}</p>
+      {hint && <p className="mt-0.5 text-xs leading-snug text-slate-400">{hint}</p>}
+    </div>
+  );
+}
+
+export function Field({ label, hint, children, htmlFor }: { label: string; hint?: ReactNode; children: ReactNode; htmlFor?: string }) {
+  return (
+    <div>
+      <label htmlFor={htmlFor} className="mb-1 block text-sm font-medium text-brand-900">
+        {label}
+      </label>
+      {children}
+      {hint && <p className="mt-1 text-xs text-slate-500">{hint}</p>}
+    </div>
+  );
+}
+
+export const inputCls =
+  "block w-full rounded-lg border-0 bg-white px-3 py-2 text-sm text-slate-900 shadow-sm ring-1 ring-inset ring-slate-300 transition placeholder:text-slate-400 hover:ring-slate-400 focus:outline-none focus:ring-2 focus:ring-inset focus:ring-brand-500 disabled:bg-slate-50 disabled:text-slate-400";
+
+export function Toggle({ checked, onChange, label, id }: { checked: boolean; onChange: (v: boolean) => void; label: ReactNode; id?: string }) {
+  return (
+    <label htmlFor={id} className="flex cursor-pointer select-none items-center gap-3">
+      <button
+        id={id}
+        type="button"
+        role="switch"
+        aria-checked={checked}
+        onClick={() => onChange(!checked)}
+        className={cx("relative inline-flex h-6 w-11 shrink-0 rounded-full transition", checked ? "bg-cube-green" : "bg-slate-300")}
+      >
+        <span className={cx("absolute top-0.5 h-5 w-5 rounded-full bg-white shadow transition", checked ? "left-[22px]" : "left-0.5")} />
+      </button>
+      <span className="text-sm font-medium text-brand-900">{label}</span>
+    </label>
+  );
+}
+
+export function PageHeader({ title, description, actions }: { title: string; description?: ReactNode; actions?: ReactNode }) {
+  return (
+    <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
+      <div>
+        <TriBar className="mb-3 w-14" />
+        <h1 className="text-[26px] font-semibold tracking-tight text-brand-900">{title}</h1>
+        {description && <p className="mt-1 max-w-3xl text-sm text-slate-500">{description}</p>}
+      </div>
+      {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
+    </div>
+  );
+}
+
+export function Modal({
+  open,
+  title,
+  children,
+  onClose,
+  footer,
+  size = "md",
+}: {
+  open: boolean;
+  title: string;
+  children: ReactNode;
+  onClose: () => void;
+  footer?: ReactNode;
+  size?: "md" | "xl";
+}) {
+  if (!open) return null;
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-brand-950/50 p-4 backdrop-blur-[2px]" onClick={onClose}>
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label={title}
+        className={cx(
+          "flex max-h-[92vh] w-full flex-col overflow-hidden rounded-2xl bg-white shadow-lift",
+          size === "xl" ? "max-w-6xl" : "max-w-lg",
+        )}
+        onClick={(e) => e.stopPropagation()}
+      >
+        <TriBar className="rounded-none" />
+        <div className="border-b border-slate-100 px-5 py-4">
+          <h3 className="text-base font-semibold text-brand-900">{title}</h3>
+        </div>
+        <div className="min-h-0 overflow-y-auto px-5 py-4 text-sm text-slate-700">{children}</div>
+        {footer && <div className="flex justify-end gap-2 border-t border-slate-100 bg-slate-50/70 px-5 py-3">{footer}</div>}
+      </div>
+    </div>
+  );
+}

@@ -1,0 +1,152 @@
+"""
+Settings edited on the Settings page (stored in the app_settings table).
+
+.env stays the source of secrets and of the starting values. A value
+saved on the Settings page overrides the .env default; saving an empty
+value for a sender-identity field goes back to the .env value.
+"""
+
+import re
+
+from ai.recipient_strategy import RECIPIENT_TYPE_KEYS
+from config.settings import settings
+from database import outreach_db
+
+DEFAULT_OPT_OUT = (
+    "If you'd prefer not to receive emails from us, just reply \"unsubscribe\" "
+    "and we won't contact you again."
+)
+
+# key: (default, validator)
+_EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+
+
+def _str(max_len):
+    def v(x):
+        x = "" if x is None else str(x).strip()
+        if len(x) > max_len:
+            raise ValueError(f"must be at most {max_len} characters")
+        return x
+    return v
+
+
+def _int(lo, hi):
+    def v(x):
+        try:
+            x = int(x)
+        except (TypeError, ValueError):
+            raise ValueError("must be a whole number")
+        if not lo <= x <= hi:
+            raise ValueError(f"must be between {lo} and {hi}")
+        return x
+    return v
+
+
+def _bool(x):
+    if isinstance(x, bool):
+        return x
+    if str(x).lower() in {"1", "true", "yes", "on"}:
+        return True
+    if str(x).lower() in {"0", "false", "no", "off"}:
+        return False
+    raise ValueError("must be true or false")
+
+
+def _recipient_default(x):
+    x = str(x or "").strip().lower()
+    if x != "auto" and x not in RECIPIENT_TYPE_KEYS:
+        raise ValueError(f"must be auto or one of {', '.join(RECIPIENT_TYPE_KEYS)}")
+    return x
+
+
+def _email_list(x):
+    if isinstance(x, str):
+        x = re.split(r"[\s,;]+", x)
+    out = []
+    for e in x or []:
+        e = str(e).strip().lower()
+        if not e:
+            continue
+        if not _EMAIL_RE.match(e):
+            raise ValueError(f'"{e}" is not a valid email address')
+        if e not in out:
+            out.append(e)
+    if len(out) > 20:
+        raise ValueError("at most 20 addresses")
+    return out
+
+
+SCHEMA = {
+    # Sender identity used in the AI prompt and signature ("" = use .env)
+    "sender_name": ("", _str(100)),
+    "sender_title": ("", _str(100)),
+    "sender_company": ("", _str(120)),
+    "sender_website": ("", _str(200)),
+    "sender_email": ("", _str(200)),
+    # Compliance footer added to every sent email
+    "company_postal_address": ("", _str(300)),
+    "include_opt_out_line": (True, _bool),
+    "opt_out_text": (DEFAULT_OPT_OUT, _str(400)),
+    # AI generation
+    "default_recipient_type": ("auto", _recipient_default),
+    "ai_extra_instructions": ("", _str(1500)),
+    "ai_max_words": (170, _int(60, 400)),
+    # Sending
+    "default_dry_run": (None, _bool),
+    "max_emails_per_run": (None, _int(1, 10)),
+    "block_previously_contacted": (True, _bool),
+    # Warm-up / test emails may only go to these (your own) addresses
+    "warmup_test_recipients": ([], _email_list),
+}
+
+
+def get_all():
+    """Effective settings: saved values over defaults over .env."""
+    saved = outreach_db.read_settings()
+    out = {}
+    for key, (default, _) in SCHEMA.items():
+        out[key] = saved.get(key, default)
+    if out["default_dry_run"] is None:
+        out["default_dry_run"] = settings.dry_run
+    if out["max_emails_per_run"] is None:
+        out["max_emails_per_run"] = min(settings.max_emails_per_run, 10)
+    return out
+
+
+def update(patch):
+    """Validate and save. Raises ValueError("field: message")."""
+    clean = {}
+    for key, value in (patch or {}).items():
+        if key not in SCHEMA:
+            raise ValueError(f"{key}: unknown setting")
+        try:
+            clean[key] = SCHEMA[key][1](value)
+        except ValueError as e:
+            raise ValueError(f"{key}: {e}")
+    if clean.get("sender_email") and not _EMAIL_RE.match(clean["sender_email"]):
+        raise ValueError("sender_email: not a valid email address")
+    outreach_db.write_settings(clean)
+    return get_all()
+
+
+def identity():
+    """Sender identity for prompts and signatures."""
+    s = get_all()
+    return {
+        "name": s["sender_name"] or settings.sender_name,
+        "title": s["sender_title"] or settings.sender_title,
+        "company": s["sender_company"] or settings.sender_company,
+        "website": s["sender_website"] or settings.sender_website,
+        "email": s["sender_email"] or settings.sender_email,
+    }
+
+
+def compliance_footer():
+    """Opt-out line + postal address appended to every real email."""
+    s = get_all()
+    parts = []
+    if s["company_postal_address"]:
+        parts.append(s["company_postal_address"])
+    if s["include_opt_out_line"] and s["opt_out_text"]:
+        parts.append(s["opt_out_text"])
+    return ("\n\n--\n" + "\n".join(parts)) if parts else ""

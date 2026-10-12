@@ -1,0 +1,32 @@
+# Secrets and environment files
+.env
+.env.*
+!.env.example
+!.env.template
+
+# Python
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Node.js / Next.js
+node_modules/
+.next/
+out/
+dist/
+build/
+
+# Local databases and generated data
+*.db
+*.sqlite
+*.sqlite3
+
+# Generated exports
+backend/exports/*
+!backend/exports/.gitkeep
+
+# Local operating system files
+.DS_Store
+Thumbs.db

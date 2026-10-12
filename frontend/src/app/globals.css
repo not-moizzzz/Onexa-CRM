@@ -1,0 +1,26 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  color-scheme: light;
+}
+
+/* Plain CSS (not @apply) so this file never depends on the Tailwind theme. */
+body {
+  background-color: #f4f6fa;
+  color: #0f172a;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+::selection {
+  background-color: rgba(246, 197, 27, 0.4); /* cube yellow */
+  color: #0d2440; /* brand navy */
+}
+
+/* Thin, quiet scrollbars inside tables and panels */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: #c4cfdd transparent;
+}

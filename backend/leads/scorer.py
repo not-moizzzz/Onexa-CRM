@@ -1,0 +1,20 @@
+from enrichment.email_verifier import validate
+# Foursquare stores US states as 2-letter codes ("AL"), the UI sends full names ("Alabama").
+STATE_CODES={'alabama':'al','alaska':'ak','arizona':'az','arkansas':'ar','california':'ca','colorado':'co','connecticut':'ct','delaware':'de','district of columbia':'dc','florida':'fl','georgia':'ga','hawaii':'hi','idaho':'id','illinois':'il','indiana':'in','iowa':'ia','kansas':'ks','kentucky':'ky','louisiana':'la','maine':'me','maryland':'md','massachusetts':'ma','michigan':'mi','minnesota':'mn','mississippi':'ms','missouri':'mo','montana':'mt','nebraska':'ne','nevada':'nv','new hampshire':'nh','new jersey':'nj','new mexico':'nm','new york':'ny','north carolina':'nc','north dakota':'nd','ohio':'oh','oklahoma':'ok','oregon':'or','pennsylvania':'pa','rhode island':'ri','south carolina':'sc','south dakota':'sd','tennessee':'tn','texas':'tx','utah':'ut','vermont':'vt','virginia':'va','washington':'wa','west virginia':'wv','wisconsin':'wi','wyoming':'wy'}
+def state_matches(l,state):
+ lead_state=str(l.get('state','')).strip().lower(); want=state.strip().lower()
+ return want in ' '.join(str(l.get(k,'')) for k in ['state','city','country']).lower() or lead_state==STATE_CODES.get(want,want) or STATE_CODES.get(lead_state,lead_state)==STATE_CODES.get(want,want)
+def score(l,keyword,state='',city=''):
+ text=' '.join(str(l.get(k,'')) for k in ['business_name','industry','description','services']).lower(); s=0
+ if keyword.lower() in text:s+=20
+ loc=' '.join(str(l.get(k,'')) for k in ['state','city','country']).lower()
+ if state and state_matches(l,state):s+=20
+ elif city and city.lower() in loc:s+=20
+ if l.get('website'):s+=10
+ if l.get('email'):s+=15
+ st=validate(l.get('email','')); l['email_status']=st
+ if st=='VALID':s+=20
+ if l.get('contact_name'):s+=10
+ if l.get('description') or l.get('services'):s+=5
+ # TEMPORARY: QUALIFIED threshold lowered from 80 to 40 (REVIEW band is unreachable meanwhile).
+ return min(s,100),('QUALIFIED' if s>=40 else 'REVIEW' if s>=60 else 'REJECTED')

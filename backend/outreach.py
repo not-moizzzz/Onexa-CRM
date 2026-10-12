@@ -1,0 +1,589 @@
+"""
+Review-before-send workflow.
+
+    eligible lead --generate--> AWAITING_REVIEW --approve--> APPROVED --send--> SENT
+                                  |  ^   edit / regenerate        |               \\-> FAILED
+                                  v  |                            v
+                               CANCELLED  <------ cancel ------  (edit returns it to AWAITING_REVIEW)
+
+* Nothing is sent without an approved draft.
+* The generated version (generated_subject / generated_body) is kept next
+  to the edited version (subject / body). Editing a draft never changes
+  the proposals or the email template.
+* Before every send the draft is re-checked (suppression list, previous
+  contact, sending account limits) and atomically claimed (APPROVED ->
+  SENDING) so it can never be sent twice.
+* A draft is marked SENT only after the SMTP server accepted the message.
+"""
+
+import json
+import time
+import traceback
+from typing import Callable, Optional
+
+from ai import recipient_strategy
+from ai.email_generator import generate_email, recipient_name, template_email
+from ai.gemini_client import GeminiClient
+from config import app_settings
+from config.settings import settings
+from database import outreach_db as odb
+from database.db import campaign_exists, get_by_ids, log_email, update_lead_fields
+from mailer import accounts
+from mailer.smtp_sender import SMTPMailer
+from mailer.templates import load_template
+from proposal_engine import load_proposals
+from utils.helpers import campaign_id, now_iso
+
+PLACEHOLDER_DOMAINS = {"example.com", "example.org", "example.net", "domain.com", "email.com",
+                       "yourdomain.com", "test.com", "sentry.io", "wixpress.com"}
+
+
+class OutreachError(ValueError):
+    """User-facing validation error."""
+
+
+def _noop(*a, **k):
+    pass
+
+
+def _proposals_by_id():
+    try:
+        return {str(p.get("id")): p for p in load_proposals()}
+    except Exception:  # noqa: BLE001
+        return {}
+
+
+def _json_list(value):
+    if isinstance(value, list):
+        return value
+    try:
+        v = json.loads(value or "[]")
+        return v if isinstance(v, list) else []
+    except (TypeError, ValueError):
+        return []
+
+
+def _identity_for(account_id):
+    ident = app_settings.identity()
+    if account_id:
+        try:
+            acc = accounts.get_account(account_id, with_events=False)
+            if acc.get("from_name"):
+                ident["name"] = acc["from_name"]
+        except accounts.AccountError:
+            pass
+    return ident
+
+
+def _ai_client(ai_factory=None):
+    if not settings.gemini_api_key and ai_factory is None:
+        return None
+    return (ai_factory or GeminiClient)()
+
+
+def build_content(lead, recipient_type, proposal_id, account_id, ai=None,
+                  alternative_of=None, instructions=""):
+    """
+    Returns (subject, body, source, ai_error). Falls back to the proposal's
+    own wording (or the email template) when AI is off or fails, so the user
+    always gets something to review.
+    """
+    s = app_settings.get_all()
+    proposal = _proposals_by_id().get(str(proposal_id or ""))
+    lines = _json_list(lead.get("proposal_lines")) if str(lead.get("proposal_id") or "") == str(proposal_id or "") else []
+    ident = _identity_for(account_id)
+    history = odb.contact_history([lead.get("email")]).get(str(lead.get("email") or "").strip().lower())
+
+    if ai is not None:
+        try:
+            extra = "\n".join(x for x in (s["ai_extra_instructions"], instructions) if x)
+            subject, body = generate_email(
+                ai, lead, identity=ident, recipient_type=recipient_type,
+                proposal=proposal, proposal_lines=lines,
+                prospect_fit=lead.get("prospect_fit") or "uncertain",
+                history=history, alternative_of=alternative_of,
+                instructions=extra, max_words=s["ai_max_words"],
+            )
+            return subject, body, "ai", ""
+        except Exception as e:  # noqa: BLE001 - shown to the user in the draft
+            subject, body = template_email(lead, load_template(), ident, proposal)
+            return subject, body, "template", f"AI generation failed, showing the proposal/template text instead: {e}"[:600]
+
+    subject, body = template_email(lead, load_template(), ident, proposal)
+    return subject, body, "template", "" if settings.gemini_api_key else "GEMINI_API_KEY is not set; using proposal/template text."
+
+
+def _context(lead, rtype, rsource, evidence, proposal_id, history):
+    proposal = _proposals_by_id().get(str(proposal_id or ""))
+    return {
+        "recipient_type_label": recipient_strategy.label(rtype),
+        "recipient_type_source": rsource,
+        "recipient_type_evidence": evidence,
+        "prospect_fit": lead.get("prospect_fit") or "uncertain",
+        "fit_reason": lead.get("fit_reason") or "",
+        "proposal_category": proposal.get("category", "") if proposal else "",
+        "proposal_lines": _json_list(lead.get("proposal_lines")),
+        "lead_score": lead.get("lead_score"),
+        "lead_status": lead.get("lead_status"),
+        "industry": lead.get("industry") or "",
+        "city": lead.get("city") or "",
+        "state": lead.get("state") or "",
+        "contact_name": lead.get("contact_name") or "",
+        "job_title": lead.get("job_title") or "",
+        "contact_history": history,
+        "ai_notes": _ai_notes(lead),
+    }
+
+
+def _ai_notes(lead):
+    ai = lead.get("ai_analysis")
+    if isinstance(ai, str):
+        try:
+            ai = json.loads(ai)
+        except ValueError:
+            ai = {}
+    if not isinstance(ai, dict) or ai.get("error"):
+        return {}
+    return {k: ai.get(k) for k in ("relevant", "personalization", "possible_pain_point", "reason") if ai.get(k) is not None}
+
+
+# ============================================================
+# GENERATE
+# ============================================================
+
+def generate_drafts(lead_ids, sender_account_id=None, recipient_type=None,
+                    progress: Callable = _noop, log: Callable = _noop, ai_factory=None):
+    s = app_settings.get_all()
+    account_id = sender_account_id or accounts.default_account_id()
+    if sender_account_id:
+        accounts.get_account(sender_account_id, with_events=False)  # raises if unknown
+    forced_type = recipient_strategy.normalize_type(recipient_type)
+
+    leads = get_by_ids([int(i) for i in lead_ids])
+    found = {l["id"] for l in leads}
+    skipped = [{"lead_id": i, "business": "", "reason": "Lead not found."} for i in lead_ids if int(i) not in found]
+    history = odb.contact_history([l.get("email") for l in leads])
+    ai = _ai_client(ai_factory)
+    if ai is None:
+        log("AI is not configured: drafts will use the proposal/template text.")
+
+    created = []
+    for i, lead in enumerate(leads, start=1):
+        name, email = lead.get("business_name", ""), str(lead.get("email") or "").strip()
+        progress(i - 1, len(leads), f"Drafting {i}/{len(leads)}: {name}")
+
+        reason = None
+        h = history.get(email.lower(), {"state": "new"})
+        already = int(lead.get("email_sent") or 0) == 1 or h["state"] == "previously_contacted"
+        if not email:
+            reason = "No email address."
+        elif odb.is_suppressed(email):
+            reason = "Address is on the suppression list."
+        elif already and s["block_previously_contacted"]:
+            reason = "This address was already emailed (turn off 'Block previously contacted' in Settings for follow-ups)."
+        elif not already and str(lead.get("email_status") or "").upper() not in ("VALID", "VERIFIED"):
+            reason = f"Email status is {lead.get('email_status') or 'UNKNOWN'}."
+        else:
+            existing = odb.active_draft_for_lead(lead["id"])
+            if existing:
+                reason = f"Already has an open draft (#{existing['id']}, {existing['status']})."
+        if reason:
+            skipped.append({"lead_id": lead["id"], "business": name, "reason": reason})
+            log(f"Skipped {name}: {reason}")
+            continue
+
+        if forced_type:
+            rtype, rsource, evidence = forced_type, "user", "Chosen by you when generating drafts"
+            update_lead_fields(lead["id"], {"recipient_type": rtype, "recipient_type_source": "user",
+                                            "recipient_type_evidence": evidence})
+        elif recipient_strategy.normalize_type(lead.get("recipient_type")):
+            rtype = lead["recipient_type"]
+            rsource = lead.get("recipient_type_source") or "default"
+            evidence = lead.get("recipient_type_evidence") or ""
+        else:
+            rtype, rsource, evidence = recipient_strategy.decide(lead, lead.get("ai_analysis"), s["default_recipient_type"])
+            update_lead_fields(lead["id"], {"recipient_type": rtype, "recipient_type_source": rsource,
+                                            "recipient_type_evidence": evidence})
+        lead["recipient_type"] = rtype
+
+        log(f"Generating draft for {name} -> {email}")
+        subject, body, source, ai_error = build_content(lead, rtype, lead.get("proposal_id"), account_id, ai)
+        draft = odb.create_draft({
+            "lead_id": lead["id"],
+            "recipient_email": email,
+            "recipient_name": recipient_name(lead),
+            "business_name": name,
+            "website": lead.get("website") or "",
+            "recipient_type": rtype,
+            "proposal_id": str(lead.get("proposal_id") or ""),
+            "proposal_category": lead.get("proposal_category") or "",
+            "sender_account_id": account_id,
+            "generated_subject": subject,
+            "generated_body": body,
+            "subject": subject,
+            "body": body,
+            "status": odb.AWAITING_REVIEW,
+            "source": source,
+            "error": ai_error,
+            "context": _context(lead, rtype, rsource, evidence, lead.get("proposal_id"), h),
+        })
+        created.append(draft["id"])
+        if ai_error:
+            log(f"  {ai_error}")
+
+    progress(len(leads), len(leads), "Done")
+    return {"created": created, "created_count": len(created), "skipped": skipped}
+
+
+# ============================================================
+# EDIT / REGENERATE / APPROVE / CANCEL
+# ============================================================
+
+def _get(draft_id):
+    d = odb.get_draft(draft_id)
+    if not d:
+        raise LookupError("Draft not found.")
+    return d
+
+
+def regenerate(draft_id, alternative=False, instructions="", ai_factory=None):
+    d = _get(draft_id)
+    if d["status"] not in odb.EDITABLE_STATES:
+        raise OutreachError(f"A {d['status'].lower()} draft can't be regenerated.")
+    ai = _ai_client(ai_factory)
+    if ai is None:
+        raise OutreachError("AI is not configured (GEMINI_API_KEY is missing).")
+    leads = get_by_ids([d["lead_id"]])
+    if not leads:
+        raise OutreachError("The lead for this draft no longer exists.")
+    lead = leads[0]
+    lead["recipient_type"] = d["recipient_type"]
+    instructions = str(instructions or "").strip()[:1000]
+    prev = {"subject": d["subject"], "body": d["body"]} if alternative else None
+    subject, body, source, ai_error = build_content(
+        lead, d["recipient_type"], d["proposal_id"], d["sender_account_id"], ai, prev, instructions)
+    if source != "ai":
+        raise OutreachError(ai_error or "AI generation failed.")
+    odb.update_draft(draft_id, {
+        "generated_subject": subject, "generated_body": body,
+        "subject": subject, "body": body, "source": "ai", "error": "",
+        "edited": 0, "variant": int(d.get("variant") or 1) + 1,
+        "status": odb.AWAITING_REVIEW, "approved_at": None,
+    })
+    return get_draft(draft_id)
+
+
+def update(draft_id, patch):
+    d = _get(draft_id)
+    if d["status"] not in odb.EDITABLE_STATES:
+        raise OutreachError(f"A {d['status'].lower()} draft can't be edited.")
+    fields = {}
+    if "subject" in patch:
+        subject = str(patch["subject"] or "").strip()
+        if not subject or len(subject) > 300:
+            raise OutreachError("Subject must be 1-300 characters.")
+        fields["subject"] = subject
+    if "body" in patch:
+        body = str(patch["body"] or "").strip()
+        if not body or len(body) > 20000:
+            raise OutreachError("Body must be 1-20,000 characters.")
+        fields["body"] = body
+    if "recipient_type" in patch:
+        rtype = recipient_strategy.normalize_type(patch["recipient_type"])
+        if not rtype:
+            raise OutreachError("Unknown recipient type.")
+        fields["recipient_type"] = rtype
+        ctx = dict(d["context"])
+        ctx.update(recipient_type_label=recipient_strategy.label(rtype),
+                   recipient_type_source="user", recipient_type_evidence="Chosen by you")
+        fields["context"] = ctx
+        update_lead_fields(d["lead_id"], {"recipient_type": rtype, "recipient_type_source": "user",
+                                          "recipient_type_evidence": "Chosen by you"})
+    if "proposal_id" in patch:
+        pid = str(patch["proposal_id"] or "")
+        proposal = _proposals_by_id().get(pid)
+        if pid and not proposal:
+            raise OutreachError("Unknown proposal.")
+        fields["proposal_id"] = pid
+        fields["proposal_category"] = proposal.get("category", "") if proposal else ""
+        ctx = dict(fields.get("context") or d["context"])
+        ctx["proposal_category"] = fields["proposal_category"]
+        fields["context"] = ctx
+        update_lead_fields(d["lead_id"], {"proposal_id": pid, "proposal_category": fields["proposal_category"],
+                                          "proposal_lines": []})
+    if "sender_account_id" in patch:
+        acc_id = patch["sender_account_id"]
+        if acc_id:
+            accounts.get_account(int(acc_id), with_events=False)
+        fields["sender_account_id"] = int(acc_id) if acc_id else None
+    if "allow_repeat" in patch:
+        fields["allow_repeat"] = 1 if patch["allow_repeat"] else 0
+    if not fields:
+        return get_draft(draft_id)
+
+    content_changed = any(k in fields for k in ("subject", "body"))
+    if content_changed:
+        new_subject = fields.get("subject", d["subject"])
+        new_body = fields.get("body", d["body"])
+        fields["edited"] = 0 if (new_subject == d["generated_subject"] and new_body == d["generated_body"]) else 1
+    # Any change to an approved draft needs a fresh approval.
+    if d["status"] == odb.APPROVED:
+        fields["status"] = odb.AWAITING_REVIEW
+        fields["approved_at"] = None
+    odb.update_draft(draft_id, fields, only_if_status=odb.EDITABLE_STATES)
+    return get_draft(draft_id)
+
+
+def revert(draft_id):
+    d = _get(draft_id)
+    return update(draft_id, {"subject": d["generated_subject"], "body": d["generated_body"]})
+
+
+def check(d):
+    """(problems, warnings) for a draft. Problems block approval and sending."""
+    s = app_settings.get_all()
+    problems, warnings = [], []
+    email = str(d.get("recipient_email") or "").strip().lower()
+    if not d.get("subject") or not d.get("body"):
+        problems.append("Subject and body must not be empty.")
+    if "@" not in email:
+        problems.append("No valid recipient address.")
+    elif email.split("@", 1)[1] in PLACEHOLDER_DOMAINS:
+        problems.append(f"{email} looks like a placeholder address scraped from a website template.")
+    sup = odb.is_suppressed(email)
+    if sup:
+        problems.append(f"Recipient is on the suppression list ({sup['value']}).")
+    h = odb.contact_history([email]).get(email, {"state": "new"})
+    if h["state"] == "previously_contacted":
+        msg = f"This address was already emailed ({h['sent_count']}x, last {str(h['last_sent_at'] or '')[:10]})."
+        if s["block_previously_contacted"] and not d.get("allow_repeat"):
+            problems.append(msg + " Tick 'Allow follow-up' to send anyway.")
+        else:
+            warnings.append(msg)
+    if not d.get("sender_account_id"):
+        problems.append("Choose a sending account.")
+    else:
+        row = odb.account_row(d["sender_account_id"])
+        if not row:
+            problems.append("The selected sending account no longer exists.")
+        elif not row.get("is_active"):
+            problems.append("The selected sending account is turned off.")
+        else:
+            reason = accounts.blocked_reason(row)
+            if reason:
+                warnings.append(f"Sending account: {reason}")
+    ctx = d.get("context") or {}
+    if ctx.get("prospect_fit") == "competitor":
+        warnings.append("This company may be a competitor (offers similar services).")
+    if ctx.get("recipient_type_source") == "default":
+        warnings.append("Recipient type was not determined from evidence; please confirm it.")
+    if d.get("source") == "template":
+        warnings.append("This draft was not written by AI (proposal/template text).")
+    return problems, warnings
+
+
+def get_draft(draft_id):
+    d = _get(draft_id)
+    problems, warnings = check(d)
+    d["problems"], d["warnings"] = problems, warnings
+    d["recipient_type_label"] = recipient_strategy.label(d.get("recipient_type"))
+    if d.get("sender_account_id"):
+        try:
+            d["sender_account"] = accounts.get_account(d["sender_account_id"], with_events=False)
+        except accounts.AccountError:
+            d["sender_account"] = None
+    return d
+
+
+def list_drafts(statuses=None):
+    out = []
+    history = None
+    rows = odb.list_drafts(statuses)
+    if rows:
+        history = odb.contact_history([r["recipient_email"] for r in rows])
+    for d in rows:
+        d["recipient_type_label"] = recipient_strategy.label(d.get("recipient_type"))
+        d["contact_state"] = (history or {}).get(str(d["recipient_email"] or "").lower(), {}).get("state", "new")
+        out.append(d)
+    return out
+
+
+def approve(draft_id, allow_repeat=None):
+    if allow_repeat is not None:
+        update(draft_id, {"allow_repeat": allow_repeat})
+    d = _get(draft_id)
+    if d["status"] not in (odb.AWAITING_REVIEW, odb.DRAFT, odb.APPROVED):
+        raise OutreachError(f"A {d['status'].lower()} draft can't be approved.")
+    problems, _ = check(d)
+    if problems:
+        raise OutreachError(" ".join(problems))
+    odb.update_draft(draft_id, {"status": odb.APPROVED, "approved_at": now_iso()},
+                     only_if_status=(odb.AWAITING_REVIEW, odb.DRAFT, odb.APPROVED))
+    return get_draft(draft_id)
+
+
+def cancel(draft_id):
+    d = _get(draft_id)
+    if d["status"] in (odb.SENT, odb.SENDING):
+        raise OutreachError(f"A {d['status'].lower()} draft can't be cancelled.")
+    odb.update_draft(draft_id, {"status": odb.CANCELLED}, only_if_status=(odb.DRAFT, odb.AWAITING_REVIEW, odb.APPROVED, odb.FAILED))
+    return get_draft(draft_id)
+
+
+def reopen(draft_id):
+    """FAILED / CANCELLED -> AWAITING_REVIEW (needs approval again)."""
+    d = _get(draft_id)
+    if d["status"] not in (odb.FAILED, odb.CANCELLED):
+        raise OutreachError("Only failed or cancelled drafts can be reopened.")
+    other = odb.active_draft_for_lead(d["lead_id"])
+    if other:
+        raise OutreachError(f"This lead already has an open draft (#{other['id']}).")
+    odb.update_draft(draft_id, {"status": odb.AWAITING_REVIEW, "approved_at": None},
+                     only_if_status=(odb.FAILED, odb.CANCELLED))
+    return get_draft(draft_id)
+
+
+def preview(draft_id):
+    """The exact message that would be sent."""
+    d = _get(draft_id)
+    acc = None
+    if d.get("sender_account_id"):
+        try:
+            acc = accounts.get_account(d["sender_account_id"], with_events=False)
+        except accounts.AccountError:
+            acc = None
+    from_name = (acc or {}).get("from_name") or app_settings.identity()["name"]
+    from_email = (acc or {}).get("from_email") or ""
+    return {
+        "from": f"{from_name} <{from_email}>" if from_email else "(choose a sending account)",
+        "to": d["recipient_email"],
+        "subject": d["subject"],
+        "body": d["body"] + app_settings.compliance_footer(),
+        "list_unsubscribe": f"<mailto:{from_email}?subject=unsubscribe>" if from_email else "",
+    }
+
+
+# ============================================================
+# SEND
+# ============================================================
+
+def send_drafts(draft_ids, dry: bool, progress: Callable = _noop, log: Callable = _noop,
+                mailer_factory: Optional[Callable] = None, sleep: Callable = time.sleep):
+    s = app_settings.get_all()
+    max_run = int(s["max_emails_per_run"])
+    ids = list(dict.fromkeys(int(i) for i in draft_ids))
+    out = {"dry_run": bool(dry), "campaign_id": None, "results": [], "skipped": [],
+           "summary": {"sent": 0, "dry_run": 0, "failed": 0, "skipped": 0}, "message": ""}
+
+    if len(ids) > max_run:
+        raise OutreachError(f"At most {max_run} emails per run (Settings > Max emails per run).")
+
+    drafts = [odb.get_draft(i) for i in ids]
+    cid = base = campaign_id()
+    n = 2
+    while campaign_exists(cid):
+        cid = f"{base}-{n}"
+        n += 1
+    out["campaign_id"] = cid
+    log(f"{'Dry run' if dry else 'Campaign'} {cid}: {len(ids)} draft(s)")
+    footer = app_settings.compliance_footer()
+    mailers, last_sent = {}, {}
+
+    def skip(d, did, reason):
+        out["skipped"].append({"draft_id": did, "business": (d or {}).get("business_name", ""),
+                               "email": (d or {}).get("recipient_email", ""), "reason": reason})
+        log(f"Skipped draft #{did}: {reason}")
+
+    for index, (did, d) in enumerate(zip(ids, drafts), start=1):
+        progress(index - 1, len(ids), f"{index}/{len(ids)}: {(d or {}).get('recipient_email', '')}")
+        if not d:
+            skip(d, did, "Draft not found.")
+            continue
+        if d["status"] != odb.APPROVED:
+            skip(d, did, f"Draft is {d['status']}, not APPROVED.")
+            continue
+        problems, _ = check(d)
+        if problems:
+            skip(d, did, " ".join(problems))
+            continue
+        row = odb.account_row(d["sender_account_id"])
+        reason = accounts.blocked_reason(row)
+        if reason:
+            skip(d, did, f"Sending account: {reason}")
+            continue
+
+        to, subject, body = d["recipient_email"], d["subject"], d["body"] + footer
+        acc_id = row["id"]
+
+        if dry:
+            log_email(cid, d["lead_id"], d["business_name"], to, subject, body, "DRY RUN", "", True,
+                      draft_id=did, sender_account_id=acc_id)
+            out["results"].append({"draft_id": did, "lead_id": d["lead_id"], "business": d["business_name"],
+                                   "email": to, "subject": subject, "body": body, "status": "DRY RUN"})
+            continue
+
+        # Respect the account's minimum delay between messages.
+        delay = int(row.get("min_delay_seconds") or 0)
+        prev = last_sent.get(acc_id)
+        if prev is not None and delay:
+            wait = delay - (time.monotonic() - prev)
+            if wait > 0:
+                log(f"Waiting {int(wait)}s (minimum delay for this sending account)...")
+                sleep(wait)
+
+        try:
+            conn = accounts.resolve(acc_id)
+            if acc_id not in mailers:
+                mailers[acc_id] = (mailer_factory or SMTPMailer)(conn)
+        except Exception as e:  # noqa: BLE001 - nothing was sent; keep it approved
+            skip(d, did, f"Sending account can't be used: {e}")
+            continue
+
+        # Claim the draft so a parallel/second run can never send it again.
+        if not odb.update_draft(did, {"status": odb.SENDING}, only_if_status=(odb.APPROVED,)):
+            skip(d, did, "Draft changed while sending.")
+            continue
+
+        try:
+            log(f"Sending to {to} from {conn['from_email']}...")
+            message_id = mailers[acc_id].send(to, subject, body, sender_name=conn.get("from_name") or None,
+                                              unsubscribe_mailto=conn.get("from_email"))
+        except Exception as e:  # noqa: BLE001
+            kind, message, cooldown = accounts.record_send_error(acc_id, e)
+            odb.update_draft(did, {"status": odb.FAILED, "error": message})
+            log_email(cid, d["lead_id"], d["business_name"], to, subject, body, f"FAILED: {message}",
+                      traceback.format_exc(), False, draft_id=did, sender_account_id=acc_id,
+                      sender_email=conn.get("from_email"))
+            out["results"].append({"draft_id": did, "lead_id": d["lead_id"], "business": d["business_name"],
+                                   "email": to, "subject": subject, "body": body, "status": f"FAILED: {message}"})
+            log(f"FAILED: {message}")
+            continue
+
+        sent_at = now_iso()
+        last_sent[acc_id] = time.monotonic()
+        odb.update_draft(did, {"status": odb.SENT, "sent_at": sent_at, "message_id": message_id,
+                               "campaign_id": cid, "error": ""})
+        update_lead_fields(d["lead_id"], {"email_sent": 1, "lead_status": "SENT", "email_status": "SENT",
+                                          "sent_at": sent_at, "campaign_id": cid,
+                                          "sender_name": conn.get("from_name") or ""})
+        log_email(cid, d["lead_id"], d["business_name"], to, subject, body, "SENT", "", False,
+                  draft_id=did, sender_account_id=acc_id, sender_email=conn.get("from_email"),
+                  message_id=message_id)
+        odb.add_event(acc_id, "send", "ok", f"Accepted by server for {to}")
+        out["results"].append({"draft_id": did, "lead_id": d["lead_id"], "business": d["business_name"],
+                               "email": to, "subject": subject, "body": body, "status": "SENT",
+                               "message_id": message_id})
+        log(f"Sent to {to}")
+
+    progress(len(ids), len(ids), "Done")
+    r = out["results"]
+    out["summary"] = {
+        "sent": sum(1 for x in r if x["status"] == "SENT"),
+        "dry_run": sum(1 for x in r if x["status"] == "DRY RUN"),
+        "failed": sum(1 for x in r if x["status"].startswith("FAILED")),
+        "skipped": len(out["skipped"]),
+    }
+    out["message"] = (f"{'Dry run' if dry else 'Campaign'} {cid} finished: "
+                      f"{out['summary']['sent']} sent, {out['summary']['dry_run']} dry run, "
+                      f"{out['summary']['failed']} failed, {out['summary']['skipped']} skipped.")
+    return out

@@ -1,0 +1,46 @@
+from typing import List, Optional
+
+from pydantic import BaseModel, Field, field_validator
+
+
+class SearchRequest(BaseModel):
+    keyword: str = Field(..., description="Service / Keyword")
+    country: str = "United States"
+    state: str
+    county: str
+    city: str = ""
+    zip_code: str = ""
+    limit: int = Field(20, ge=1, le=50, description="Search limit (1-50)")
+
+    @field_validator("keyword")
+    @classmethod
+    def keyword_not_blank(cls, v):
+        if not v or not v.strip():
+            raise ValueError("Please enter a business keyword.")
+        return v
+
+
+class QualifyRequest(BaseModel):
+    # The original used the current sidebar values for scoring.
+    keyword: str = ""
+    state: Optional[str] = ""
+    city: str = ""
+
+
+class SendRequest(BaseModel):
+    dry_run: bool = True
+    max_send: int = Field(10, ge=1, le=10, description="Max emails/run (1-10)")
+    confirm_live_send: bool = Field(
+        False,
+        description="Must be true when dry_run is false. Prevents accidental real sends.",
+    )
+    lead_ids: Optional[List[int]] = Field(
+        None,
+        description="Send only these leads (must still be eligible). Max 10. "
+        "When omitted, the first max_send eligible leads are used.",
+    )
+
+
+class ExportQuery(BaseModel):
+    scope: str = "qualified"
+    ids: Optional[List[int]] = None

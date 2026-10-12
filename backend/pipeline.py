@@ -1,0 +1,484 @@
+"""
+CUIBEX CRM pipeline.
+
+These functions are the bodies of the three Streamlit buttons in the
+original app.py (FIND BUSINESSES, QUALIFY LEADS, SEND 10 QUALITY EMAILS),
+moved here so FastAPI can run them. Business rules are unchanged; the
+only differences are:
+
+* `st.*` output calls became `log(...)` / `progress(...)` callbacks and a
+  structured return value.
+* QUALIFY skips leads that were already emailed (email_sent = 1). In the
+  original, re-qualifying a sent lead re-inserted a duplicate row (because
+  upsert_leads() only deletes UNSENT rows) and overwrote its SENT status.
+* SEND passes the configured SENDER_NAME to generate_email() (the original
+  did not, so the prompt said "BuildAxis Team"), and the no-AI template
+  fallback fills {{first_name}} (the original left the literal placeholder
+  in the email).
+* Every generated email (dry run, sent or failed) is written to the new
+  email_log table for sending history.
+"""
+
+import traceback
+from typing import Callable, Optional
+
+from config.settings import settings
+from database.db import (
+    campaign_exists,
+    get_all,
+    get_by_ids,
+    get_sendable,
+    log_email,
+    upsert_leads,
+)
+from scraper.website_scraper import WebsiteScraper
+from leads.cleaner import deduplicate
+from leads.scorer import score
+from ai.gemini_client import GeminiClient
+from ai.email_generator import generate_email, recipient_name
+from ai.qualifier import qualify
+from mailer.smtp_sender import SMTPMailer
+from mailer.templates import load_template
+from models.lead import normalize
+from utils.helpers import campaign_id, now_iso
+from proposal_engine import analyze_lead, load_proposals, select_relevant_lines
+from ai import recipient_strategy
+from config import app_settings
+from providers.foursquare_provider import search_foursquare
+
+
+def _noop(*args, **kwargs):
+    pass
+
+
+class PipelineError(RuntimeError):
+    """User-facing error (validation / configuration)."""
+
+
+# ============================================================
+# FIND BUSINESSES
+# ============================================================
+
+def find_businesses(keyword, country, state, county, city, zip_code, limit,
+                    log: Callable = _noop):
+
+    if not str(keyword or "").strip():
+        raise PipelineError("Please enter a business keyword.")
+    if not state:
+        raise PipelineError("Please select a U.S. State.")
+    if not county:
+        raise PipelineError("Please select a County.")
+
+    log("Searching businesses with Foursquare...")
+
+    raw = search_foursquare(
+        keyword=keyword,
+        country=country,
+        state=state,
+        county=county,
+        city=city,
+        zip_code=zip_code,
+        limit=int(limit),
+    )
+
+    normalized = [normalize(x, "Foursquare") for x in raw]
+
+    leads = deduplicate(normalized)
+
+    upsert_leads(leads)
+
+    log(f"Found {len(leads)} unique businesses.")
+
+    return {
+        "raw_count": len(raw),
+        "unique_count": len(leads),
+        "leads": leads,
+    }
+
+
+# ============================================================
+# QUALIFY LEADS
+# ============================================================
+
+def qualify_leads(keyword, state, city,
+                  progress: Callable = _noop, log: Callable = _noop):
+    """
+    Enrich, analyze proposals, score and AI-qualify every lead.
+
+    `keyword`, `state` and `city` are the current search inputs, exactly as
+    the Streamlit sidebar values were used by score() and qualify().
+    """
+
+    keyword = keyword or ""
+
+    all_leads = get_all()
+
+    # Fix: never re-process already-sent leads (see module docstring).
+    leads = [l for l in all_leads if int(l.get("email_sent") or 0) != 1]
+    skipped_sent = len(all_leads) - len(leads)
+
+    if skipped_sent:
+        log(f"Skipping {skipped_sent} lead(s) that were already emailed.")
+
+    scraper = WebsiteScraper()
+
+    try:
+        proposals = load_proposals()
+    except Exception as e:  # noqa: BLE001 - qualification still works without proposals
+        log(f"Could not load proposals: {e}")
+        proposals = []
+    default_type = app_settings.get_all()["default_recipient_type"]
+
+    ai = GeminiClient() if settings.gemini_api_key else None
+
+    if ai is None:
+        log("GEMINI_API_KEY not configured: AI qualification will be skipped.")
+
+    total = len(leads)
+
+    for i, lead in enumerate(leads, start=1):
+
+        progress(i - 1, total, f"Processing {lead.get('business_name', '')}")
+
+        # ------------------------------------------------
+        # WEBSITE ENRICHMENT
+        # ------------------------------------------------
+
+        if lead.get("website"):
+            try:
+                enriched = scraper.enrich(lead["website"])
+                lead.update({k: v for k, v in enriched.items() if v})
+            except Exception as e:
+                lead["last_error"] = str(e)
+
+        # ------------------------------------------------
+        # PROPOSAL ENGINE ANALYSIS
+        # ------------------------------------------------
+
+        try:
+            proposal_analysis = analyze_lead(
+                company_name=lead.get("business_name", ""),
+                category=lead.get("industry", ""),
+                description=lead.get("description", ""),
+                website=lead.get("website", ""),
+                website_text=lead.get("website_text") or lead.get("services", ""),
+            )
+
+            lead["proposal_lead_quality"] = proposal_analysis.get("lead_quality", "")
+            lead["proposal_lead_quality_score"] = proposal_analysis.get("lead_quality_score", 0)
+            lead["proposal_lead_quality_reasons"] = proposal_analysis.get("lead_quality_reasons", [])
+            lead["recommended_proposal"] = proposal_analysis.get("recommended_proposal", "")
+            lead["recommended_proposal_id"] = proposal_analysis.get("recommended_proposal_id", "")
+            lead["proposal_relevance_score"] = proposal_analysis.get("proposal_relevance_score", 0)
+            lead["relevant_proposal_lines"] = proposal_analysis.get("relevant_proposal_lines", [])
+            lead["competitor_signals"] = proposal_analysis.get("competitor_signals", [])
+            lead["proposal_matches"] = proposal_analysis.get("all_proposal_matches", [])
+
+        except Exception as e:
+            lead["proposal_analysis_error"] = str(e)
+
+        # ------------------------------------------------
+        # LEAD SCORING
+        # ------------------------------------------------
+
+        lead["lead_score"], lead["lead_status"] = score(lead, keyword, state, city)
+
+        # ------------------------------------------------
+        # AI QUALIFICATION
+        # ------------------------------------------------
+
+        # Runs for leads that pass the scorer (QUALIFIED) or are close
+        # (REVIEW); with the original thresholds that is score >= 60.
+        ai_result = None
+        if ai and lead["lead_status"] in ("QUALIFIED", "REVIEW"):
+            try:
+                ai_result = qualify(
+                    ai, lead, keyword,
+                    proposals=proposals,
+                    engine_hint={
+                        "proposal_id": lead.get("recommended_proposal_id"),
+                        "proposal": lead.get("recommended_proposal"),
+                        "competitor_signals": lead.get("competitor_signals", []),
+                    },
+                )
+                lead["ai_analysis"] = ai_result
+            except Exception as e:
+                lead["ai_analysis"] = {"error": str(e)}
+
+        _assign_proposal_fit_recipient(lead, ai_result, proposals, default_type)
+
+    progress(total, total, "Saving results")
+
+    # ----------------------------------------------------
+    # SAVE ALL UPDATED LEADS
+    # ----------------------------------------------------
+
+    upsert_leads(leads)
+
+    log("Qualification complete.")
+
+    counts = {}
+    for l in leads:
+        counts[l["lead_status"]] = counts.get(l["lead_status"], 0) + 1
+
+    return {
+        "processed": total,
+        "skipped_sent": skipped_sent,
+        "ai_enabled": ai is not None,
+        "status_counts": counts,
+        "leads": leads,
+    }
+
+
+def _assign_proposal_fit_recipient(lead, ai_result, proposals, default_type):
+    """
+    Save the chosen proposal, prospect fit and recipient type on the lead.
+
+    Proposal: the AI's pick when it is a real catalogue id, otherwise the
+    keyword engine's best match. Fit: the AI's judgement, otherwise
+    "competitor" when the engine saw competitor signals, else "uncertain".
+    """
+    ai_result = ai_result if isinstance(ai_result, dict) else {}
+    by_id = {str(p.get("id")): p for p in proposals}
+
+    pid = str(ai_result.get("proposal_id") or "").strip()
+    if pid not in by_id:
+        pid = str(lead.get("recommended_proposal_id") or "").strip()
+    proposal = by_id.get(pid)
+    if proposal:
+        lead["proposal_id"] = pid
+        lead["proposal_category"] = proposal.get("category", "")
+        if pid == str(lead.get("recommended_proposal_id") or "") and lead.get("relevant_proposal_lines"):
+            lines = lead["relevant_proposal_lines"]
+        else:
+            text = " ".join(str(lead.get(k) or "") for k in ("business_name", "industry", "services"))
+            lines = select_relevant_lines({"proposal": proposal}, text, max_lines=3)
+        lead["proposal_lines"] = lines
+    else:
+        lead["proposal_id"] = ""
+        lead["proposal_category"] = ""
+        lead["proposal_lines"] = []
+
+    fit = ai_result.get("prospect_fit")
+    if fit in ("customer", "partner", "competitor", "uncertain"):
+        lead["prospect_fit"] = fit
+        lead["fit_reason"] = str(ai_result.get("fit_reason") or "")
+    elif lead.get("competitor_signals"):
+        lead["prospect_fit"] = "competitor"
+        lead["fit_reason"] = "Website mentions services similar to ours: " + ", ".join(
+            str(x) for x in lead["competitor_signals"][:5])
+    else:
+        lead["prospect_fit"] = "uncertain"
+        lead["fit_reason"] = "Not enough evidence (no AI analysis)." if not ai_result else ""
+
+    rtype, source, evidence = recipient_strategy.decide(lead, ai_result, default_type)
+    lead["recipient_type"] = rtype
+    lead["recipient_type_source"] = source
+    lead["recipient_type_evidence"] = evidence
+
+
+# ============================================================
+# SEND EMAILS
+# ============================================================
+
+def _debug_rows(all_leads):
+    return [
+        {
+            "Business": l.get("business_name", ""),
+            "Email": l.get("email", ""),
+            "Email Status": l.get("email_status", ""),
+            "Lead Status": l.get("lead_status", ""),
+            "Lead Score": l.get("lead_score", 0),
+            "Email Sent": l.get("email_sent", 0),
+        }
+        for l in all_leads
+    ]
+
+
+def _template_email(template, lead):
+    business_name = lead.get("business_name", "")
+    first_name = recipient_name(lead)
+
+    subject = template["subject"].replace("{{business_name}}", business_name)
+
+    body = (
+        template["body"]
+        .replace("{{business_name}}", business_name)
+        .replace("{{city}}", lead.get("city", ""))
+        .replace("{{sender_name}}", settings.sender_name)
+        .replace("{{first_name}}", first_name)
+    )
+    return subject, body
+
+
+def send_campaign(dry: bool, max_send: int,
+                  progress: Callable = _noop, log: Callable = _noop,
+                  mailer_factory: Optional[Callable] = None,
+                  ai_factory: Optional[Callable] = None,
+                  lead_ids: Optional[list] = None):
+    """
+    Body of "SEND 10 QUALITY EMAILS".
+
+    Rules preserved from the original:
+    * leads = get_sendable()[:max_send]
+    * no leads            -> warning, nothing sent
+    * fewer than max_send -> warning "Only N leads are currently available.", nothing sent
+    * dry run             -> email is generated, NOT sent, lead NOT marked sent
+    * real send           -> lead updated: email_sent=1, lead_status=SENT,
+                             email_status=SENT, sent_at, campaign_id
+    * SMTP init failure aborts the whole run
+
+    lead_ids (added): send exactly these leads, chosen in the UI. Each must
+    still pass get_sendable() rules; ids that no longer do are skipped.
+    """
+
+    max_send = max(1, min(int(max_send), 10))
+
+    all_leads = get_all()
+    if lead_ids is not None:
+        wanted = {int(i) for i in lead_ids}
+        sendable = get_sendable(limit=None)
+        leads = [l for l in sendable if l.get("id") in wanted][:10]
+        max_send = max(1, len(leads))
+    else:
+        sendable = get_sendable()
+        leads = sendable[:max_send]
+
+    out = {
+        "dry_run": bool(dry),
+        "max_send": max_send,
+        "total_leads": len(all_leads),
+        "sendable_count": len(sendable),
+        "debug": _debug_rows(all_leads),
+        "campaign_id": None,
+        "outcome": None,
+        "message": "",
+        "results": [],
+        "summary": {"sent": 0, "dry_run": 0, "failed": 0},
+    }
+
+    if not leads:
+        out["outcome"] = "no_leads"
+        out["message"] = "No eligible leads are currently available."
+        log(out["message"])
+        return out
+
+    if len(leads) < max_send:
+        out["outcome"] = "insufficient"
+        out["message"] = (
+            f"Only {len(leads)} leads are currently available. "
+            f"Nothing was sent. Lower 'Max emails/run' to {len(leads)} to send them."
+        )
+        log(out["message"])
+        return out
+
+    # Original format CAMPAIGN-YYYYmmdd-HHMMSS; suffixed if two runs start
+    # within the same second so their history doesn't merge.
+    cid = base_cid = campaign_id()
+    n = 2
+    while campaign_exists(cid):
+        cid = f"{base_cid}-{n}"
+        n += 1
+    out["campaign_id"] = cid
+    log(f"Starting campaign: {cid}")
+
+    template = load_template()
+
+    ai = None
+    if settings.gemini_api_key:
+        ai = (ai_factory or GeminiClient)()
+
+    mailer = None
+    if not dry:
+        # Original behaviour: SMTP init failure stops the run (st.stop()).
+        mailer = (mailer_factory or SMTPMailer)()
+        log("SMTP mailer initialized.")
+
+    results = []
+
+    for index, lead in enumerate(leads, start=1):
+
+        business_name = lead.get("business_name", "")
+        email = lead.get("email", "")
+        subject, body = "", ""
+
+        progress(index - 1, len(leads), f"Processing {index}/{len(leads)}: {business_name} → {email}")
+        log(f"Processing {index}/{len(leads)}: {business_name} → {email}")
+
+        try:
+            if not email:
+                raise RuntimeError("Lead has no email address.")
+
+            # Duplicate-send guard: re-read the row right before sending.
+            current = get_by_ids([lead["id"]]) if lead.get("id") else []
+            if current and int(current[0].get("email_sent") or 0) == 1:
+                raise RuntimeError("Lead was already emailed (email_sent = 1).")
+
+            if ai:
+                log("Generating AI email...")
+                subject, body = generate_email(
+                    ai, lead, template, sender_name=settings.sender_name
+                )
+            else:
+                log("Using template email...")
+                subject, body = _template_email(template, lead)
+
+            if not subject:
+                raise RuntimeError("Generated email subject is empty.")
+            if not body:
+                raise RuntimeError("Generated email body is empty.")
+
+            if dry:
+                status = "DRY RUN"
+                log(f"DRY RUN — not sending to {email}")
+            else:
+                log(f"Sending email to {email}...")
+                mailer.send(email, subject, body, sender_name=settings.sender_name)
+
+                lead.update(
+                    email_sent=1,
+                    lead_status="SENT",
+                    email_status="SENT",
+                    sent_at=now_iso(),
+                    campaign_id=cid,
+                )
+                upsert_leads([lead])
+
+                status = "SENT"
+                log(f"Email sent successfully to {email}")
+
+            results.append({
+                "lead_id": lead.get("id"),
+                "business": business_name,
+                "email": email,
+                "subject": subject,
+                "body": body,
+                "status": status,
+            })
+            log_email(cid, lead.get("id"), business_name, email, subject, body,
+                      status, "", dry)
+
+        except Exception as e:
+            log(f"FAILED: {business_name}\n{traceback.format_exc()}")
+            results.append({
+                "lead_id": lead.get("id"),
+                "business": business_name,
+                "email": email,
+                "subject": "",
+                "body": "",
+                "status": f"FAILED: {e}",
+            })
+            log_email(cid, lead.get("id"), business_name, email, subject, body,
+                      f"FAILED: {e}", traceback.format_exc(), dry)
+
+    progress(len(leads), len(leads), "Done")
+
+    out["results"] = results
+    out["outcome"] = "completed"
+    out["summary"] = {
+        "sent": sum(1 for r in results if r["status"] == "SENT"),
+        "dry_run": sum(1 for r in results if r["status"] == "DRY RUN"),
+        "failed": sum(1 for r in results if r["status"].startswith("FAILED")),
+    }
+    out["message"] = f"Campaign {cid} finished."
+    return out

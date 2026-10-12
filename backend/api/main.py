@@ -1,0 +1,366 @@
+"""
+CUIBEX CRM — FastAPI backend.
+
+Run from the backend/ directory:
+    uvicorn api.main:app --reload --port 8000
+"""
+
+import sys
+import threading
+from contextlib import asynccontextmanager
+from datetime import datetime
+from pathlib import Path
+from typing import List, Optional
+
+BACKEND_DIR = Path(__file__).resolve().parent.parent
+if str(BACKEND_DIR) not in sys.path:
+    sys.path.insert(0, str(BACKEND_DIR))
+
+from fastapi import FastAPI, HTTPException, Query  # noqa: E402
+from fastapi.middleware.cors import CORSMiddleware  # noqa: E402
+from fastapi.responses import JSONResponse, Response  # noqa: E402
+
+from config.settings import settings  # noqa: E402
+from database.db import (  # noqa: E402
+    get_all,
+    get_by_ids,
+    get_by_status,
+    get_campaigns,
+    get_email_log,
+    get_sendable,
+    get_sent_leads,
+    init_db,
+    init_email_log,
+    stats,
+)
+from exports.excel_exporter import SCOPES, export_xlsx  # noqa: E402
+import pipeline  # noqa: E402
+import services_catalog  # noqa: E402
+
+from api import jobs  # noqa: E402
+from api.outreach_routes import router as outreach_router  # noqa: E402
+from api.schemas import QualifyRequest, SearchRequest, SendRequest  # noqa: E402
+from config import app_settings  # noqa: E402
+from database.outreach_db import init_outreach  # noqa: E402
+from mailer import accounts  # noqa: E402
+
+@asynccontextmanager
+async def lifespan(_app):
+    init_db()
+    init_email_log()
+    init_outreach()
+    accounts.ensure_env_account()
+    yield
+
+
+app = FastAPI(
+    lifespan=lifespan,
+    title="CUIBEX CRM API",
+    description="Lead Management & Email Automation",
+    version="2.0.0",
+)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=settings.cors_origins,
+    allow_credentials=False,
+    allow_methods=["*"],
+    allow_headers=["*"],
+    expose_headers=["Content-Disposition", "X-Export-Rows", "X-Export-Scope"],
+)
+
+app.include_router(outreach_router)
+
+_export_lock = threading.Lock()
+
+
+def _busy_response(e: jobs.JobBusy):
+    return JSONResponse(
+        status_code=409,
+        content={
+            "detail": "Another operation is already running. Wait for it to finish.",
+            "active_job": e.job,
+        },
+    )
+
+
+# ============================================================
+# HEALTH / CONFIG / STATS
+# ============================================================
+
+@app.get("/api/health")
+def health():
+    try:
+        s = stats()
+        db_ok = True
+        db_error = ""
+    except Exception as e:  # pragma: no cover
+        s, db_ok, db_error = None, False, str(e)
+    return {
+        "status": "ok" if db_ok else "degraded",
+        "database": {"ok": db_ok, "error": db_error, "path": str(settings.database_path)},
+        "active_job": jobs.active_job(),
+        "time": datetime.now().isoformat(timespec="seconds"),
+    }
+
+
+@app.get("/api/config")
+def public_config():
+    """Non-secret configuration for the UI. Secrets are never returned."""
+    s = app_settings.get_all()
+    ident = app_settings.identity()
+    return {
+        "dry_run_default": s["default_dry_run"],
+        "max_emails_per_run": s["max_emails_per_run"],
+        "gemini_model": settings.gemini_model,
+        "sender": {
+            "name": ident["name"],
+            "title": ident["title"],
+            "company": ident["company"],
+            "website": ident["website"],
+            "email": ident["email"],
+            "from_address": settings.smtp_username,
+        },
+        "configured": {
+            "gemini": bool(settings.gemini_api_key),
+            "foursquare": bool(settings.foursquare_api_key),
+            "smtp": bool(settings.smtp_host and settings.smtp_username and settings.smtp_password),
+            "email_finder": bool(settings.email_finder_api_key),
+            "email_verification": bool(settings.email_verification_api_key),
+        },
+        "smtp": {"host": settings.smtp_host, "port": settings.smtp_port, "tls": settings.smtp_use_tls},
+        "counties_error": services_catalog.COUNTIES_ERROR,
+    }
+
+
+@app.get("/api/stats")
+def get_stats():
+    return stats()
+
+
+# ============================================================
+# SERVICES / LOCATIONS
+# ============================================================
+
+@app.get("/api/services")
+def list_services():
+    return {"services": services_catalog.OFFICIAL_SERVICES}
+
+
+@app.get("/api/services/suggest")
+def suggest_services(q: str = "", limit: int = Query(10, ge=1, le=20)):
+    return {"query": q, "suggestions": services_catalog.get_matching_services(q)[:limit]}
+
+
+@app.get("/api/locations/states")
+def list_states():
+    return {
+        "states": list(services_catalog.COUNTIES_BY_STATE.keys()),
+        "error": services_catalog.COUNTIES_ERROR,
+    }
+
+
+@app.get("/api/locations/counties")
+def list_counties(state: str):
+    if state not in services_catalog.COUNTIES_BY_STATE:
+        raise HTTPException(404, f"Unknown state: {state}")
+    return {"state": state, "counties": services_catalog.get_counties(state)}
+
+
+# ============================================================
+# LEADS
+# ============================================================
+
+STATUS_GROUPS = {
+    "qualified": ["QUALIFIED", "READY"],
+    "review": ["REVIEW"],
+    "rejected": ["REJECTED"],
+    "new": ["NEW"],
+    "sent": ["SENT"],
+}
+
+
+@app.get("/api/leads")
+def list_leads(status: Optional[str] = None):
+    """All leads (ordered by score, like the original 'Qualified Leads' table),
+    optionally filtered by lead_status (comma separated)."""
+    if status:
+        return {"leads": get_by_status([s.strip() for s in status.split(",") if s.strip()])}
+    return {"leads": get_all()}
+
+
+@app.get("/api/leads/qualified")
+def list_qualified():
+    return {"leads": get_by_status(STATUS_GROUPS["qualified"])}
+
+
+@app.get("/api/leads/sendable")
+def list_sendable():
+    """Leads that pass the original get_sendable() rules."""
+    return {"leads": get_sendable(limit=None)}
+
+
+@app.get("/api/leads/sent")
+def list_sent():
+    return {"leads": get_sent_leads()}
+
+
+@app.post("/api/leads/search")
+def search_leads(req: SearchRequest):
+    if req.state not in services_catalog.COUNTIES_BY_STATE:
+        raise HTTPException(422, "Please select a U.S. State.")
+    if req.county not in services_catalog.get_counties(req.state):
+        raise HTTPException(422, "Please select a County.")
+
+    params = req.model_dump()
+    try:
+        job = jobs.start_job(
+            "search",
+            params,
+            lambda progress, log: pipeline.find_businesses(
+                req.keyword, req.country, req.state, req.county,
+                req.city, req.zip_code, req.limit, log=log,
+            ),
+            sync=True,
+        )
+    except jobs.JobBusy as e:
+        return _busy_response(e)
+
+    if job["status"] == "failed":
+        code = 400 if job["error_type"] == "PipelineError" else 502
+        raise HTTPException(code, f"Business search failed: {job['error']}")
+
+    return {**job["result"], "job_id": job["id"], "stats": stats()}
+
+
+@app.post("/api/leads/qualify", status_code=202)
+def qualify_leads(req: QualifyRequest):
+    try:
+        job = jobs.start_job(
+            "qualify",
+            req.model_dump(),
+            lambda progress, log: pipeline.qualify_leads(
+                req.keyword, req.state or "", req.city, progress=progress, log=log,
+            ),
+        )
+    except jobs.JobBusy as e:
+        return _busy_response(e)
+    return job
+
+
+@app.get("/api/leads/export")
+def export_leads(
+    scope: str = Query("qualified", description="all | qualified | sendable | sent"),
+    ids: Optional[List[int]] = Query(None, description="Export only these lead ids"),
+):
+    if scope not in SCOPES:
+        raise HTTPException(422, f"scope must be one of {', '.join(SCOPES)}")
+
+    with _export_lock:
+        try:
+            if scope == "all" and not ids:
+                # Original export: all leads -> exports/qualified_leads.xlsx
+                path = export_xlsx()
+            else:
+                name = "selected" if ids else scope
+                path = export_xlsx(
+                    scope=scope,
+                    ids=ids,
+                    path=Path(settings.export_dir) / f"{name}_leads.xlsx",
+                )
+        except Exception as e:
+            raise HTTPException(500, f"Excel export failed: {e}")
+
+        import openpyxl
+
+        wb = openpyxl.load_workbook(path, read_only=True)
+        n_rows = max(0, wb.active.max_row - 1)
+        wb.close()
+
+        ts = datetime.now().strftime("%Y%m%d-%H%M%S")
+        label = "selected" if ids else scope
+        filename = f"cuibex_{label}_leads_{ts}.xlsx"
+
+        # Read into memory so a concurrent export can't swap the file mid-send.
+        data = Path(path).read_bytes()
+
+    return Response(
+        content=data,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={
+            "Content-Disposition": f'attachment; filename="{filename}"',
+            "X-Export-Rows": str(n_rows),
+            "X-Export-Scope": label,
+        },
+    )
+
+
+@app.get("/api/leads/{lead_id}")
+def get_lead(lead_id: int):
+    r = get_by_ids([lead_id])
+    if not r:
+        raise HTTPException(404, "Lead not found")
+    return r[0]
+
+
+# ============================================================
+# CAMPAIGNS
+# ============================================================
+
+@app.post("/api/campaigns/send", status_code=202)
+def send_campaign(req: SendRequest):
+    """
+    Legacy one-step send. Dry runs (preview only) still work. Real sending
+    always goes through review: POST /api/drafts/generate, approve each
+    draft, then POST /api/drafts/send.
+    """
+    if not req.dry_run:
+        raise HTTPException(
+            400,
+            "Live sending now requires review: generate drafts, review and approve them "
+            "on the Review & Send page, then send the approved drafts.",
+        )
+
+    try:
+        job = jobs.start_job(
+            "send",
+            req.model_dump(),
+            lambda progress, log: pipeline.send_campaign(
+                req.dry_run, req.max_send, progress=progress, log=log,
+                lead_ids=req.lead_ids,
+            ),
+        )
+    except jobs.JobBusy as e:
+        return _busy_response(e)
+    return job
+
+
+@app.get("/api/campaigns/history")
+def campaign_history(limit: int = Query(500, ge=1, le=5000)):
+    return {
+        "campaigns": get_campaigns(),
+        "log": get_email_log(limit=limit),
+        "sent_leads": get_sent_leads(),
+    }
+
+
+@app.get("/api/campaigns/{cid}/log")
+def campaign_log(cid: str):
+    return {"campaign_id": cid, "log": get_email_log(campaign=cid, limit=5000)}
+
+
+# ============================================================
+# JOBS
+# ============================================================
+
+@app.get("/api/jobs")
+def list_jobs():
+    return {"jobs": jobs.list_jobs(), "active": jobs.active_job()}
+
+
+@app.get("/api/jobs/{job_id}")
+def get_job(job_id: str):
+    j = jobs.get_job(job_id)
+    if not j:
+        raise HTTPException(404, "Job not found (the backend may have restarted).")
+    return j

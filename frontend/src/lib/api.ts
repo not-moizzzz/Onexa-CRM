@@ -1,0 +1,250 @@
+// Centralised API client. Every backend call in the UI goes through here.
+
+import type {
+  AppSettings,
+  DnsCheck,
+  Draft,
+  DraftPreview,
+  DraftSendResult,
+  DraftStatus,
+  ExportScope,
+  GenerateResult,
+  History,
+  Job,
+  Lead,
+  Proposal,
+  ProviderPreset,
+  PublicConfig,
+  QualifyResult,
+  RecipientType,
+  SearchRequest,
+  SearchResult,
+  SenderAccount,
+  SendResult,
+  SettingsResponse,
+  Stats,
+} from "./types";
+
+export const API_BASE_URL = (
+  process.env.NEXT_PUBLIC_API_BASE_URL || "http://localhost:8000"
+).replace(/\/+$/, "");
+
+export class ApiError extends Error {
+  status: number;
+  detail: unknown;
+  activeJob?: Job | null;
+
+  constructor(status: number, message: string, detail?: unknown, activeJob?: Job | null) {
+    super(message);
+    this.status = status;
+    this.detail = detail;
+    this.activeJob = activeJob;
+  }
+}
+
+function messageFromDetail(detail: unknown, fallback: string): string {
+  if (!detail) return fallback;
+  if (typeof detail === "string") return detail;
+  // FastAPI / Pydantic validation errors: [{loc, msg, ...}]
+  if (Array.isArray(detail)) {
+    return detail
+      .map((d) => {
+        const item = d as { loc?: unknown[]; msg?: string };
+        const field = Array.isArray(item.loc) ? item.loc.filter((x) => x !== "body").join(".") : "";
+        const msg = (item.msg || "").replace(/^Value error, /, "");
+        return field ? `${field}: ${msg}` : msg;
+      })
+      .join("; ");
+  }
+  return fallback;
+}
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  let res: Response;
+  try {
+    res = await fetch(`${API_BASE_URL}${path}`, {
+      ...init,
+      headers: { "Content-Type": "application/json", ...(init?.headers || {}) },
+      cache: "no-store",
+    });
+  } catch {
+    throw new ApiError(
+      0,
+      `Cannot reach the backend at ${API_BASE_URL}. Is the FastAPI server running?`,
+    );
+  }
+
+  if (!res.ok) {
+    let body: { detail?: unknown; active_job?: Job } | null = null;
+    try {
+      body = await res.json();
+    } catch {
+      /* not JSON */
+    }
+    throw new ApiError(
+      res.status,
+      messageFromDetail(body?.detail, `Request failed (HTTP ${res.status})`),
+      body?.detail,
+      body?.active_job ?? null,
+    );
+  }
+
+  return (await res.json()) as T;
+}
+
+const get = <T>(path: string) => request<T>(path);
+const post = <T>(path: string, body: unknown) =>
+  request<T>(path, { method: "POST", body: JSON.stringify(body) });
+const put = <T>(path: string, body: unknown) =>
+  request<T>(path, { method: "PUT", body: JSON.stringify(body) });
+const patch = <T>(path: string, body: unknown) =>
+  request<T>(path, { method: "PATCH", body: JSON.stringify(body) });
+const del = <T>(path: string) => request<T>(path, { method: "DELETE" });
+
+export type AccountInput = Partial<
+  Pick<
+    SenderAccount,
+    | "label"
+    | "provider"
+    | "from_name"
+    | "from_email"
+    | "smtp_host"
+    | "smtp_port"
+    | "security"
+    | "username"
+    | "account_age"
+    | "is_active"
+    | "daily_limit"
+    | "min_delay_seconds"
+    | "warmup_enabled"
+    | "warmup_start_limit"
+    | "warmup_daily_increase"
+    | "dkim_selector"
+  >
+> & { password?: string };
+
+export type DraftPatch = Partial<Pick<Draft, "subject" | "body" | "recipient_type" | "proposal_id" | "sender_account_id">> & {
+  allow_repeat?: boolean;
+};
+
+export const api = {
+  health: () => get<{ status: string; active_job: Job | null }>("/api/health"),
+  config: () => get<PublicConfig>("/api/config"),
+  stats: () => get<Stats>("/api/stats"),
+
+  suggestServices: (q: string) =>
+    get<{ suggestions: string[] }>(`/api/services/suggest?q=${encodeURIComponent(q)}`),
+  states: () => get<{ states: string[]; error: string }>("/api/locations/states"),
+  counties: (state: string) =>
+    get<{ counties: string[] }>(`/api/locations/counties?state=${encodeURIComponent(state)}`),
+
+  leads: (status?: string) =>
+    get<{ leads: Lead[] }>(`/api/leads${status ? `?status=${encodeURIComponent(status)}` : ""}`),
+  qualifiedLeads: () => get<{ leads: Lead[] }>("/api/leads/qualified"),
+  sendableLeads: () => get<{ leads: Lead[] }>("/api/leads/sendable"),
+  lead: (id: number) => get<Lead>(`/api/leads/${id}`),
+
+  searchBusinesses: (req: SearchRequest) => post<SearchResult>("/api/leads/search", req),
+  qualify: (req: { keyword: string; state: string; city: string }) =>
+    post<Job<QualifyResult>>("/api/leads/qualify", req),
+  send: (req: { dry_run: boolean; max_send: number; confirm_live_send: boolean; lead_ids?: number[] }) =>
+    post<Job<SendResult>>("/api/campaigns/send", req),
+
+  // --- Review & Send ---
+  recipientTypes: () => get<{ types: RecipientType[] }>("/api/recipient-types"),
+  proposals: () => get<{ proposals: Proposal[] }>("/api/proposals"),
+  drafts: (statuses?: DraftStatus[]) =>
+    get<{ drafts: Draft[]; counts: Record<DraftStatus, number> }>(
+      `/api/drafts${statuses?.length ? `?status=${statuses.join(",")}` : ""}`,
+    ),
+  draft: (id: number) => get<Draft>(`/api/drafts/${id}`),
+  generateDrafts: (req: { lead_ids: number[]; sender_account_id?: number | null; recipient_type?: string }) =>
+    post<Job<GenerateResult>>("/api/drafts/generate", req),
+  updateDraft: (id: number, body: DraftPatch) => patch<Draft>(`/api/drafts/${id}`, body),
+  regenerateDraft: (id: number, alternative: boolean, instructions = "") =>
+    post<Draft>(`/api/drafts/${id}/regenerate`, { alternative, instructions }),
+  revertDraft: (id: number) => post<Draft>(`/api/drafts/${id}/revert`, {}),
+  approveDraft: (id: number, allow_repeat?: boolean) => post<Draft>(`/api/drafts/${id}/approve`, { allow_repeat }),
+  cancelDraft: (id: number) => post<Draft>(`/api/drafts/${id}/cancel`, {}),
+  reopenDraft: (id: number) => post<Draft>(`/api/drafts/${id}/reopen`, {}),
+  previewDraft: (id: number) => get<DraftPreview>(`/api/drafts/${id}/preview`),
+  sendDrafts: (req: { draft_ids: number[]; dry_run: boolean; confirm_live_send: boolean }) =>
+    post<Job<DraftSendResult>>("/api/drafts/send", req),
+  setLeadRecipientType: (leadId: number, recipient_type: string) =>
+    patch<Lead>(`/api/leads/${leadId}/recipient-type`, { recipient_type }),
+
+  // --- Settings ---
+  settings: () => get<SettingsResponse>("/api/settings"),
+  saveSettings: (body: Partial<AppSettings> | Record<string, unknown>) => put<SettingsResponse>("/api/settings", body),
+  suppression: () => get<{ items: { value: string; reason: string; created_at: string }[] }>("/api/suppression"),
+  addSuppression: (value: string, reason: string) =>
+    post<{ items: { value: string; reason: string; created_at: string }[] }>("/api/suppression", { value, reason }),
+  removeSuppression: (value: string) =>
+    del<{ items: { value: string; reason: string; created_at: string }[] }>(`/api/suppression?value=${encodeURIComponent(value)}`),
+
+  // --- Sending accounts ---
+  accounts: () =>
+    get<{ accounts: SenderAccount[]; default_id: number | null; providers: Record<string, ProviderPreset> }>("/api/sender-accounts"),
+  account: (id: number) => get<SenderAccount>(`/api/sender-accounts/${id}`),
+  createAccount: (body: AccountInput) => post<SenderAccount>("/api/sender-accounts", body),
+  updateAccount: (id: number, body: AccountInput) => patch<SenderAccount>(`/api/sender-accounts/${id}`, body),
+  deleteAccount: (id: number) => del<{ ok: boolean }>(`/api/sender-accounts/${id}`),
+  defaultAccount: (id: number) => post<SenderAccount>(`/api/sender-accounts/${id}/default`, {}),
+  clearCooldown: (id: number) => post<SenderAccount>(`/api/sender-accounts/${id}/clear-cooldown`, {}),
+  testAccount: (id: number) =>
+    post<{ ok: boolean; message: string; account: SenderAccount }>(`/api/sender-accounts/${id}/test`, {}),
+  testEmail: (id: number, to: string) =>
+    post<{ ok: boolean; message: string; account: SenderAccount }>(`/api/sender-accounts/${id}/test-email`, { to }),
+  dnsCheck: (id: number) => get<DnsCheck>(`/api/sender-accounts/${id}/dns`),
+
+  history: () => get<History>("/api/campaigns/history"),
+  job: <R>(id: string) => get<Job<R>>(`/api/jobs/${id}`),
+  jobs: () => get<{ jobs: Job[]; active: Job | null }>("/api/jobs"),
+
+  /**
+   * Downloads the real .xlsx produced by the backend (pandas + openpyxl)
+   * and triggers a browser download. Returns the filename and row count.
+   */
+  async exportLeads(scope: ExportScope, ids?: number[]): Promise<{ filename: string; rows: number }> {
+    const params = new URLSearchParams({ scope });
+    (ids || []).forEach((id) => params.append("ids", String(id)));
+
+    let res: Response;
+    try {
+      res = await fetch(`${API_BASE_URL}/api/leads/export?${params.toString()}`, { cache: "no-store" });
+    } catch {
+      throw new ApiError(0, `Cannot reach the backend at ${API_BASE_URL}.`);
+    }
+    if (!res.ok) {
+      let detail: unknown = null;
+      try {
+        detail = (await res.json()).detail;
+      } catch {
+        /* ignore */
+      }
+      throw new ApiError(res.status, messageFromDetail(detail, `Excel export failed (HTTP ${res.status})`));
+    }
+
+    const type = res.headers.get("Content-Type") || "";
+    if (!type.includes("spreadsheetml")) {
+      throw new ApiError(500, `Unexpected export content type: ${type || "unknown"}`);
+    }
+
+    const disposition = res.headers.get("Content-Disposition") || "";
+    const match = /filename="?([^"]+)"?/i.exec(disposition);
+    const filename = match ? match[1] : `cuibex_${scope}_leads.xlsx`;
+    const rows = Number(res.headers.get("X-Export-Rows") || "0");
+
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 10_000);
+
+    return { filename, rows };
+  },
+};

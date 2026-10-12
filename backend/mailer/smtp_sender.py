@@ -1,0 +1,126 @@
+"""
+SMTP sending.
+
+SMTPMailer() with no argument uses the SMTP_* values from .env (the
+original behaviour). SMTPMailer(account) uses a sending account from
+mailer/accounts.py (a dict with host/port/security/username/password/
+from_email/from_name).
+
+send() returns the Message-ID. It only returns when the SMTP server has
+accepted the message for the recipient; anything else raises.
+"""
+
+import smtplib
+import socket
+import ssl
+from email.message import EmailMessage
+from email.utils import formataddr, make_msgid
+
+from config.settings import settings
+
+
+def env_account():
+    """The .env SMTP settings, in the same shape as a saved account."""
+    port = settings.smtp_port
+    return {
+        "id": 0,
+        "host": settings.smtp_host,
+        "port": port,
+        "security": "ssl" if port == 465 else ("starttls" if settings.smtp_use_tls else "none"),
+        "username": settings.smtp_username,
+        "password": settings.smtp_password,
+        "from_email": settings.smtp_username,
+        "from_name": settings.sender_name,
+    }
+
+
+class SMTPMailer:
+    def __init__(self, account=None):
+        self.account = account or env_account()
+        a = self.account
+        if not all([a.get("host"), a.get("username"), a.get("password")]):
+            raise RuntimeError("SMTP settings are incomplete")
+
+    def _connect(self):
+        a = self.account
+        timeout = 30
+        if a.get("security") == "ssl":
+            s = smtplib.SMTP_SSL(a["host"], int(a["port"]), timeout=timeout,
+                                 context=ssl.create_default_context())
+        else:
+            s = smtplib.SMTP(a["host"], int(a["port"]), timeout=timeout)
+            if a.get("security") == "starttls":
+                s.starttls(context=ssl.create_default_context())
+        s.login(a["username"], a["password"])
+        return s
+
+    def test_connection(self):
+        """Connect, encrypt and log in, without sending anything."""
+        s = self._connect()
+        try:
+            s.noop()
+        finally:
+            try:
+                s.quit()
+            except smtplib.SMTPException:
+                pass
+
+    def send(self, to_email, subject, body, sender_name=None, unsubscribe_mailto=None):
+        a = self.account
+        from_email = a.get("from_email") or a["username"]
+        m = EmailMessage()
+        m["From"] = formataddr((sender_name or a.get("from_name") or "", from_email))
+        m["To"] = to_email
+        m["Subject"] = subject
+        domain = from_email.split("@", 1)[1] if "@" in from_email else None
+        m["Message-ID"] = make_msgid(domain=domain)
+        if unsubscribe_mailto:
+            m["List-Unsubscribe"] = f"<mailto:{unsubscribe_mailto}?subject=unsubscribe>"
+        m.set_content(body)
+
+        with self._connect() as s:
+            refused = s.send_message(m)
+        if refused and to_email in refused:
+            code, msg = refused[to_email]
+            raise smtplib.SMTPRecipientsRefused({to_email: (code, msg)})
+        return m["Message-ID"]
+
+
+def classify_error(exc):
+    """
+    Turn an SMTP exception into (kind, user_message, cooldown_seconds).
+
+    kind: auth | quota | temporary | recipient | connection | other
+    Secrets are never included in the message.
+    """
+    text = str(exc)
+    code = getattr(exc, "smtp_code", None)
+    low = text.lower()
+
+    if isinstance(exc, smtplib.SMTPAuthenticationError):
+        hint = ""
+        if "gmail" in low or "google" in low or code in (534, 535):
+            hint = (" For Gmail you need an App Password (Google Account > Security > "
+                    "2-Step Verification > App passwords), not your normal password.")
+        return "auth", f"Login rejected by the SMTP server ({code}).{hint}", 0
+
+    if ("5.4.5" in text or "quota" in low or "daily user sending limit" in low
+            or "sending limit" in low or "too many" in low):
+        return "quota", ("The provider says this account hit a sending limit. "
+                         "Sending from it is paused for 24 hours."), 24 * 3600
+
+    if isinstance(exc, smtplib.SMTPRecipientsRefused):
+        return "recipient", f"The server refused the recipient address: {text[:300]}", 0
+
+    if code in (421, 450, 451, 452) or isinstance(exc, smtplib.SMTPServerDisconnected):
+        return "temporary", (f"Temporary server error ({code or 'disconnected'}). "
+                             "Sending from this account is paused for 1 hour."), 3600
+
+    # smtplib.SMTPException subclasses OSError, so check it isn't one first.
+    if isinstance(exc, smtplib.SMTPConnectError) or (
+        isinstance(exc, (socket.timeout, ConnectionError, OSError))
+        and not isinstance(exc, smtplib.SMTPException)
+    ):
+        return "connection", f"Could not connect to the SMTP server: {text[:300]}", 0
+
+    return "other", f"SMTP error: {text[:300]}", 0

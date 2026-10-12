@@ -1,0 +1,198 @@
+# CUIBEX CRM — Lead Management & Email Automation
+
+Next.js + FastAPI version of the original Streamlit app. The Python business
+logic (Foursquare search, website scraping, scoring, proposal engine, Gemini
+prompts, SQLite, Excel export, SMTP) is the original code, served through a
+REST API.
+
+```
+cuibex-crm/
+├── backend/                FastAPI + the original Python modules
+│   ├── api/                main.py (routes), schemas.py, jobs.py (background jobs)
+│   ├── pipeline.py         FIND / QUALIFY / SEND logic, moved from app.py
+│   ├── services_catalog.py official services + autocomplete + counties
+│   ├── providers/          foursquare_provider.py (moved verbatim from app.py)
+│   ├── ai/ database/ enrichment/ exports/ leads/ mailer/ models/ scraper/ utils/
+│   ├── proposals/ proposal_engine.py counties.json config/
+│   ├── data/leads.db       your existing database (kept as-is)
+│   └── tests/              API end-to-end tests (external services faked)
+├── frontend/               Next.js 15 · React 19 · TypeScript · Tailwind CSS
+│   └── src/app, src/views, src/components, src/lib/api.ts
+├── legacy-streamlit/       original app.py, kept for reference only
+├── .env.example            every environment variable, documented
+├── docker-compose.yml
+├── PARITY.md               feature-by-feature checklist vs. the Streamlit app
+└── TEST_REPORT.md          what was tested, how, and what was not
+```
+
+## Requirements
+
+- Python 3.11 or newer (3.12 recommended)
+- Node.js 20 or newer (22 LTS recommended)
+
+## 1. Configure
+
+From the project folder in PowerShell:
+
+```powershell
+Copy-Item .env.example .env
+notepad .env
+```
+
+**To reuse your existing settings,** copy your old `b2b-lead-automation\.env`
+into the project folder, then add the new optional lines from
+`.env.example` (`SENDER_TITLE`, `SENDER_COMPANY`, `SENDER_WEBSITE`,
+`SENDER_EMAIL`, `DATABASE_PATH`, `EXPORT_DIR`, `API_HOST`, `API_PORT`,
+`CORS_ORIGINS`). All of them have defaults, so the old file also works unchanged.
+
+> Your old `.env` has `DRY_RUN=false`. That makes the Send page start in
+> **live** mode. Set `DRY_RUN=true` until you have checked a dry run.
+
+## 2. Start the backend (terminal 1)
+
+```powershell
+cd backend
+py -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install --upgrade pip
+pip install -r requirements.txt
+python run_api.py --reload
+```
+
+If PowerShell blocks activation:
+
+```powershell
+Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
+.\.venv\Scripts\Activate.ps1
+```
+
+The API runs at http://127.0.0.1:8000. Interactive docs are at
+http://127.0.0.1:8000/docs, and http://127.0.0.1:8000/api/health should return
+`"status": "ok"`. An equivalent start command is
+`uvicorn api.main:app --reload --port 8000`.
+
+## 3. Start the frontend (terminal 2)
+
+```powershell
+cd frontend
+Copy-Item .env.local.example .env.local
+npm install
+npm run dev
+```
+
+Open http://localhost:3000.
+
+For a production build: `npm run build`, then `npm start`.
+
+## Workflow
+
+1. **Find Businesses.** Enter a keyword (with related-service suggestions), a
+   state, a county, and optionally a city, ZIP and limit.
+2. **Qualify Leads.** Scrapes each website for emails, matches one of the 25
+   proposals (`proposals/proposal_keywords.json` + Gemini), scores the lead,
+   and asks Gemini whether the company is a likely **customer, partner,
+   competitor or uncertain**. It also sets a **recipient type** (see below).
+3. **Qualified Leads.** The table of QUALIFIED leads, with export to Excel.
+4. **Review & Send.** Nothing is sent without your approval:
+   1. Tick eligible leads and click **Generate drafts** (AI writes one email
+      per lead; nothing is sent).
+   2. Open each draft: check recipient, company, recipient type, proposal and
+      sending account; edit the subject/body; **Regenerate** or ask for an
+      **Alternative version**; **Preview** the final email; then **Approve**
+      (or **Cancel**). Your edits never change the proposals or the template;
+      the generated version is kept under "Generated version".
+   3. In the **Approved** tab, tick emails and click **Send**. A confirmation
+      lists every recipient with a **Remove** button. Use **Dry Run** first.
+5. **Sending History.** Campaigns, every email (with Message-ID and sending
+   account), and all emailed leads.
+6. **Settings.** Sending accounts, email & AI settings, do-not-email list.
+
+### Recipient types
+Business Owner / Decision-Maker, Project / Technical Department, General
+Company Email, Sales / Business Development. The type comes from real evidence
+(e.g. `info@` = General, `projects@` = Technical, a job title on the website),
+then an AI suggestion that cites evidence, otherwise your default from
+Settings (shown as "unconfirmed"). You can change it on any draft. Tone,
+opening, value and call to action per type live in one file:
+`backend/ai/recipient_strategy.py`.
+
+### New vs. previously contacted, new vs. existing account
+* **Contact:** "New contact" / "Previously contacted" is worked out from real
+  send history (email log + leads marked sent). Previously contacted
+  addresses are blocked unless you tick **Allow follow-up** on the draft (or
+  turn the block off in Settings).
+* **Sending account:** each account is marked **New account** (starts with
+  warm-up: a small daily limit that grows each day) or **Existing account**.
+
+### Sending accounts, limits and warm-up
+* The SMTP account in `.env` appears automatically as "From .env"; its
+  password is read from `.env` and never copied into the database.
+* Accounts added on the Settings page store their password **encrypted**
+  (key in `backend/data/secret.key`, created automatically; back it up with
+  `leads.db`, or set `SECRETS_KEY` in `.env`). Passwords are never shown again.
+* Per account: daily limit, minimum seconds between emails, opt-in warm-up,
+  connection test, test email to **your own** addresses only, SPF/DKIM/DMARC
+  lookup, and an error history. When the provider reports a limit or block
+  the account pauses (24 h for quota, 1 h for temporary errors). Emails are
+  never moved to another account to get around a limit.
+* Warm-up never sends fake emails or fake engagement and cannot guarantee a
+  provider won't restrict an account.
+* Every real email gets a `List-Unsubscribe` header and, from Settings, an
+  opt-out line and your postal address (CAN-SPAM). Add people who opt out to
+  the **Do-not-email list**.
+
+Security: the app has no login and is meant to run only on your own PC
+(`API_HOST=127.0.0.1`; Docker ports are bound to 127.0.0.1). Don't expose it to
+a network.
+
+## Docker (optional)
+
+```powershell
+Copy-Item .env.example .env   # then fill it in (if you have the example file)
+docker compose up --build
+```
+
+The frontend is at http://localhost:3000 and the API at http://localhost:8000.
+`backend\data` and `backend\exports` are mounted as volumes, so data persists.
+
+## Tests
+
+```powershell
+cd backend
+.\.venv\Scripts\Activate.ps1
+python -m unittest -v tests.test_api
+```
+
+The tests start the real API on a temporary database. Only Foursquare,
+Gemini, the prospect websites and the SMTP server are replaced with local
+fakes, so no email is sent and no API quota is used. To type-check the
+frontend, run `npm run typecheck` in `frontend`.
+
+## Environment variables
+
+See `.env.example`. Only `NEXT_PUBLIC_API_BASE_URL` belongs to the frontend.
+API keys and SMTP credentials stay on the backend and are never sent to the
+browser (`GET /api/config` returns only non-secret values and true/false flags).
+
+## API overview
+
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/api/health` | Health + database check |
+| GET | `/api/config` | Non-secret config (dry-run default, sender, which keys are set) |
+| GET | `/api/stats` | The 7 dashboard metrics (original `stats()`) |
+| GET | `/api/services/suggest?q=` | Related official services (original autocomplete) |
+| GET | `/api/locations/states`, `/api/locations/counties?state=` | counties.json |
+| GET | `/api/leads[?status=]` | All leads, ordered by score |
+| GET | `/api/leads/qualified` | lead_status QUALIFIED / READY |
+| GET | `/api/leads/sendable` | `get_sendable()` |
+| GET | `/api/leads/sent`, `/api/leads/{id}` | |
+| POST | `/api/leads/search` | FIND BUSINESSES |
+| POST | `/api/leads/qualify` | QUALIFY LEADS (background job, 202) |
+| GET | `/api/leads/export?scope=qualified\|all\|sendable\|sent[&ids=]` | Real `.xlsx` download |
+| POST | `/api/campaigns/send` | SEND (background job, 202; live needs `confirm_live_send`) |
+| GET | `/api/campaigns/history`, `/api/campaigns/{id}/log` | Sending history |
+| GET | `/api/jobs`, `/api/jobs/{id}` | Job progress / result |
+
+Only one data-changing job (search, qualify or send) runs at a time. A second
+one gets HTTP 409, so double-clicks cannot start two campaigns.

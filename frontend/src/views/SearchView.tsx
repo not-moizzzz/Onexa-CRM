@@ -1,0 +1,242 @@
+"use client";
+
+import Link from "next/link";
+import { useEffect, useState } from "react";
+import type { FormEvent } from "react";
+import { DataTable } from "@/components/DataTable";
+import { LeadDrawer, leadColumns } from "@/components/leads";
+import { StatsRow } from "@/components/shell";
+import { Alert, Button, Card, Field, inputCls, PageHeader } from "@/components/ui";
+import { useAppState } from "@/lib/app-state";
+import { api, ApiError } from "@/lib/api";
+import type { Lead, SearchResult } from "@/lib/types";
+
+export default function SearchView() {
+  const { criteria, setCriteria, refreshStats, bumpData } = useAppState();
+  const [states, setStates] = useState<string[]>([]);
+  const [counties, setCounties] = useState<string[]>([]);
+  const [suggestions, setSuggestions] = useState<string[]>([]);
+  const [loadErr, setLoadErr] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [warning, setWarning] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [result, setResult] = useState<SearchResult | null>(null);
+  const [detail, setDetail] = useState<Lead | null>(null);
+
+  useEffect(() => {
+    api
+      .states()
+      .then((r) => {
+        setStates(r.states);
+        if (r.error) setLoadErr(r.error);
+      })
+      .catch((e) => setLoadErr(e instanceof ApiError ? e.message : String(e)));
+  }, []);
+
+  useEffect(() => {
+    if (!criteria.state) {
+      setCounties([]);
+      return;
+    }
+    api
+      .counties(criteria.state)
+      .then((r) => setCounties(r.counties))
+      .catch((e) => setLoadErr(e instanceof ApiError ? e.message : String(e)));
+  }, [criteria.state]);
+
+  // "Related official services" autocomplete (original get_matching_services)
+  useEffect(() => {
+    const q = criteria.keyword.trim();
+    if (!q) {
+      setSuggestions([]);
+      return;
+    }
+    const t = setTimeout(() => {
+      api
+        .suggestServices(q)
+        .then((r) => setSuggestions(r.suggestions))
+        .catch(() => setSuggestions([]));
+    }, 200);
+    return () => clearTimeout(t);
+  }, [criteria.keyword]);
+
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    setWarning(null);
+    setError(null);
+
+    // Same checks and messages as the Streamlit FIND BUSINESSES button.
+    if (!criteria.keyword.trim()) return setWarning("Please enter a business keyword.");
+    if (!criteria.state) return setWarning("Please select a U.S. State.");
+    if (!criteria.county) return setWarning("Please select a County.");
+
+    setBusy(true);
+    try {
+      const r = await api.searchBusinesses({ ...criteria, limit: Number(criteria.limit) || 20 });
+      setResult(r);
+      await refreshStats();
+      bumpData();
+    } catch (err) {
+      const msg = err instanceof ApiError ? err.message : String(err);
+      setError(err instanceof ApiError && err.status === 409 ? `${msg} (${err.activeJob?.type ?? "job"} in progress)` : msg);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <>
+      <PageHeader
+        title="Find Businesses"
+        description="Searches the Foursquare Places API, normalises and de-duplicates the results, and saves them to the database."
+      />
+      <StatsRow />
+
+      <div className="mt-6 grid gap-6 xl:grid-cols-[380px_1fr]">
+        <Card title="Search">
+          {loadErr && (
+            <div className="mb-4">
+              <Alert tone="error">{loadErr}</Alert>
+            </div>
+          )}
+          <form className="space-y-4" onSubmit={submit} noValidate>
+            <Field label="Service / Keyword" htmlFor="keyword">
+              <input
+                id="keyword"
+                className={inputCls}
+                placeholder="Type a service, e.g. deck, structural, kitchen..."
+                value={criteria.keyword}
+                onChange={(e) => setCriteria({ keyword: e.target.value })}
+                autoComplete="off"
+              />
+              {criteria.keyword.trim() && (
+                <div className="mt-2">
+                  {suggestions.length > 0 ? (
+                    <>
+                      <p className="mb-1 text-xs text-slate-500">Related official services:</p>
+                      <div className="flex flex-wrap gap-1.5" data-testid="suggestions">
+                        {suggestions.map((s) => (
+                          <button
+                            type="button"
+                            key={s}
+                            onClick={() => setCriteria({ keyword: s })}
+                            className="rounded-full bg-brand-50 px-2.5 py-1 text-xs font-medium text-brand-700 ring-1 ring-inset ring-brand-100 hover:bg-brand-100"
+                          >
+                            ➜ {s}
+                          </button>
+                        ))}
+                      </div>
+                    </>
+                  ) : (
+                    <p className="text-xs text-slate-500">No related official service found.</p>
+                  )}
+                </div>
+              )}
+            </Field>
+
+            <Field label="Country" htmlFor="country">
+              <input id="country" className={inputCls} value={criteria.country} onChange={(e) => setCriteria({ country: e.target.value })} />
+            </Field>
+
+            <Field label="State" htmlFor="state">
+              <select
+                id="state"
+                className={inputCls}
+                value={criteria.state}
+                onChange={(e) => setCriteria({ state: e.target.value, county: "" })}
+              >
+                <option value="">Select a State</option>
+                {states.map((s) => (
+                  <option key={s} value={s}>
+                    {s}
+                  </option>
+                ))}
+              </select>
+            </Field>
+
+            <Field label="County" htmlFor="county">
+              <select
+                id="county"
+                className={inputCls}
+                value={criteria.county}
+                disabled={!criteria.state}
+                onChange={(e) => setCriteria({ county: e.target.value })}
+              >
+                <option value="">{criteria.state ? "Select a County" : "Select a State First"}</option>
+                {counties.map((c) => (
+                  <option key={c} value={c}>
+                    {c}
+                  </option>
+                ))}
+              </select>
+            </Field>
+
+            <Field label="City (Optional)" htmlFor="city">
+              <input id="city" className={inputCls} placeholder="e.g. Savannah" value={criteria.city} onChange={(e) => setCriteria({ city: e.target.value })} />
+            </Field>
+
+            <Field label="ZIP Code" htmlFor="zip">
+              <input id="zip" className={inputCls} value={criteria.zip_code} onChange={(e) => setCriteria({ zip_code: e.target.value })} />
+            </Field>
+
+            <Field label="Search limit" htmlFor="limit" hint="1–50 results per search">
+              <input
+                id="limit"
+                type="number"
+                min={1}
+                max={50}
+                className={inputCls}
+                value={criteria.limit}
+                onChange={(e) => setCriteria({ limit: Math.max(1, Math.min(50, Number(e.target.value) || 1)) })}
+              />
+            </Field>
+
+            {warning && <Alert tone="warning">{warning}</Alert>}
+
+            <Button type="submit" className="w-full" loading={busy}>
+              {busy ? "Searching businesses with Foursquare..." : "🔎 FIND BUSINESSES"}
+            </Button>
+          </form>
+        </Card>
+
+        <div className="min-w-0 space-y-4">
+          {error && (
+            <Alert tone="error" title="Business search failed" onClose={() => setError(null)}>
+              {error.replace(/^Business search failed: /, "")}
+            </Alert>
+          )}
+          {result && (
+            <Alert tone={result.unique_count > 0 ? "success" : "info"}>
+              {result.unique_count > 0
+                ? `Found ${result.unique_count} unique businesses.`
+                : "Foursquare returned no businesses for this search."}
+              {result.unique_count > 0 && (
+                <>
+                  {" "}
+                  Next:{" "}
+                  <Link href="/qualify" className="font-semibold underline">
+                    qualify leads
+                  </Link>
+                  .
+                </>
+              )}
+            </Alert>
+          )}
+          <Card title="Search results" description="Businesses returned by this search (saved to the database).">
+            <DataTable
+              testId="search-results"
+              columns={leadColumns({ primary: ["business_name", "website", "email", "phone", "address", "city", "state", "zip_code", "industry"] })}
+              rows={result?.leads || []}
+              rowKey={(l, i) => `${l.business_name}-${l.website}-${i}`}
+              loading={busy}
+              onRowClick={setDetail}
+              emptyMessage={result ? "Foursquare returned no businesses for this search." : "Run a search to see businesses here."}
+            />
+          </Card>
+        </div>
+      </div>
+
+      <LeadDrawer lead={detail} onClose={() => setDetail(null)} />
+    </>
+  );
+}

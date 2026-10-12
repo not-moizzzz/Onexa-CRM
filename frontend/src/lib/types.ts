@@ -1,0 +1,427 @@
+// Mirrors database/db.py FIELDS (+ id) and the extra keys returned by the
+// QUALIFY pipeline. Values come straight from SQLite / Python dicts.
+
+export interface Lead {
+  id?: number;
+  business_name: string;
+  website: string;
+  industry: string;
+  description: string;
+  contact_name: string;
+  job_title: string;
+  email: string;
+  phone: string;
+  address: string;
+  city: string;
+  county: string;
+  state: string;
+  country: string;
+  zip_code: string;
+  linkedin_url: string;
+  source: string;
+  lead_score: number;
+  lead_status: string;
+  email_status: string;
+  email_sent: number;
+  sender_name: string;
+  campaign_id: string;
+  created_at: string;
+  updated_at: string;
+  sent_at: string;
+  ai_analysis: string | Record<string, unknown> | null;
+  services: string;
+  // Saved by QUALIFY (see database/db.py EXTRA_FIELDS)
+  recipient_type?: RecipientTypeKey | "" | null;
+  recipient_type_source?: string | null;
+  recipient_type_evidence?: string | null;
+  prospect_fit?: ProspectFit | "" | null;
+  fit_reason?: string | null;
+  proposal_id?: string | null;
+  proposal_category?: string | null;
+  proposal_lines?: string | string[] | null;
+  // Present only in QUALIFY results (not persisted, same as the original)
+  proposal_lead_quality?: string;
+  proposal_lead_quality_score?: number;
+  proposal_lead_quality_reasons?: string[];
+  recommended_proposal?: string | null;
+  recommended_proposal_id?: string | number | null;
+  proposal_relevance_score?: number;
+  relevant_proposal_lines?: string[];
+  competitor_signals?: unknown[];
+  proposal_matches?: unknown[];
+  proposal_analysis_error?: string;
+  last_error?: string;
+  [key: string]: unknown;
+}
+
+export const LEAD_FIELDS: (keyof Lead)[] = [
+  "id",
+  "business_name",
+  "website",
+  "industry",
+  "description",
+  "contact_name",
+  "job_title",
+  "email",
+  "phone",
+  "address",
+  "city",
+  "county",
+  "state",
+  "country",
+  "zip_code",
+  "linkedin_url",
+  "source",
+  "lead_score",
+  "lead_status",
+  "email_status",
+  "email_sent",
+  "sender_name",
+  "campaign_id",
+  "created_at",
+  "updated_at",
+  "sent_at",
+  "ai_analysis",
+  "services",
+  "recipient_type",
+  "recipient_type_source",
+  "recipient_type_evidence",
+  "prospect_fit",
+  "fit_reason",
+  "proposal_id",
+  "proposal_category",
+  "proposal_lines",
+];
+
+export interface Stats {
+  businesses_found: number;
+  unique_businesses: number;
+  emails_found: number;
+  verified_emails: number;
+  quality_leads: number;
+  ready_to_send: number;
+  emails_sent: number;
+}
+
+export interface PublicConfig {
+  dry_run_default: boolean;
+  max_emails_per_run: number;
+  gemini_model: string;
+  sender: {
+    name: string;
+    title: string;
+    company: string;
+    website: string;
+    email: string;
+    from_address: string;
+  };
+  configured: {
+    gemini: boolean;
+    foursquare: boolean;
+    smtp: boolean;
+    email_finder: boolean;
+    email_verification: boolean;
+  };
+  smtp: { host: string; port: number; tls: boolean };
+  counties_error: string;
+}
+
+export type JobStatus = "queued" | "running" | "succeeded" | "failed";
+
+export interface Job<R = unknown> {
+  id: string;
+  type: "search" | "qualify" | "send" | "drafts";
+  params: Record<string, unknown>;
+  status: JobStatus;
+  progress: { current: number; total: number; message: string };
+  logs: { t: string; msg: string }[];
+  result: R | null;
+  error: string | null;
+  error_type: string | null;
+  created_at: string;
+  started_at: string | null;
+  finished_at: string | null;
+}
+
+export interface SearchRequest {
+  keyword: string;
+  country: string;
+  state: string;
+  county: string;
+  city: string;
+  zip_code: string;
+  limit: number;
+}
+
+export interface SearchResult {
+  raw_count: number;
+  unique_count: number;
+  leads: Lead[];
+  job_id: string;
+  stats: Stats;
+}
+
+export interface QualifyResult {
+  processed: number;
+  skipped_sent: number;
+  ai_enabled: boolean;
+  status_counts: Record<string, number>;
+  leads: Lead[];
+}
+
+export interface SendResultRow {
+  lead_id: number | null;
+  business: string;
+  email: string;
+  subject: string;
+  body: string;
+  status: string;
+}
+
+export interface SendResult {
+  dry_run: boolean;
+  max_send: number;
+  total_leads: number;
+  sendable_count: number;
+  debug: Record<string, string | number>[];
+  campaign_id: string | null;
+  outcome: "no_leads" | "insufficient" | "completed";
+  message: string;
+  results: SendResultRow[];
+  summary: { sent: number; dry_run: number; failed: number };
+}
+
+export interface EmailLogRow {
+  id: number;
+  campaign_id: string;
+  lead_id: number | null;
+  business_name: string;
+  email: string;
+  subject: string;
+  body: string;
+  status: string;
+  error: string;
+  dry_run: number;
+  created_at: string;
+}
+
+export interface CampaignSummary {
+  campaign_id: string;
+  started_at: string | null;
+  sent: number;
+  dry_run: number;
+  failed: number;
+  total: number;
+  source: "email_log" | "leads";
+}
+
+export interface History {
+  campaigns: CampaignSummary[];
+  log: EmailLogRow[];
+  sent_leads: Lead[];
+}
+
+export type ExportScope = "qualified" | "all" | "sendable" | "sent";
+
+// ---------------------------------------------------------------
+// Review & Send workflow, sending accounts, settings
+// ---------------------------------------------------------------
+
+export type RecipientTypeKey = "owner" | "technical" | "general" | "sales";
+export type ProspectFit = "customer" | "partner" | "competitor" | "uncertain";
+export type DraftStatus = "DRAFT" | "AWAITING_REVIEW" | "APPROVED" | "SENDING" | "SENT" | "FAILED" | "CANCELLED";
+
+export interface RecipientType {
+  key: RecipientTypeKey;
+  label: string;
+  examples: string;
+  cta: string;
+}
+
+export interface Proposal {
+  id: string;
+  category: string;
+  subject: string;
+  body: string;
+}
+
+export interface ContactHistory {
+  state: "new" | "previously_contacted";
+  sent_count: number;
+  last_sent_at: string | null;
+}
+
+export interface DraftContext {
+  recipient_type_label?: string;
+  recipient_type_source?: "user" | "rule" | "ai" | "default";
+  recipient_type_evidence?: string;
+  prospect_fit?: ProspectFit;
+  fit_reason?: string;
+  proposal_category?: string;
+  proposal_lines?: string[];
+  lead_score?: number;
+  lead_status?: string;
+  industry?: string;
+  city?: string;
+  state?: string;
+  contact_name?: string;
+  job_title?: string;
+  contact_history?: ContactHistory;
+  ai_notes?: Record<string, unknown>;
+}
+
+export interface Draft {
+  id: number;
+  lead_id: number;
+  recipient_email: string;
+  recipient_name: string;
+  business_name: string;
+  website: string;
+  recipient_type: RecipientTypeKey;
+  recipient_type_label: string;
+  proposal_id: string;
+  proposal_category: string;
+  sender_account_id: number | null;
+  generated_subject: string;
+  generated_body: string;
+  subject: string;
+  body: string;
+  status: DraftStatus;
+  source: "ai" | "template";
+  variant: number;
+  edited: number;
+  allow_repeat: number;
+  context: DraftContext;
+  error: string | null;
+  message_id: string | null;
+  campaign_id: string | null;
+  created_at: string;
+  updated_at: string;
+  approved_at: string | null;
+  sent_at: string | null;
+  contact_state?: "new" | "previously_contacted";
+  problems?: string[];
+  warnings?: string[];
+  sender_account?: SenderAccount | null;
+}
+
+export interface DraftPreview {
+  from: string;
+  to: string;
+  subject: string;
+  body: string;
+  list_unsubscribe: string;
+}
+
+export interface GenerateResult {
+  created: number[];
+  created_count: number;
+  skipped: { lead_id: number; business: string; reason: string }[];
+}
+
+export interface DraftSendRow {
+  draft_id: number;
+  lead_id: number;
+  business: string;
+  email: string;
+  subject: string;
+  body: string;
+  status: string;
+  message_id?: string;
+}
+
+export interface DraftSendResult {
+  dry_run: boolean;
+  campaign_id: string | null;
+  results: DraftSendRow[];
+  skipped: { draft_id: number; business: string; email: string; reason: string }[];
+  summary: { sent: number; dry_run: number; failed: number; skipped: number };
+  message: string;
+}
+
+export interface SenderEvent {
+  kind: string;
+  status: string;
+  detail: string;
+  created_at: string;
+}
+
+export interface SenderAccount {
+  id: number;
+  label: string;
+  source: "env" | "db";
+  provider: string;
+  from_name: string;
+  from_email: string;
+  smtp_host: string;
+  smtp_port: number;
+  security: "starttls" | "ssl" | "none";
+  username: string;
+  has_password: boolean;
+  account_age: "new" | "existing";
+  is_active: boolean;
+  is_default: boolean;
+  daily_limit: number;
+  effective_daily_limit: number;
+  sent_today: number;
+  remaining_today: number;
+  min_delay_seconds: number;
+  warmup_enabled: boolean;
+  warmup_start_date: string | null;
+  warmup_start_limit: number;
+  warmup_daily_increase: number;
+  dkim_selector: string;
+  last_test_at: string | null;
+  last_test_ok: boolean | null;
+  last_test_error: string;
+  cooldown_until: string | null;
+  last_send_at: string | null;
+  status: "ready" | "untested" | "error" | "cooldown" | "limit_reached" | "inactive";
+  blocked_reason: string | null;
+  provider_notes: string[];
+  events?: SenderEvent[];
+}
+
+export interface ProviderPreset {
+  label: string;
+  host: string;
+  port: number;
+  security: "starttls" | "ssl" | "none";
+  max_daily: number;
+  notes: string[];
+}
+
+export interface DnsCheck {
+  domain: string;
+  checked_at: string;
+  free_provider: boolean;
+  spf: { found: boolean; record: string } | null;
+  dmarc: { found: boolean; record: string } | null;
+  dkim: { found: boolean; selector: string; record: string } | null;
+  notes: string[];
+}
+
+export interface AppSettings {
+  sender_name: string;
+  sender_title: string;
+  sender_company: string;
+  sender_website: string;
+  sender_email: string;
+  company_postal_address: string;
+  include_opt_out_line: boolean;
+  opt_out_text: string;
+  default_recipient_type: "auto" | RecipientTypeKey;
+  ai_extra_instructions: string;
+  ai_max_words: number;
+  default_dry_run: boolean;
+  max_emails_per_run: number;
+  block_previously_contacted: boolean;
+  warmup_test_recipients: string[];
+}
+
+export interface SettingsResponse {
+  settings: AppSettings;
+  env_defaults: Record<string, string | number | boolean>;
+  identity: { name: string; title: string; company: string; website: string; email: string };
+  footer_preview: string;
+}
