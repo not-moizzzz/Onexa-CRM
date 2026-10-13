@@ -25,7 +25,6 @@ from database.db import (  # noqa: E402
     get_all,
     get_by_ids,
     get_by_status,
-    get_campaigns,
     get_email_log,
     get_sendable,
     get_sent_leads,
@@ -39,9 +38,10 @@ import services_catalog  # noqa: E402
 
 from api import jobs  # noqa: E402
 from api.outreach_routes import router as outreach_router  # noqa: E402
+from api.workflow_routes import router as workflow_router  # noqa: E402
 from api.schemas import QualifyRequest, SearchRequest, SendRequest  # noqa: E402
 from config import app_settings  # noqa: E402
-from database.outreach_db import init_outreach  # noqa: E402
+from database.outreach_db import campaign_overview, init_outreach  # noqa: E402
 from mailer import accounts  # noqa: E402
 
 @asynccontextmanager
@@ -70,6 +70,7 @@ app.add_middleware(
 )
 
 app.include_router(outreach_router)
+app.include_router(workflow_router)
 
 _export_lock = threading.Lock()
 
@@ -338,7 +339,7 @@ def send_campaign(req: SendRequest):
 @app.get("/api/campaigns/history")
 def campaign_history(limit: int = Query(500, ge=1, le=5000)):
     return {
-        "campaigns": get_campaigns(),
+        "campaigns": campaign_overview(),
         "log": get_email_log(limit=limit),
         "sent_leads": get_sent_leads(),
     }

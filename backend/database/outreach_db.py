@@ -126,6 +126,18 @@ def init_outreach():
                 value TEXT,
                 updated_at TEXT
             );
+
+            -- Name, type and proposal of a campaign. Its emails are the rows
+            -- of email_drafts / email_log with the same campaign_id.
+            CREATE TABLE IF NOT EXISTS campaigns (
+                id TEXT PRIMARY KEY,
+                name TEXT,
+                kind TEXT,
+                proposal_id TEXT,
+                proposal_category TEXT,
+                created_at TEXT
+            );
+            CREATE INDEX IF NOT EXISTS ix_drafts_campaign ON email_drafts(campaign_id);
             """
         )
         # A send job that died mid-send leaves drafts in SENDING. We cannot
@@ -188,15 +200,16 @@ def get_draft(draft_id):
     return _decode_draft(r[0]) if r else None
 
 
-def list_drafts(statuses=None, limit=500):
+def list_drafts(statuses=None, limit=500, campaign_id=None):
+    where, params = [], []
     if statuses:
-        marks = ",".join("?" for _ in statuses)
-        rows = _rows(
-            f"SELECT * FROM email_drafts WHERE status IN ({marks}) ORDER BY id DESC LIMIT ?",
-            (*statuses, int(limit)),
-        )
-    else:
-        rows = _rows("SELECT * FROM email_drafts ORDER BY id DESC LIMIT ?", (int(limit),))
+        where.append(f"status IN ({','.join('?' for _ in statuses)})")
+        params += list(statuses)
+    if campaign_id:
+        where.append("campaign_id = ?")
+        params.append(campaign_id)
+    sql = "SELECT * FROM email_drafts" + (f" WHERE {' AND '.join(where)}" if where else "")
+    rows = _rows(sql + " ORDER BY id DESC LIMIT ?", (*params, int(limit)))
     return [_decode_draft(r) for r in rows]
 
 
@@ -233,6 +246,81 @@ def draft_counts():
     for r in _rows("SELECT status, COUNT(*) AS n FROM email_drafts GROUP BY status"):
         out[r["status"]] = r["n"]
     return out
+
+
+# ============================================================
+# CAMPAIGNS
+# ============================================================
+
+# kind: bulk (Campaigns page) | website | manual. The two manual workflows
+# each collect their emails in one standing campaign.
+STANDING_CAMPAIGNS = {
+    "website": ("WEBSITE-OUTREACH", "Website-Based Smart Outreach"),
+    "manual": ("MANUAL-EMAILS", "Manual Email Generator"),
+}
+
+
+def create_campaign(name, kind="bulk", proposal_id="", proposal_category=""):
+    from database.db import campaign_exists
+    from utils.helpers import campaign_id as new_campaign_id
+
+    cid = base = new_campaign_id()
+    n = 2
+    while get_campaign(cid) or campaign_exists(cid):
+        cid = f"{base}-{n}"
+        n += 1
+    _exec(
+        "INSERT INTO campaigns (id, name, kind, proposal_id, proposal_category, created_at) VALUES (?,?,?,?,?,?)",
+        (cid, str(name or cid)[:120], kind, str(proposal_id or ""), proposal_category or "", now_iso()),
+    )
+    return get_campaign(cid)
+
+
+def standing_campaign(kind):
+    cid, name = STANDING_CAMPAIGNS[kind]
+    _exec(
+        "INSERT OR IGNORE INTO campaigns (id, name, kind, proposal_id, proposal_category, created_at) "
+        "VALUES (?,?,?,?,?,?)",
+        (cid, name, kind, "", "", now_iso()),
+    )
+    return get_campaign(cid)
+
+
+def get_campaign(cid):
+    r = _rows("SELECT * FROM campaigns WHERE id = ?", (str(cid),))
+    return r[0] if r else None
+
+
+def campaign_overview():
+    """
+    Every campaign with its draft counts, newest first. Combines the
+    campaigns table, the email log and campaigns recorded only on the leads
+    table by older versions (see database.db.get_campaigns).
+    """
+    from database.db import get_campaigns
+
+    out = {c["campaign_id"]: dict(c) for c in get_campaigns()}
+    for c in _rows("SELECT * FROM campaigns"):
+        row = out.setdefault(c["id"], {"campaign_id": c["id"], "started_at": c["created_at"], "sent": 0,
+                                       "dry_run": 0, "failed": 0, "total": 0, "source": "campaigns"})
+        row.update(name=c["name"], kind=c["kind"], proposal_id=c["proposal_id"],
+                   proposal_category=c["proposal_category"], created_at=c["created_at"])
+        if c["created_at"] and (not row.get("started_at") or c["created_at"] < row["started_at"]):
+            row["started_at"] = c["created_at"]
+    counts = _rows(
+        "SELECT campaign_id, status, COUNT(*) AS n FROM email_drafts "
+        "WHERE COALESCE(campaign_id, '') != '' GROUP BY campaign_id, status"
+    )
+    for r in counts:
+        row = out.get(r["campaign_id"])
+        if row is not None:
+            row.setdefault("drafts", {})[r["status"]] = r["n"]
+    for row in out.values():
+        row.setdefault("name", row["campaign_id"])
+        row.setdefault("kind", "bulk")
+        row.setdefault("proposal_category", "")
+        row.setdefault("drafts", {})
+    return sorted(out.values(), key=lambda x: str(x.get("started_at") or ""), reverse=True)
 
 
 # ============================================================

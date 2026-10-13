@@ -138,6 +138,17 @@ const statusColors: Record<string, string> = {
   SENDING: "bg-sky-50 text-sky-700 ring-sky-600/20",
   FAILED: "bg-rose-50 text-rose-700 ring-rose-600/20",
   CANCELLED: "bg-slate-100 text-slate-500 ring-slate-500/20",
+  // Plain-language draft states (components/drafts.tsx STATUS_LABELS)
+  "Needs attention": "bg-amber-50 text-amber-700 ring-amber-600/20",
+  "Ready to send": "bg-emerald-50 text-emerald-700 ring-emerald-600/20",
+  Sending: "bg-sky-50 text-sky-700 ring-sky-600/20",
+  Sent: "bg-indigo-50 text-indigo-700 ring-indigo-600/20",
+  Failed: "bg-rose-50 text-rose-700 ring-rose-600/20",
+  Cancelled: "bg-slate-100 text-slate-500 ring-slate-500/20",
+  // Website relevance decisions
+  Relevant: "bg-emerald-50 text-emerald-700 ring-emerald-600/20",
+  "Not relevant": "bg-rose-50 text-rose-700 ring-rose-600/20",
+  "Insufficient information": "bg-amber-50 text-amber-700 ring-amber-600/20",
   // Contact / account states
   "NEW CONTACT": "bg-sky-50 text-sky-700 ring-sky-600/20",
   "PREVIOUSLY CONTACTED": "bg-amber-50 text-amber-700 ring-amber-600/20",

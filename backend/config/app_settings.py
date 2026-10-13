@@ -95,6 +95,9 @@ SCHEMA = {
     "default_dry_run": (None, _bool),
     "max_emails_per_run": (None, _int(1, 10)),
     "block_previously_contacted": (True, _bool),
+    # Drafts that pass every check are created ready to send; you still
+    # confirm each send. Off = every draft needs its own Approve click.
+    "auto_approve_drafts": (True, _bool),
     # Warm-up / test emails may only go to these (your own) addresses
     "warmup_test_recipients": ([], _email_list),
 }

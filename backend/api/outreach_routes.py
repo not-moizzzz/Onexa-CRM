@@ -13,6 +13,7 @@ from pydantic import BaseModel, Field
 
 import outreach
 from ai import recipient_strategy
+from ai.email_generator import TONES
 from api import jobs
 from config import app_settings
 from config.settings import settings
@@ -228,6 +229,9 @@ class GenerateIn(BaseModel):
     lead_ids: List[int] = Field(..., min_length=1, max_length=50)
     sender_account_id: Optional[int] = None
     recipient_type: Optional[str] = None  # None / "auto" = per-lead suggestion
+    proposal_id: Optional[str] = None  # one proposal for the whole campaign; None / "auto" = per lead
+    campaign_name: str = Field("", max_length=120)
+    tone: str = ""
 
 
 class DraftPatch(BaseModel):
@@ -242,10 +246,16 @@ class DraftPatch(BaseModel):
 class RegenerateIn(BaseModel):
     alternative: bool = False
     instructions: str = Field("", max_length=1000)
+    part: str = "all"  # all | subject | body
+    tone: Optional[str] = None  # None = keep the draft's tone
 
 
 class ApproveIn(BaseModel):
     allow_repeat: Optional[bool] = None
+
+
+class ApproveManyIn(BaseModel):
+    draft_ids: List[int] = Field(..., min_length=1, max_length=500)
 
 
 class SendDraftsIn(BaseModel):
@@ -255,11 +265,11 @@ class SendDraftsIn(BaseModel):
 
 
 @router.get("/api/drafts")
-def drafts_list(status: Optional[str] = None):
+def drafts_list(status: Optional[str] = None, campaign: Optional[str] = None):
     statuses = [s.strip().upper() for s in status.split(",")] if status else None
     if statuses and any(s not in odb.ALL_STATES for s in statuses):
         raise HTTPException(422, f"status must be among {', '.join(odb.ALL_STATES)}")
-    return {"drafts": outreach.list_drafts(statuses), "counts": odb.draft_counts()}
+    return {"drafts": outreach.list_drafts(statuses, campaign_id=campaign), "counts": odb.draft_counts()}
 
 
 @router.post("/api/drafts/generate", status_code=202)
@@ -268,11 +278,16 @@ def drafts_generate(req: GenerateIn):
         raise HTTPException(400, "Unknown recipient type.")
     if req.sender_account_id:
         _call(accounts.get_account, req.sender_account_id, False)
+    if req.proposal_id not in (None, "", "auto") and req.proposal_id not in {str(p.get("id")) for p in load_proposals()}:
+        raise HTTPException(400, "Unknown proposal.")
+    if req.tone and req.tone not in TONES:
+        raise HTTPException(400, f"tone must be one of {', '.join(TONES)}")
     try:
         return jobs.start_job(
             "drafts", req.model_dump(),
             lambda progress, log: outreach.generate_drafts(
-                req.lead_ids, req.sender_account_id, req.recipient_type, progress=progress, log=log),
+                req.lead_ids, req.sender_account_id, req.recipient_type, progress=progress, log=log,
+                proposal_id=req.proposal_id, campaign_name=req.campaign_name, tone=req.tone),
         )
     except jobs.JobBusy as e:
         return _busy(e)
@@ -306,7 +321,7 @@ def drafts_update(draft_id: int, req: DraftPatch):
 
 @router.post("/api/drafts/{draft_id}/regenerate")
 def drafts_regenerate(draft_id: int, req: RegenerateIn):
-    return _call(outreach.regenerate, draft_id, req.alternative, req.instructions)
+    return _call(outreach.regenerate, draft_id, req.alternative, req.instructions, part=req.part, tone=req.tone)
 
 
 @router.post("/api/drafts/{draft_id}/revert")
@@ -317,6 +332,11 @@ def drafts_revert(draft_id: int):
 @router.post("/api/drafts/{draft_id}/approve")
 def drafts_approve(draft_id: int, req: ApproveIn):
     return _call(outreach.approve, draft_id, req.allow_repeat)
+
+
+@router.post("/api/drafts/approve-many")
+def drafts_approve_many(req: ApproveManyIn):
+    return outreach.approve_many(req.draft_ids)
 
 
 @router.post("/api/drafts/{draft_id}/cancel")

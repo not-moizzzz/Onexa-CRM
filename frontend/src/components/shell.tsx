@@ -14,10 +14,10 @@ const NAV = [
   { href: "/", label: "Dashboard", icon: "▦" },
   { href: "/search", label: "Find Businesses", icon: "⌕" },
   { href: "/qualify", label: "Qualify Leads", icon: "◎" },
-  { href: "/qualified", label: "Qualified Leads", icon: "★" },
-  { href: "/leads", label: "All Leads", icon: "☰" },
-  { href: "/campaigns", label: "Review & Send", icon: "✉" },
-  { href: "/history", label: "Sending History", icon: "⟲" },
+  { href: "/campaigns", label: "Campaigns", icon: "✉" },
+  { href: "/website-outreach", label: "Website Outreach", icon: "🌐" },
+  { href: "/manual-email", label: "Manual Email", icon: "✎" },
+  { href: "/history", label: "Campaign History", icon: "⟲" },
   { href: "/settings", label: "Settings", icon: "⚙" },
 ];
 

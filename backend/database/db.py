@@ -568,6 +568,72 @@ def stats():
         for key, value in result[0].items()
     }
 
+def site_key(url):
+    """'https://www.Acme.com/about' -> 'acme.com' (used to find the same company again)."""
+    u = str(url or "").strip().lower()
+    u = u.split("://", 1)[-1].split("/", 1)[0].split("?", 1)[0].split("#", 1)[0]
+    return u[4:] if u.startswith("www.") else u
+
+
+def find_lead_by_website(url):
+    """The existing lead for this website's domain, or None (oldest row wins)."""
+    key = site_key(url)
+    if not key:
+        return None
+    init_db()
+    with con() as c:
+        c.row_factory = sqlite3.Row
+        candidates = c.execute(
+            "SELECT * FROM leads WHERE lower(website) LIKE ? ORDER BY id", (f"%{key}%",)
+        ).fetchall()
+    for r in candidates:
+        if site_key(r["website"]) == key:
+            return dict(r)
+    return None
+
+
+def find_lead_by_email(email):
+    e = str(email or "").strip().lower()
+    if not e:
+        return None
+    init_db()
+    with con() as c:
+        c.row_factory = sqlite3.Row
+        r = c.execute("SELECT * FROM leads WHERE lower(trim(email)) = ? ORDER BY id LIMIT 1", (e,)).fetchone()
+    return dict(r) if r else None
+
+
+def insert_lead(fields):
+    """Insert one lead and return its id (no duplicate check; callers look up first)."""
+    init_db()
+    now = now_iso()
+    row = {k: fields.get(k, "") for k in FIELDS}
+    row["created_at"] = row["created_at"] or now
+    row["updated_at"] = now
+    for k, v in list(row.items()):
+        if isinstance(v, (dict, list)):
+            row[k] = json.dumps(v, ensure_ascii=False)
+    with con() as c:
+        cur = c.execute(
+            f"INSERT INTO leads ({','.join(row)}) VALUES ({','.join('?' for _ in row)})",
+            tuple(row.values()),
+        )
+        c.commit()
+        return cur.lastrowid
+
+
+def get_website_analyzed(limit=100):
+    """Leads analysed by Website-Based Smart Outreach, newest first."""
+    init_db()
+    with con() as c:
+        c.row_factory = sqlite3.Row
+        r = c.execute(
+            "SELECT * FROM leads WHERE ai_analysis LIKE ? ORDER BY updated_at DESC, id DESC LIMIT ?",
+            ('%"workflow": "website"%', int(limit)),
+        ).fetchall()
+    return [dict(x) for x in r]
+
+
 def update_lead_fields(lead_id, fields):
     """Update a few columns of one lead (no delete/re-insert)."""
     init_db()

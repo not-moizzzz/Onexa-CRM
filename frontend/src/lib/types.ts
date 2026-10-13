@@ -205,14 +205,21 @@ export interface EmailLogRow {
   created_at: string;
 }
 
+export type CampaignKind = "bulk" | "website" | "manual";
+
 export interface CampaignSummary {
   campaign_id: string;
+  name: string;
+  kind: CampaignKind;
+  proposal_category: string;
   started_at: string | null;
   sent: number;
   dry_run: number;
   failed: number;
   total: number;
-  source: "email_log" | "leads";
+  source: "email_log" | "leads" | "campaigns";
+  /** Number of drafts per status in this campaign. */
+  drafts: Partial<Record<DraftStatus, number>>;
 }
 
 export interface History {
@@ -251,7 +258,15 @@ export interface ContactHistory {
   last_sent_at: string | null;
 }
 
+export type DraftKind = "bulk" | "website" | "manual";
+
 export interface DraftContext {
+  kind?: DraftKind;
+  tone?: string;
+  instructions?: string;
+  auto_approved?: boolean;
+  website?: Partial<WebsiteAnalysis>;
+  manual?: { name?: string; company?: string; industry?: string; notes?: string; purpose?: string };
   recipient_type_label?: string;
   recipient_type_source?: "user" | "rule" | "ai" | "default";
   recipient_type_evidence?: string;
@@ -316,6 +331,10 @@ export interface DraftPreview {
 export interface GenerateResult {
   created: number[];
   created_count: number;
+  ready_count: number;
+  needs_attention_count: number;
+  campaign_id: string | null;
+  campaign_name: string | null;
   skipped: { lead_id: number; business: string; reason: string }[];
 }
 
@@ -333,6 +352,7 @@ export interface DraftSendRow {
 export interface DraftSendResult {
   dry_run: boolean;
   campaign_id: string | null;
+  campaign_ids?: string[];
   results: DraftSendRow[];
   skipped: { draft_id: number; business: string; email: string; reason: string }[];
   summary: { sent: number; dry_run: number; failed: number; skipped: number };
@@ -416,6 +436,7 @@ export interface AppSettings {
   default_dry_run: boolean;
   max_emails_per_run: number;
   block_previously_contacted: boolean;
+  auto_approve_drafts: boolean;
   warmup_test_recipients: string[];
 }
 
@@ -424,4 +445,84 @@ export interface SettingsResponse {
   env_defaults: Record<string, string | number | boolean>;
   identity: { name: string; title: string; company: string; website: string; email: string };
   footer_preview: string;
+}
+
+// ---------------------------------------------------------------
+// Website-Based Smart Outreach and Manual Email Generator
+// ---------------------------------------------------------------
+
+export type RelevanceDecision = "relevant" | "not_relevant" | "insufficient_information";
+
+export interface WebsiteAnalysis {
+  workflow: "website";
+  analyzed_at: string;
+  decision: RelevanceDecision;
+  decision_source: "ai" | "rule" | "ai_unavailable";
+  confidence: "high" | "medium" | "low";
+  explanation: string;
+  company_name: string;
+  business_type: string;
+  services_offered: string[];
+  target_customers: string;
+  project_types: string[];
+  evidence: { quote: string; url: string; source: "website" | "team notes" }[];
+  recommended_service_id: string | null;
+  recommended_service: string;
+  secondary_service_id: string | null;
+  service_fit_reason: string;
+  prospect_fit: ProspectFit;
+  missing_information: string;
+  /** Safety checks applied to the AI's answer (removed quotes etc.). */
+  checks: string[];
+  user_notes: string;
+  override?: { decision: "relevant" | "not_relevant"; note: string; at: string; by: string };
+  site: {
+    url: string;
+    final_url: string;
+    reachable: boolean;
+    fetch_error: string;
+    pages: { url: string; title: string }[];
+    failed_pages: { url: string; error: string }[];
+    text_chars: number;
+    contacts: { emails: string[]; phones: string[] };
+  };
+}
+
+export interface WebsiteResult {
+  lead: Lead;
+  analysis: WebsiteAnalysis;
+  open_draft: { id: number; status: DraftStatus } | null;
+}
+
+export interface WebsiteRecent {
+  lead_id: number;
+  business_name: string;
+  website: string;
+  email: string;
+  decision: RelevanceDecision;
+  effective_decision: RelevanceDecision;
+  overridden: boolean;
+  recommended_service: string;
+  analyzed_at: string;
+  email_sent: number;
+  open_draft: { id: number; status: DraftStatus } | null;
+}
+
+export interface ServiceOption {
+  id: string;
+  category: string;
+  summary: string;
+  prospect_types: string[];
+}
+
+export interface EmailOptions {
+  services: ServiceOption[];
+  tones: { key: string; label: string; description: string }[];
+  purposes: { key: string; description: string }[];
+}
+
+export interface DraftResult {
+  draft: Draft;
+  /** True when an open draft for this company/address already existed. */
+  existing: boolean;
 }

@@ -47,7 +47,7 @@ export default function QualifyView() {
     <>
       <PageHeader
         title="Qualify Leads"
-        description="For every lead in the database: website enrichment and email extraction, proposal-engine analysis, email validation and lead scoring, then Gemini qualification for leads scoring 60 or more."
+        description="For every lead in the database: website enrichment and email extraction, proposal-engine analysis, email validation and lead scoring, then Gemini qualification for leads scoring 40 or more."
       />
       <StatsRow />
 
@@ -102,8 +102,8 @@ export default function QualifyView() {
                   </span>
                 ))}
                 {!result.ai_enabled && " AI qualification was skipped (no Gemini key)."}{" "}
-                <Link href="/qualified" className="font-semibold underline">
-                  View qualified leads
+                <Link href="/campaigns" className="font-semibold underline">
+                  Create a campaign from the qualified leads
                 </Link>
               </Alert>
               <Card

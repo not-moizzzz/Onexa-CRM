@@ -1,0 +1,56 @@
+{
+  "_comment": "Structured knowledge used by every AI prompt. Service descriptions stay in proposals.json (not repeated here); prospect keywords stay in proposal_keywords.json. This file adds who each service suits and which claims need care. Keys under 'services' are proposal ids. Edit freely; keep only facts the company has confirmed.",
+
+  "company": {
+    "summary": "US Archit LLC provides architectural drafting, structural drafting and engineering-related documentation, 3D rendering, shop drawings, CAD conversion and construction cost estimating to US construction businesses, working remotely from the client's sketches, PDFs, dimensions or existing drawings.",
+    "how_we_work": "Clients send sketches, dimensions, PDFs, scanned drawings or existing plans; the team reviews the scope and replies with an estimated cost and turnaround.",
+    "software": ["AutoCAD", "ArchiCAD", "Revit", "STAAD Pro", "SAP2000", "PlanSwift", "Bluebeam", "Xactimate"],
+    "good_fit_signals": [
+      "Builds, designs or remodels buildings, homes, decks, docks, pools, interiors or outdoor structures",
+      "Needs permit drawings, construction documents, shop drawings, renderings or estimates for its projects",
+      "Could use outsourced drafting capacity or overflow support for an in-house team",
+      "Mentions upcoming projects, bids, plan sets, permits or design-build work"
+    ],
+    "poor_fit_signals": [
+      "Does no construction, design or property work (e.g. restaurants, retail shops, salons, software, healthcare)",
+      "Only sells finished products to consumers with no design or construction work",
+      "Only provides services unrelated to buildings (e.g. car repair, cleaning, accounting)"
+    ]
+  },
+
+  "email_rules": [
+    "Never guarantee permit approval, code compliance, a price, a delivery date or any outcome.",
+    "Never claim professional licensure, engineering stamps or sealed drawings for a specific project or state; plan-stamping can only be mentioned as support to be confirmed after review.",
+    "Never invent clients, projects, awards, numbers, years in business or testimonials.",
+    "Invite the recipient to share project details, sketches, dimensions, PDFs or drawings so the team can review them and reply with an estimated cost and turnaround.",
+    "Recommend one main service (at most two closely related ones)."
+  ],
+
+  "services": {
+    "1":  {"prospect_types": ["home builders", "general contractors", "design-build firms", "remodelers", "developers"], "use_cases": ["permit-ready floor plans and elevations", "drawing sets from sketches or dimensions"], "cautions": []},
+    "2":  {"prospect_types": ["home builders", "general contractors", "foundation and framing contractors", "concrete and steel contractors", "architecture firms without in-house structural staff"], "use_cases": ["foundation and framing plans", "beam/column schedules", "load calculations for drawings"], "cautions": ["Describe structural drafting and calculation support; do not promise code compliance or engineering approval."]},
+    "3":  {"prospect_types": ["contractors and designers who need drawings reviewed for permit submission"], "use_cases": ["plan review support", "responding to plan-check comments"], "cautions": ["Stamping/sealing availability depends on the state and the project and must be confirmed by the team. Never promise sealed drawings or permit approval."]},
+    "4":  {"prospect_types": ["contractors with hand sketches or paper plans", "architects with legacy drawings", "remodelers"], "use_cases": ["sketches, scanned PDFs or hand-drawn plans converted into editable CAD"], "cautions": ["Do not promise a specific turnaround (e.g. 24-48 hours); say timing is confirmed after reviewing the files."]},
+    "5":  {"prospect_types": ["developers", "home builders", "architects", "real estate marketers"], "use_cases": ["photorealistic exterior renderings from 2D plans"], "cautions": ["Do not promise unlimited revisions."]},
+    "6":  {"prospect_types": ["interior designers", "kitchen and bath showrooms", "home stagers", "remodelers"], "use_cases": ["3D interior renderings", "space planning visuals"], "cautions": []},
+    "7":  {"prospect_types": ["general contractors", "custom home builders", "trade subcontractors"], "use_cases": ["material takeoffs", "line-item cost estimates for bids"], "cautions": ["Estimates support bidding; never guarantee bid outcomes or final project cost."]},
+    "8":  {"prospect_types": ["HVAC, plumbing and electrical contractors", "MEP firms", "general contractors"], "use_cases": ["MEP plan sets and schematics coordinated with architectural drawings"], "cautions": ["Do not promise code compliance."]},
+    "9":  {"prospect_types": ["remodelers", "ADU builders", "home addition contractors"], "use_cases": ["ADU, room-addition and garage-conversion permit drawing packages", "as-built vs proposed layouts"], "cautions": ["Do not promise expedited approval."]},
+    "10": {"prospect_types": ["commercial contractors", "tenant-improvement contractors", "property managers"], "use_cases": ["TI space plans, partition layouts, ceiling plans"], "cautions": ["Do not promise ADA or code compliance; say drawings address the stated requirements."]},
+    "11": {"prospect_types": ["property and facility managers", "renovation contractors"], "use_cases": ["field measurements and redlines turned into as-built CAD drawings"], "cautions": []},
+    "12": {"prospect_types": ["deck builders", "patio and porch contractors", "outdoor living companies", "pergola builders"], "use_cases": ["deck, porch and patio framing plans", "permit plan sets", "3D concepts for homeowner sign-off"], "cautions": []},
+    "13": {"prospect_types": ["pool builders", "hardscape and landscape contractors"], "use_cases": ["pool layouts and documentation", "hardscape site plans", "3D pool renderings"], "cautions": []},
+    "14": {"prospect_types": ["drywall, framing, roofing, flooring, painting and concrete subcontractors"], "use_cases": ["trade-specific quantity takeoffs"], "cautions": []},
+    "15": {"prospect_types": ["kitchen and bath remodelers", "cabinet showrooms", "interior designers"], "use_cases": ["cabinet elevations", "kitchen/bath detailing", "client renderings"], "cautions": []},
+    "16": {"prospect_types": ["commercial general contractors", "design-build firms", "architecture firms moving to BIM"], "use_cases": ["CAD-to-Revit conversion", "BIM models", "clash detection"], "cautions": []},
+    "17": {"prospect_types": ["foundation repair contractors", "seismic retrofit contractors", "property owners with structural issues"], "use_cases": ["retrofit and foundation repair drawings"], "cautions": ["Do not promise compliance with seismic mandates; offer documentation support after review."]},
+    "18": {"prospect_types": ["electricians", "plumbers", "septic and solar installers"], "use_cases": ["single-line electrical diagrams", "sanitation riser drawings for permits"], "cautions": ["Do not promise inspection approval."]},
+    "19": {"prospect_types": ["design-build firms", "developers", "general contractors", "architects"], "use_cases": ["complete construction document sets for bidding"], "cautions": []},
+    "20": {"prospect_types": ["multi-family developers", "townhome and condo builders"], "use_cases": ["multi-family and duplex drafting packages"], "cautions": []},
+    "21": {"prospect_types": ["landscape contractors", "landscape designers", "irrigation companies"], "use_cases": ["landscape, hardscape and irrigation drafting"], "cautions": []},
+    "22": {"prospect_types": ["restoration contractors", "insurance adjusters", "storm/water/fire damage companies"], "use_cases": ["Xactimate estimates for insurance restoration"], "cautions": ["Never promise claim approval or a recovery amount."]},
+    "23": {"prospect_types": ["millwork shops", "cabinet makers", "casework fabricators", "woodworking companies"], "use_cases": ["millwork, casework and cabinetry shop drawings"], "cautions": []},
+    "24": {"prospect_types": ["contractors and designers stuck in plan check", "permit expediters"], "use_cases": ["drafting revisions that answer city correction comments"], "cautions": ["Never promise permit approval or a specific turnaround."]},
+    "25": {"prospect_types": ["busy general contractors", "remodelers", "builders needing ongoing outsourced drafting and estimating"], "use_cases": ["on-demand drafting, rendering and estimating support"], "cautions": ["Plan stamping is 'support' to be confirmed per project, never a promise."]}
+  }
+}

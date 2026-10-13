@@ -1,11 +1,13 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { Alert, Badge, Button, cx, Field, inputCls, Modal } from "./ui";
+import { DataTable } from "./DataTable";
+import { Alert, Badge, Button, Card, cx, Field, inputCls, Metric, Modal } from "./ui";
+import { useAppState, useJob } from "@/lib/app-state";
 import { api, ApiError } from "@/lib/api";
 import type { DraftPatch } from "@/lib/api";
 import { formatDate, websiteHref } from "@/lib/format";
-import type { Draft, DraftPreview, Proposal, RecipientType, SenderAccount } from "@/lib/types";
+import type { Draft, DraftPreview, DraftSendResult, DraftSendRow, DraftStatus, Proposal, RecipientType, SenderAccount } from "@/lib/types";
 
 export const FIT_LABELS: Record<string, string> = {
   customer: "Likely customer",
@@ -14,12 +16,41 @@ export const FIT_LABELS: Record<string, string> = {
   uncertain: "Fit uncertain",
 };
 
+/** Plain-language names for draft states (the API keeps the original codes). */
+export const STATUS_LABELS: Record<DraftStatus, string> = {
+  DRAFT: "Needs attention",
+  AWAITING_REVIEW: "Needs attention",
+  APPROVED: "Ready to send",
+  SENDING: "Sending",
+  SENT: "Sent",
+  FAILED: "Failed",
+  CANCELLED: "Cancelled",
+};
+
+export const TONES = [
+  { key: "", label: "Default tone" },
+  { key: "professional", label: "Professional" },
+  { key: "friendly", label: "Friendly" },
+  { key: "concise", label: "Short & concise" },
+  { key: "formal", label: "Formal" },
+];
+
 const SOURCE_LABELS: Record<string, string> = {
   user: "chosen by you",
   rule: "from the email address / job title",
   ai: "suggested by AI",
   default: "default, not confirmed",
 };
+
+const DECISION_LABELS: Record<string, string> = {
+  relevant: "Relevant",
+  not_relevant: "Not relevant",
+  insufficient_information: "Insufficient information",
+};
+
+export function StatusBadge({ status, title }: { status: DraftStatus; title?: string }) {
+  return <Badge value={STATUS_LABELS[status] || status} title={title} />;
+}
 
 export function ContactBadge({ state }: { state?: string }) {
   return <Badge value={state === "previously_contacted" ? "PREVIOUSLY CONTACTED" : "NEW CONTACT"} />;
@@ -30,6 +61,11 @@ export function FitBadge({ fit }: { fit?: string | null }) {
   return <Badge value={fit} title={FIT_LABELS[fit]} />;
 }
 
+export function DecisionBadge({ decision }: { decision?: string | null }) {
+  if (!decision) return <span className="text-slate-400">—</span>;
+  return <Badge value={DECISION_LABELS[decision] || decision} />;
+}
+
 export function accountLabel(a: SenderAccount) {
   return `${a.label}${a.from_email && a.label !== a.from_email ? ` (${a.from_email})` : ""}`;
 }
@@ -37,11 +73,13 @@ export function accountLabel(a: SenderAccount) {
 const errMsg = (e: unknown) => (e instanceof ApiError ? e.message : String(e));
 
 type Tab = "edit" | "preview" | "original";
+type Part = "all" | "subject" | "body";
 
 /**
  * Review one draft: see who it goes to and why, edit subject/body,
- * regenerate or ask for an alternative, preview the final message,
- * approve, send now, or cancel. Edits only affect this draft.
+ * regenerate all of it or only the subject/body, preview the final
+ * message, mark it ready, send it, or cancel it. Edits only affect this
+ * draft and are kept until you regenerate or undo them.
  */
 export function DraftEditor({
   draftId,
@@ -69,6 +107,7 @@ export function DraftEditor({
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [instructions, setInstructions] = useState("");
+  const [tone, setTone] = useState("");
   const [confirmDiscard, setConfirmDiscard] = useState<null | (() => void)>(null);
 
   const load = useCallback(async (id: number) => {
@@ -77,6 +116,8 @@ export function DraftEditor({
       setDraft(d);
       setSubject(d.subject);
       setBody(d.body);
+      setInstructions(d.context?.instructions || "");
+      setTone(d.context?.tone || "");
       setError(null);
     } catch (e) {
       setError(errMsg(e));
@@ -90,11 +131,13 @@ export function DraftEditor({
     setNotice(null);
     setError(null);
     setInstructions("");
+    setTone("");
     if (draftId != null) load(draftId);
   }, [draftId, load]);
 
   const dirty = !!draft && (subject !== draft.subject || body !== draft.body);
   const editable = !!draft && ["DRAFT", "AWAITING_REVIEW", "APPROVED"].includes(draft.status);
+  const kind = draft?.context?.kind || "bulk";
 
   const run = async (label: string, fn: () => Promise<Draft | void>, okMsg?: string) => {
     setBusy(label);
@@ -122,20 +165,35 @@ export function DraftEditor({
   const patchField = (p: DraftPatch, msg: string) => run("patch", () => api.updateDraft(draft!.id, p), msg);
 
   // Actions that replace the text ask first when there are unsaved edits.
+  // Regenerating only the subject keeps the body you see (saved first).
   const guard = (fn: () => void) => (dirty ? setConfirmDiscard(() => fn) : fn());
 
-  const regenerate = (alternative: boolean) =>
-    guard(() =>
+  const regenerate = (part: Part, alternative = false) => {
+    const go = () =>
       run(
-        alternative ? "alt" : "regen",
-        () => api.regenerateDraft(draft!.id, alternative, instructions),
-        alternative ? "Alternative version generated." : "Draft regenerated.",
-      ),
-    );
+        alternative ? "alt" : `regen-${part}`,
+        async () => {
+          if (part === "subject" && body !== draft!.body) await api.updateDraft(draft!.id, { body });
+          if (part === "body" && subject !== draft!.subject) await api.updateDraft(draft!.id, { subject });
+          return api.regenerateDraft(draft!.id, { alternative, instructions, part, tone });
+        },
+        alternative
+          ? "A different version was written."
+          : part === "subject"
+            ? "New subject written; your body text was kept."
+            : part === "body"
+              ? "New body written; your subject was kept."
+              : "Email rewritten.",
+      );
+    // Only the part being replaced can lose edits.
+    const losesEdits =
+      part === "all" ? dirty : part === "subject" ? subject !== draft!.subject : body !== draft!.body;
+    return losesEdits ? setConfirmDiscard(() => go) : go();
+  };
 
   const approve = async () => {
     if (dirty && !(await run("save", () => api.updateDraft(draft!.id, { subject, body })))) return;
-    await run("approve", () => api.approveDraft(draft!.id), "Approved. It will be sent when you send approved drafts.");
+    await run("approve", () => api.approveDraft(draft!.id), "Marked ready to send.");
   };
 
   const sendNow = async () => {
@@ -173,25 +231,27 @@ export function DraftEditor({
   const ctx = draft?.context || {};
   const history = ctx.contact_history;
   const account = accounts.find((a) => a.id === draft?.sender_account_id);
+  const site = ctx.website;
+  const manual = ctx.manual;
 
   return (
     <Modal
       open={draftId != null}
       size="xl"
-      title={draft ? `Review email to ${draft.business_name}` : "Review email"}
+      title={draft ? `Review email to ${draft.business_name || draft.recipient_email}` : "Review email"}
       onClose={onClose}
       footer={
         draft && (
           <div className="flex w-full flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap gap-2">
               {editable && (
-                <Button variant="ghost" onClick={() => run("cancel", () => api.cancelDraft(draft.id), "Draft cancelled; it will not be sent.")} loading={busy === "cancel"}>
-                  Cancel this email
+                <Button variant="ghost" onClick={() => run("cancel", () => api.cancelDraft(draft.id), "Email cancelled; it will not be sent.")} loading={busy === "cancel"}>
+                  Don’t send this email
                 </Button>
               )}
               {(draft.status === "FAILED" || draft.status === "CANCELLED") && (
-                <Button variant="secondary" onClick={() => run("reopen", () => api.reopenDraft(draft.id), "Reopened for review.")} loading={busy === "reopen"}>
-                  Reopen for review
+                <Button variant="secondary" onClick={() => run("reopen", () => api.reopenDraft(draft.id), "Reopened.")} loading={busy === "reopen"}>
+                  Reopen
                 </Button>
               )}
             </div>
@@ -206,12 +266,12 @@ export function DraftEditor({
               )}
               {editable && draft.status !== "APPROVED" && (
                 <Button variant="success" onClick={approve} loading={busy === "approve"} data-testid="approve-draft">
-                  Approve
+                  Mark ready to send
                 </Button>
               )}
               {editable && (
                 <Button variant="danger" onClick={sendNow} loading={busy === "approve"}>
-                  Send now…
+                  Send…
                 </Button>
               )}
             </div>
@@ -227,21 +287,46 @@ export function DraftEditor({
           </Alert>
         </div>
       )}
+      {draft && kind === "manual" && (
+        <div className="mb-4">
+          <Alert tone="info" title="General introductory email">
+            Not website-analyzed and not AI-qualified. The AI only knows the details you typed, so the email must not claim to know the recipient’s
+            business or needs.
+          </Alert>
+        </div>
+      )}
+      {draft && kind === "website" && site && (
+        <div className="mb-4">
+          <Alert tone="info" title="Website-based email">
+            Written from facts found on {draft.website ? draft.website.replace(/^https?:\/\//, "").replace(/\/$/, "") : "the company’s website"}. AI
+            decision: <DecisionBadge decision={site.decision} />
+            {site.override && (
+              <>
+                {" "}
+                · overridden by a team member to <DecisionBadge decision={site.override.decision} /> (“{site.override.note}”)
+              </>
+            )}
+          </Alert>
+        </div>
+      )}
       {draft && (
         <div className="grid gap-5 lg:grid-cols-[320px_1fr]">
           {/* ---------- Who / why ---------- */}
           <aside className="space-y-4 text-sm">
             <div className="flex flex-wrap items-center gap-2">
-              <Badge value={draft.status} />
+              <StatusBadge status={draft.status} />
               <span className="text-xs text-slate-500">
                 Version {draft.variant} · {draft.source === "ai" ? "AI written" : "Proposal/template text"}
                 {draft.edited ? " · edited by you" : ""}
+                {ctx.auto_approved && draft.status === "APPROVED" ? " · passed all checks" : ""}
               </span>
             </div>
 
             <section className="space-y-1">
               <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">To</p>
-              <p className="font-medium text-slate-900">{ctx.contact_name || draft.recipient_name}</p>
+              {(ctx.contact_name || draft.recipient_name !== "there") && (
+                <p className="font-medium text-slate-900">{ctx.contact_name || draft.recipient_name}</p>
+              )}
               <p className="break-all text-slate-700">{draft.recipient_email}</p>
               {ctx.job_title && <p className="text-slate-500">{ctx.job_title}</p>}
               <div className="pt-1">
@@ -254,67 +339,92 @@ export function DraftEditor({
               </div>
               {history?.state === "previously_contacted" && editable && (
                 <label className="mt-2 flex items-center gap-2 text-xs text-slate-700">
-                  <input
-                    type="checkbox"
-                    checked={!!draft.allow_repeat}
-                    onChange={(e) => patchField({ allow_repeat: e.target.checked }, "Saved.")}
-                  />
+                  <input type="checkbox" checked={!!draft.allow_repeat} onChange={(e) => patchField({ allow_repeat: e.target.checked }, "Saved.")} />
                   Allow follow-up to this address
                 </label>
               )}
             </section>
 
-            <section className="space-y-1">
-              <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Company</p>
-              <p className="font-medium text-slate-900">{draft.business_name}</p>
-              {draft.website && (
-                <a href={websiteHref(draft.website)} target="_blank" rel="noreferrer" className="break-all text-brand-700 hover:underline">
-                  {draft.website.replace(/^https?:\/\//, "").replace(/\/$/, "")}
-                </a>
-              )}
-              <p className="text-slate-500">{[ctx.industry, [ctx.city, ctx.state].filter(Boolean).join(", ")].filter(Boolean).join(" · ")}</p>
-              <div className="flex flex-wrap items-center gap-2 pt-1">
-                <FitBadge fit={ctx.prospect_fit} />
-                {ctx.lead_score != null && <span className="text-xs text-slate-500">Lead score {ctx.lead_score}</span>}
-              </div>
-              {ctx.fit_reason && <p className="text-xs text-slate-500">{ctx.fit_reason}</p>}
-            </section>
+            {kind === "manual" ? (
+              <section className="space-y-1">
+                <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">What you told the AI</p>
+                {manual && [manual.name, manual.company, manual.industry, manual.notes].some(Boolean) ? (
+                  <dl className="space-y-0.5 text-xs text-slate-600">
+                    {manual.name && <div>Name: {manual.name}</div>}
+                    {manual.company && <div>Company: {manual.company}</div>}
+                    {manual.industry && <div>Industry: {manual.industry}</div>}
+                    {manual.notes && <div>Notes: {manual.notes}</div>}
+                  </dl>
+                ) : (
+                  <p className="text-xs text-slate-500">Only the email address.</p>
+                )}
+              </section>
+            ) : (
+              <section className="space-y-1">
+                <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Company</p>
+                <p className="font-medium text-slate-900">{draft.business_name}</p>
+                {draft.website && (
+                  <a href={websiteHref(draft.website)} target="_blank" rel="noreferrer" className="break-all text-brand-700 hover:underline">
+                    {draft.website.replace(/^https?:\/\//, "").replace(/\/$/, "")}
+                  </a>
+                )}
+                <p className="text-slate-500">{[ctx.industry, [ctx.city, ctx.state].filter(Boolean).join(", ")].filter(Boolean).join(" · ")}</p>
+                <div className="flex flex-wrap items-center gap-2 pt-1">
+                  <FitBadge fit={ctx.prospect_fit} />
+                  {ctx.lead_score != null && <span className="text-xs text-slate-500">Lead score {ctx.lead_score}</span>}
+                </div>
+                {ctx.fit_reason && <p className="text-xs text-slate-500">{ctx.fit_reason}</p>}
+              </section>
+            )}
 
-            <Field
-              label="Recipient type"
-              htmlFor="d-rtype"
-              hint={
-                ctx.recipient_type_source
-                  ? `${SOURCE_LABELS[ctx.recipient_type_source] || ctx.recipient_type_source}${ctx.recipient_type_evidence ? ` — ${ctx.recipient_type_evidence}` : ""}`
-                  : undefined
-              }
-            >
-              <select
-                id="d-rtype"
-                className={inputCls}
-                value={draft.recipient_type}
-                disabled={!editable}
-                onChange={(e) =>
-                  patchField({ recipient_type: e.target.value as Draft["recipient_type"] }, "Recipient type saved. Click Regenerate to adapt the wording.")
+            {kind === "website" && !!site?.evidence?.length && (
+              <details className="text-xs text-slate-600" open>
+                <summary className="cursor-pointer font-medium text-slate-700">Evidence from the website</summary>
+                <ul className="mt-1 space-y-1">
+                  {site.evidence.map((e, i) => (
+                    <li key={i} className="border-l-2 border-brand-200 pl-2 italic">
+                      “{e.quote}”{e.source === "team notes" && <span className="not-italic text-slate-400"> (team notes)</span>}
+                    </li>
+                  ))}
+                </ul>
+              </details>
+            )}
+
+            {kind === "bulk" && (
+              <Field
+                label="Recipient type"
+                htmlFor="d-rtype"
+                hint={
+                  ctx.recipient_type_source
+                    ? `${SOURCE_LABELS[ctx.recipient_type_source] || ctx.recipient_type_source}${ctx.recipient_type_evidence ? ` — ${ctx.recipient_type_evidence}` : ""}`
+                    : undefined
                 }
               >
-                {recipientTypes.map((t) => (
-                  <option key={t.key} value={t.key}>
-                    {t.label}
-                  </option>
-                ))}
-              </select>
-            </Field>
+                <select
+                  id="d-rtype"
+                  className={inputCls}
+                  value={draft.recipient_type}
+                  disabled={!editable}
+                  onChange={(e) => patchField({ recipient_type: e.target.value as Draft["recipient_type"] }, "Recipient type saved. Regenerate to adapt the wording.")}
+                >
+                  {recipientTypes.map((t) => (
+                    <option key={t.key} value={t.key}>
+                      {t.label}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+            )}
 
-            <Field label="Service / proposal" htmlFor="d-proposal" hint="The proposal library itself is never changed.">
+            <Field label={kind === "manual" ? "Service focus" : "Service / proposal"} htmlFor="d-proposal" hint="Changing it doesn’t rewrite the text until you regenerate.">
               <select
                 id="d-proposal"
                 className={inputCls}
                 value={draft.proposal_id || ""}
                 disabled={!editable}
-                onChange={(e) => patchField({ proposal_id: e.target.value }, "Proposal saved. Click Regenerate to use it in the text.")}
+                onChange={(e) => patchField({ proposal_id: e.target.value }, "Service saved. Click Regenerate to use it in the text.")}
               >
-                <option value="">No specific proposal</option>
+                <option value="">{kind === "manual" ? "General introduction (no specific service)" : "No specific proposal"}</option>
                 {proposals.map((p) => (
                   <option key={p.id} value={p.id}>
                     {p.id}. {p.category}
@@ -322,7 +432,7 @@ export function DraftEditor({
                 ))}
               </select>
             </Field>
-            {!!ctx.proposal_lines?.length && (
+            {kind === "bulk" && !!ctx.proposal_lines?.length && (
               <details className="text-xs text-slate-600">
                 <summary className="cursor-pointer font-medium text-slate-700">Proposal points used</summary>
                 <ul className="mt-1 list-disc space-y-1 pl-4">
@@ -336,11 +446,7 @@ export function DraftEditor({
             <Field
               label="Send from"
               htmlFor="d-account"
-              hint={
-                account
-                  ? account.blocked_reason || `${account.remaining_today} of ${account.effective_daily_limit} left today`
-                  : "Choose which account sends this email."
-              }
+              hint={account ? account.blocked_reason || `${account.remaining_today} of ${account.effective_daily_limit} left today` : "Choose which account sends this email."}
             >
               <select
                 id="d-account"
@@ -359,7 +465,7 @@ export function DraftEditor({
               </select>
             </Field>
 
-            {ctx.ai_notes && Object.keys(ctx.ai_notes).length > 0 && (
+            {kind === "bulk" && ctx.ai_notes && Object.keys(ctx.ai_notes).length > 0 && (
               <details className="text-xs text-slate-600">
                 <summary className="cursor-pointer font-medium text-slate-700">AI qualification notes</summary>
                 <dl className="mt-1 space-y-1">
@@ -377,7 +483,7 @@ export function DraftEditor({
           {/* ---------- The email ---------- */}
           <div className="min-w-0 space-y-3">
             {!!draft.problems?.length && (
-              <Alert tone="error" title="Can't be approved yet">
+              <Alert tone="error" title="Can’t be sent yet">
                 <ul className="list-disc pl-4">
                   {draft.problems.map((p) => (
                     <li key={p}>{p}</li>
@@ -401,7 +507,7 @@ export function DraftEditor({
               </Alert>
             )}
             {confirmDiscard && (
-              <Alert tone="warning" title="Discard your unsaved edits?">
+              <Alert tone="warning" title="Replace your unsaved edits?">
                 <div className="mt-2 flex gap-2">
                   <Button
                     variant="danger"
@@ -411,10 +517,10 @@ export function DraftEditor({
                       fn();
                     }}
                   >
-                    Discard and continue
+                    Yes, replace them
                   </Button>
                   <Button variant="secondary" onClick={() => setConfirmDiscard(null)}>
-                    Keep editing
+                    Keep my edits
                   </Button>
                 </div>
               </Alert>
@@ -425,7 +531,7 @@ export function DraftEditor({
                 [
                   ["edit", "Edit"],
                   ["preview", "Preview final email"],
-                  ["original", "Generated version"],
+                  ["original", "AI’s version"],
                 ] as [Tab, string][]
               ).map(([k, label]) => (
                 <button
@@ -449,39 +555,47 @@ export function DraftEditor({
                   <input id="d-subject" className={inputCls} value={subject} maxLength={300} disabled={!editable} onChange={(e) => setSubject(e.target.value)} />
                 </Field>
                 <Field label="Email body" htmlFor="d-body" hint="The signature is included; the opt-out footer is added when sending (see Preview).">
-                  <textarea
-                    id="d-body"
-                    rows={16}
-                    className={cx(inputCls, "font-sans leading-relaxed")}
-                    value={body}
-                    disabled={!editable}
-                    onChange={(e) => setBody(e.target.value)}
-                  />
+                  <textarea id="d-body" rows={14} className={cx(inputCls, "font-sans leading-relaxed")} value={body} disabled={!editable} onChange={(e) => setBody(e.target.value)} />
                 </Field>
-                {dirty && <p className="text-xs text-amber-700">Unsaved changes.</p>}
+                {dirty && <p className="text-xs text-amber-700">Unsaved changes — they are kept until you save, regenerate or undo them.</p>}
 
                 {editable && (
-                  <div className="space-y-2 rounded-lg bg-slate-50 p-3">
-                    <Field label="Instructions for the AI (optional)" htmlFor="d-instr" hint='e.g. "Shorter", "Mention permit drawings", "More formal".'>
-                      <input id="d-instr" className={inputCls} value={instructions} maxLength={1000} onChange={(e) => setInstructions(e.target.value)} />
-                    </Field>
+                  <div className="space-y-3 rounded-lg bg-slate-50 p-3">
+                    <p className="text-sm font-medium text-brand-900">Ask the AI to rewrite</p>
+                    <div className="grid gap-3 sm:grid-cols-[180px_1fr]">
+                      <Field label="Tone" htmlFor="d-tone">
+                        <select id="d-tone" className={inputCls} value={tone} onChange={(e) => setTone(e.target.value)}>
+                          {TONES.map((t) => (
+                            <option key={t.key} value={t.key}>
+                              {t.label}
+                            </option>
+                          ))}
+                        </select>
+                      </Field>
+                      <Field label="Instructions (optional)" htmlFor="d-instr" hint='e.g. "Shorter", "Mention permit drawings", "Focus on overflow capacity".'>
+                        <input id="d-instr" className={inputCls} value={instructions} maxLength={1000} onChange={(e) => setInstructions(e.target.value)} />
+                      </Field>
+                    </div>
                     <div className="flex flex-wrap gap-2">
-                      <Button variant="secondary" onClick={() => regenerate(false)} loading={busy === "regen"} disabled={!!busy}>
-                        ↻ Regenerate
+                      <Button variant="secondary" onClick={() => regenerate("all")} loading={busy === "regen-all"} disabled={!!busy}>
+                        ↻ Rewrite whole email
                       </Button>
-                      <Button variant="secondary" onClick={() => regenerate(true)} loading={busy === "alt"} disabled={!!busy}>
-                        ⇄ Alternative version
+                      <Button variant="secondary" onClick={() => regenerate("subject")} loading={busy === "regen-subject"} disabled={!!busy}>
+                        Subject only
+                      </Button>
+                      <Button variant="secondary" onClick={() => regenerate("body")} loading={busy === "regen-body"} disabled={!!busy}>
+                        Body only
+                      </Button>
+                      <Button variant="secondary" onClick={() => regenerate("all", true)} loading={busy === "alt"} disabled={!!busy}>
+                        ⇄ Different version
                       </Button>
                       {(draft.edited === 1 || dirty) && (
-                        <Button
-                          variant="ghost"
-                          onClick={() => guard(() => run("revert", () => api.revertDraft(draft.id), "Back to the generated version."))}
-                          disabled={!!busy}
-                        >
+                        <Button variant="ghost" onClick={() => guard(() => run("revert", () => api.revertDraft(draft.id), "Back to the AI’s version."))} disabled={!!busy}>
                           Undo my edits
                         </Button>
                       )}
                     </div>
+                    <p className="text-xs text-slate-500">The service, recipient and verified facts stay the same when rewriting. Nothing is rewritten unless you click.</p>
                   </div>
                 )}
               </div>
@@ -493,23 +607,13 @@ export function DraftEditor({
               ) : !preview ? (
                 <p className="text-slate-500">Loading preview…</p>
               ) : (
-                <div className="rounded-lg border border-slate-200">
-                  <dl className="grid grid-cols-[80px_1fr] gap-y-1 border-b border-slate-100 bg-slate-50 px-4 py-3 text-xs">
-                    <dt className="text-slate-500">From</dt>
-                    <dd className="break-all">{preview.from}</dd>
-                    <dt className="text-slate-500">To</dt>
-                    <dd className="break-all">{preview.to}</dd>
-                    <dt className="text-slate-500">Subject</dt>
-                    <dd className="font-medium">{preview.subject}</dd>
-                  </dl>
-                  <pre className="max-h-[50vh] overflow-auto whitespace-pre-wrap px-4 py-3 font-sans text-sm">{preview.body}</pre>
-                </div>
+                <EmailPreview preview={preview} />
               ))}
 
             {tab === "original" && (
               <div className="rounded-lg border border-slate-200">
                 <p className="border-b border-slate-100 bg-slate-50 px-4 py-2 text-xs text-slate-500">
-                  As generated (version {draft.variant}). Your edits never change this or the proposal library.
+                  As written by the AI (version {draft.variant}). Your edits never change this or the proposal library.
                 </p>
                 <p className="px-4 pt-3 text-sm font-medium">{draft.generated_subject}</p>
                 <pre className="max-h-[50vh] overflow-auto whitespace-pre-wrap px-4 py-3 font-sans text-sm">{draft.generated_body}</pre>
@@ -525,5 +629,186 @@ export function DraftEditor({
         </div>
       )}
     </Modal>
+  );
+}
+
+export function EmailPreview({ preview }: { preview: DraftPreview }) {
+  return (
+    <div className="rounded-lg border border-slate-200">
+      <dl className="grid grid-cols-[80px_1fr] gap-y-1 border-b border-slate-100 bg-slate-50 px-4 py-3 text-xs">
+        <dt className="text-slate-500">From</dt>
+        <dd className="break-all">{preview.from}</dd>
+        <dt className="text-slate-500">To</dt>
+        <dd className="break-all">{preview.to}</dd>
+        <dt className="text-slate-500">Subject</dt>
+        <dd className="font-medium">{preview.subject}</dd>
+      </dl>
+      <pre className="max-h-[50vh] overflow-auto whitespace-pre-wrap px-4 py-3 font-sans text-sm">{preview.body}</pre>
+    </div>
+  );
+}
+
+/**
+ * The human approval step before anything is sent: lists every recipient
+ * with subject, sending account and (expandable) full email, lets you
+ * remove any of them, and needs an explicit click.
+ */
+export function SendConfirmModal({
+  drafts,
+  accounts,
+  dryRun,
+  onCancel,
+  onRemove,
+  onConfirm,
+}: {
+  drafts: Draft[] | null;
+  accounts: SenderAccount[];
+  dryRun: boolean;
+  onCancel: () => void;
+  onRemove: (id: number) => void;
+  onConfirm: (ids: number[]) => void;
+}) {
+  const byId = new Map(accounts.map((a) => [a.id, a]));
+  const list = drafts || [];
+  return (
+    <Modal
+      open={drafts !== null}
+      size={list.length === 1 ? "xl" : "md"}
+      title={dryRun ? "Dry run these emails?" : `Send ${list.length} real email${list.length === 1 ? "" : "s"}?`}
+      onClose={onCancel}
+      footer={
+        <>
+          <Button variant="secondary" onClick={onCancel}>
+            Cancel
+          </Button>
+          <Button variant={dryRun ? "primary" : "danger"} data-testid="confirm-live-send" disabled={list.length === 0} onClick={() => onConfirm(list.map((d) => d.id))}>
+            {dryRun ? "Dry run" : "Send"} {list.length} email{list.length === 1 ? "" : "s"}
+          </Button>
+        </>
+      }
+    >
+      <p>
+        {dryRun ? (
+          <>
+            Dry Run is <strong>on</strong>: nothing will be sent. The emails are only logged.
+          </>
+        ) : (
+          <>
+            Dry Run is <strong>off</strong>. These emails will be sent for real. Check each recipient, subject, sending account and text:
+          </>
+        )}
+      </p>
+      <ul className="mt-2 max-h-[60vh] divide-y divide-slate-100 overflow-auto rounded-lg border border-slate-200" data-testid="confirm-send-list">
+        {list.map((d) => (
+          <li key={d.id} className="px-3 py-2">
+            <div className="flex items-start justify-between gap-3">
+              <div className="min-w-0 break-words">
+                <p>
+                  <span className="font-medium">{d.business_name || d.recipient_email}</span> — <span className="text-slate-500">{d.recipient_email}</span>
+                </p>
+                <p className="text-xs text-slate-500">
+                  “{d.subject}” · from {byId.get(d.sender_account_id ?? -1)?.from_email || "?"}
+                </p>
+              </div>
+              <Button variant="secondary" className="shrink-0" onClick={() => onRemove(d.id)} aria-label={`Don't send to ${d.recipient_email}`}>
+                Remove
+              </Button>
+            </div>
+            <details className="mt-1" open={list.length === 1}>
+              <summary className="cursor-pointer text-xs font-medium text-brand-700">Show email</summary>
+              <pre className="mt-1 max-h-72 overflow-auto whitespace-pre-wrap rounded bg-slate-50 p-2 font-sans text-xs">{d.body}</pre>
+            </details>
+          </li>
+        ))}
+      </ul>
+      {list.length === 0 && <p className="mt-2 text-amber-700">All emails removed. Nothing will be sent.</p>}
+    </Modal>
+  );
+}
+
+/** Starts a send job (dry run or live) and follows it; shared by every page that sends. */
+export function useDraftSender(onDone?: () => void) {
+  const { dryRun, jobIds, setJobId, refreshStats, bumpData } = useAppState();
+  const [error, setError] = useState<string | null>(null);
+  const [starting, setStarting] = useState(false);
+  const job = useJob<DraftSendResult>(
+    jobIds.send,
+    () => {
+      refreshStats();
+      bumpData();
+      onDone?.();
+    },
+    () => setJobId("send", undefined),
+  );
+
+  const start = async (ids: number[]) => {
+    setError(null);
+    setStarting(true);
+    try {
+      const j = await api.sendDrafts({ draft_ids: ids, dry_run: dryRun, confirm_live_send: !dryRun });
+      setJobId("send", j.id);
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 409 && e.activeJob) {
+        setError(`Another operation (${e.activeJob.type}) is already running. Wait for it to finish.`);
+      } else {
+        setError(errMsg(e));
+      }
+    } finally {
+      setStarting(false);
+    }
+  };
+
+  const result = job.job?.status === "succeeded" ? job.job.result : null;
+  return { start, error, starting, job, result, dryRun };
+}
+
+export function SendResultCard({ result }: { result: DraftSendResult }) {
+  const [open, setOpen] = useState<DraftSendRow | null>(null);
+  return (
+    <Card title={result.dry_run ? "Dry run result" : "Send result"} description={result.message}>
+      <div className="space-y-4" data-testid="send-result">
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+          <Metric label="Sent" value={result.summary.sent} tone="good" />
+          <Metric label="Dry run" value={result.summary.dry_run} />
+          <Metric label="Failed" value={result.summary.failed} tone={result.summary.failed ? "bad" : "default"} />
+          <Metric label="Skipped" value={result.summary.skipped} tone={result.summary.skipped ? "warn" : "default"} />
+        </div>
+        {result.skipped.length > 0 && (
+          <Alert tone="warning" title="Skipped (nothing was sent to these)">
+            <ul className="list-disc pl-4">
+              {result.skipped.map((s) => (
+                <li key={s.draft_id}>
+                  {s.business || `Email ${s.draft_id}`} {s.email && `(${s.email})`}: {s.reason}
+                </li>
+              ))}
+            </ul>
+          </Alert>
+        )}
+        {result.results.length > 0 && (
+          <>
+            <DataTable<DraftSendRow>
+              testId="send-results-table"
+              columns={[
+                { key: "business", header: "Business" },
+                { key: "email", header: "Email" },
+                { key: "subject", header: "Subject" },
+                { key: "status", header: "Status", render: (r) => <Badge value={r.status} title={r.status} /> },
+              ]}
+              rows={result.results}
+              rowKey={(r, i) => `${r.draft_id}-${i}`}
+              onRowClick={(r) => r.body && setOpen(r)}
+              searchable={false}
+            />
+            <p className="text-xs text-slate-500">Click a row to read the email exactly as sent.</p>
+          </>
+        )}
+      </div>
+      <Modal open={!!open} title={open?.subject || "Email"} onClose={() => setOpen(null)}>
+        <p className="mb-2 text-xs text-slate-500">
+          To: {open?.email} · <Badge value={open?.status} />
+        </p>
+        <pre className="max-h-[60vh] overflow-auto whitespace-pre-wrap font-sans">{open?.body}</pre>
+      </Modal>
+    </Card>
   );
 }

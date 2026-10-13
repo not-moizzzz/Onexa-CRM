@@ -1,14 +1,23 @@
 "use client";
 
+import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { DataTable } from "@/components/DataTable";
-import { LeadDrawer, leadColumns } from "@/components/leads";
-import { StatsRow } from "@/components/shell";
 import { Badge, Button, Card, Modal, PageHeader } from "@/components/ui";
 import { useAppState } from "@/lib/app-state";
 import { api, ApiError } from "@/lib/api";
-import type { EmailLogRow, History, Lead } from "@/lib/types";
+import type { CampaignSummary, EmailLogRow, History } from "@/lib/types";
 import { formatDate } from "@/lib/format";
+
+const KIND_LABELS: Record<string, string> = {
+  bulk: "Campaign",
+  website: "Website outreach",
+  manual: "Manual emails",
+};
+
+function n(c: CampaignSummary, ...statuses: string[]) {
+  return statuses.reduce((sum, s) => sum + (c.drafts?.[s as keyof CampaignSummary["drafts"]] || 0), 0);
+}
 
 export default function HistoryView() {
   const { dataVersion } = useAppState();
@@ -17,7 +26,6 @@ export default function HistoryView() {
   const [error, setError] = useState<string | null>(null);
   const [campaign, setCampaign] = useState<string>("");
   const [openRow, setOpenRow] = useState<EmailLogRow | null>(null);
-  const [detail, setDetail] = useState<Lead | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -36,31 +44,42 @@ export default function HistoryView() {
   }, [load, dataVersion]);
 
   const log = useMemo(() => (data?.log || []).filter((r) => !campaign || r.campaign_id === campaign), [data, campaign]);
+  const selected = data?.campaigns.find((c) => c.campaign_id === campaign);
 
   return (
     <>
       <PageHeader
-        title="Sending History"
-        description="Every campaign run, the emails generated in it (dry run, sent or failed), and all leads marked as emailed."
+        title="Campaign History"
+        description="Every campaign with its emails: still being prepared, ready, sent, failed or practised in a dry run."
         actions={
           <Button variant="secondary" onClick={load} loading={loading}>
             Refresh
           </Button>
         }
       />
-      <StatsRow />
 
-      <Card className="mt-6" title="Campaigns" description="Campaigns sent before the migration are recovered from the leads table (campaign_id / sent_at).">
-        <DataTable
+      <Card title="Campaigns" description="Click a campaign to see its emails below.">
+        <DataTable<CampaignSummary>
           testId="campaigns-table"
           columns={[
-            { key: "campaign_id", header: "Campaign", render: (c) => <span className="font-medium text-slate-900">{c.campaign_id}</span> },
+            {
+              key: "name",
+              header: "Campaign",
+              render: (c) => (
+                <div className="min-w-0">
+                  <p className="font-medium text-slate-900">{c.name || c.campaign_id}</p>
+                  <p className="text-xs text-slate-500">{c.campaign_id}</p>
+                </div>
+              ),
+            },
+            { key: "kind", header: "Type", render: (c) => KIND_LABELS[c.kind] || c.kind },
+            { key: "proposal_category", header: "Proposal", render: (c) => c.proposal_category || <span className="text-slate-400">{c.kind === "bulk" ? "per lead" : "chosen per email"}</span> },
             { key: "started_at", header: "Started", render: (c) => formatDate(c.started_at) },
-            { key: "sent", header: "Sent" },
-            { key: "dry_run", header: "Dry Run" },
-            { key: "failed", header: "Failed" },
-            { key: "total", header: "Total" },
-            { key: "source", header: "Source", render: (c) => (c.source === "leads" ? "leads table (pre-migration)" : "email log") },
+            { key: "ready", header: "Ready", value: (c) => n(c, "APPROVED"), render: (c) => n(c, "APPROVED") || "—" },
+            { key: "attention", header: "Needs attention", value: (c) => n(c, "AWAITING_REVIEW", "DRAFT"), render: (c) => n(c, "AWAITING_REVIEW", "DRAFT") || "—" },
+            { key: "sent", header: "Sent", render: (c) => (c.sent ? <Badge value={`${c.sent} Sent`} /> : "—") },
+            { key: "failed", header: "Failed", render: (c) => (c.failed ? <Badge value={`FAILED ${c.failed}`} /> : "—") },
+            { key: "dry_run", header: "Dry runs", render: (c) => c.dry_run || "—" },
           ]}
           rows={data?.campaigns || []}
           rowKey={(c) => c.campaign_id}
@@ -70,42 +89,43 @@ export default function HistoryView() {
           emptyMessage="No campaigns yet."
           searchable={false}
         />
-        <p className="mt-2 text-xs text-slate-500">Click a campaign to filter the email log below.</p>
       </Card>
 
       <Card
         className="mt-6"
-        title={campaign ? `Email log — ${campaign}` : "Email log"}
-        actions={campaign && <Button variant="ghost" onClick={() => setCampaign("")}>Show all</Button>}
+        title={selected ? `Emails — ${selected.name || selected.campaign_id}` : "All emails"}
+        description="Every send attempt and dry run. Emails that were written but not sent yet are on the Campaigns page."
+        actions={
+          <>
+            {selected && (
+              <Link href="/campaigns" className="text-sm font-medium text-brand-700 hover:underline">
+                Open in Campaigns →
+              </Link>
+            )}
+            {campaign && (
+              <Button variant="ghost" onClick={() => setCampaign("")}>
+                Show all
+              </Button>
+            )}
+          </>
+        }
       >
         <DataTable<EmailLogRow>
           testId="email-log-table"
           columns={[
             { key: "created_at", header: "Time", render: (r) => formatDate(r.created_at) },
-            { key: "campaign_id", header: "Campaign" },
             { key: "business_name", header: "Business" },
             { key: "email", header: "Email" },
             { key: "subject", header: "Subject" },
             { key: "status", header: "Status", render: (r) => <Badge value={r.status} title={r.error || r.status} /> },
             { key: "dry_run", header: "Mode", render: (r) => (r.dry_run ? "Dry run" : "Live") },
+            { key: "campaign_id", header: "Campaign", hidden: !!campaign },
           ]}
           rows={log}
           rowKey={(r) => r.id}
           loading={loading}
           onRowClick={setOpenRow}
-          emptyMessage="No emails have been generated through the new backend yet."
-        />
-      </Card>
-
-      <Card className="mt-6" title={`Emailed leads (${data?.sent_leads.length ?? 0})`} description="Leads with email_sent = 1.">
-        <DataTable
-          testId="sent-leads-table"
-          columns={leadColumns({ primary: ["business_name", "email", "lead_status", "email_status", "campaign_id", "sent_at"] })}
-          rows={data?.sent_leads || []}
-          rowKey={(l, i) => l.id ?? i}
-          loading={loading}
-          onRowClick={setDetail}
-          emptyMessage="No leads have been emailed yet."
+          emptyMessage={campaign ? "Nothing has been sent or dry-run in this campaign yet." : "No emails have been sent yet."}
         />
       </Card>
 
@@ -115,8 +135,6 @@ export default function HistoryView() {
         </p>
         <pre className="max-h-[55vh] overflow-auto whitespace-pre-wrap font-sans">{openRow?.body || openRow?.error}</pre>
       </Modal>
-
-      <LeadDrawer lead={detail} onClose={() => setDetail(null)} />
     </>
   );
 }

@@ -13,9 +13,22 @@ import { formatDate } from "@/lib/format";
 
 const STEPS = [
   { href: "/search", n: 1, title: "Find businesses", text: "Search by service, state, county and city.", color: "bg-brand-700" },
-  { href: "/qualify", n: 2, title: "Qualify leads", text: "Scrape websites, match a proposal, score and AI-qualify.", color: "bg-cube-green" },
-  { href: "/qualified", n: 3, title: "Check & export", text: "Review qualified leads and download Excel.", color: "bg-cube-yellow" },
-  { href: "/campaigns", n: 4, title: "Review & send", text: "Approve each AI draft, dry run, then send.", color: "bg-cube-red" },
+  { href: "/qualify", n: 2, title: "Qualify leads", text: "Read websites, match a proposal, score and AI-qualify.", color: "bg-cube-green" },
+  { href: "/campaigns", n: 3, title: "Create a campaign", text: "Pick leads and one proposal; the AI writes the emails.", color: "bg-cube-yellow" },
+  { href: "/campaigns", n: 4, title: "Confirm & send", text: "Check the ready emails, dry run, then send.", color: "bg-cube-red" },
+];
+
+const ONE_OFF = [
+  {
+    href: "/website-outreach",
+    title: "Website-Based Smart Outreach",
+    text: "Analyze a company's website, assess its relevance to US Archit, and generate a context-based email.",
+  },
+  {
+    href: "/manual-email",
+    title: "Manual Email Generator",
+    text: "Create a general introduction to US Archit's services using the recipient's email address and any additional details you provide.",
+  },
 ];
 
 const STATUS_BAR: Record<string, string> = {
@@ -69,7 +82,7 @@ export default function DashboardView() {
                 Find businesses
               </Link>
               <Link href="/campaigns" className="inline-flex items-center rounded-lg bg-white px-4 py-2 text-sm font-semibold text-brand-800 ring-1 ring-inset ring-slate-300 transition hover:bg-brand-50">
-                Review & send
+                Campaigns
               </Link>
             </div>
           </div>
@@ -95,10 +108,11 @@ export default function DashboardView() {
         </div>
       )}
 
-      <div className="mt-6 grid gap-4 md:grid-cols-2 xl:grid-cols-4">
+      <p className="mt-6 text-xs font-semibold uppercase tracking-wider text-slate-500">Bulk campaigns</p>
+      <div className="mt-2 grid gap-4 md:grid-cols-2 xl:grid-cols-4">
         {STEPS.map((s) => (
           <Link
-            key={s.href}
+            key={s.n}
             href={s.href}
             className="group flex gap-3 rounded-2xl border border-slate-200/80 bg-white p-4 shadow-card transition hover:-translate-y-0.5 hover:border-brand-300 hover:shadow-lift"
           >
@@ -110,6 +124,23 @@ export default function DashboardView() {
               </span>
               <span className="mt-0.5 block text-sm text-slate-500">{s.text}</span>
             </span>
+          </Link>
+        ))}
+      </div>
+
+      <p className="mt-6 text-xs font-semibold uppercase tracking-wider text-slate-500">One email at a time</p>
+      <div className="mt-2 grid gap-4 md:grid-cols-2">
+        {ONE_OFF.map((s) => (
+          <Link
+            key={s.href}
+            href={s.href}
+            className="group rounded-2xl border border-slate-200/80 bg-white p-4 shadow-card transition hover:-translate-y-0.5 hover:border-brand-300 hover:shadow-lift"
+          >
+            <span className="flex items-center gap-1 font-semibold text-brand-900">
+              {s.title}
+              <span className="text-brand-400 transition group-hover:translate-x-0.5" aria-hidden="true">→</span>
+            </span>
+            <span className="mt-0.5 block text-sm text-slate-500">{s.text}</span>
           </Link>
         ))}
       </div>
@@ -145,7 +176,7 @@ export default function DashboardView() {
               {campaigns.map((c) => (
                 <li key={c.campaign_id} className="flex items-center justify-between py-2">
                   <div>
-                    <p className="font-medium text-slate-800">{c.campaign_id}</p>
+                    <p className="font-medium text-slate-800">{c.name || c.campaign_id}</p>
                     <p className="text-xs text-slate-500">{formatDate(c.started_at)}</p>
                   </div>
                   <div className="flex gap-1">

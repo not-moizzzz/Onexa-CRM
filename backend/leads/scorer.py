@@ -4,6 +4,7 @@ STATE_CODES={'alabama':'al','alaska':'ak','arizona':'az','arkansas':'ar','califo
 def state_matches(l,state):
  lead_state=str(l.get('state','')).strip().lower(); want=state.strip().lower()
  return want in ' '.join(str(l.get(k,'')) for k in ['state','city','country']).lower() or lead_state==STATE_CODES.get(want,want) or STATE_CODES.get(lead_state,lead_state)==STATE_CODES.get(want,want)
+QUALIFY_THRESHOLD=40
 def score(l,keyword,state='',city=''):
  text=' '.join(str(l.get(k,'')) for k in ['business_name','industry','description','services']).lower(); s=0
  if keyword.lower() in text:s+=20
@@ -16,5 +17,5 @@ def score(l,keyword,state='',city=''):
  if st=='VALID':s+=20
  if l.get('contact_name'):s+=10
  if l.get('description') or l.get('services'):s+=5
- # TEMPORARY: QUALIFIED threshold lowered from 80 to 40 (REVIEW band is unreachable meanwhile).
- return min(s,100),('QUALIFIED' if s>=40 else 'REVIEW' if s>=60 else 'REJECTED')
+ # Business rule (handwritten requirements): a lead qualifies at a score of 40 or more.
+ return min(s,100),('QUALIFIED' if s>=QUALIFY_THRESHOLD else 'REJECTED')

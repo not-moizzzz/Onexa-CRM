@@ -49,6 +49,12 @@ from api.main import app  # noqa: E402
 fakes.patch_foursquare(sites)
 fakes.patch_gemini()
 
+# Website-Based Smart Outreach: the fake prospect websites run on 127.0.0.1.
+import scraper.website_analyzer as website_analyzer  # noqa: E402
+
+website_analyzer.ALLOW_PRIVATE_HOSTS = True
+Path(db_path + ".sites.json").write_text(json.dumps(sites))
+
 
 def dump():
     last = -1

@@ -67,6 +67,48 @@ SITES = {
     "/noemail": {
         "/": "<html><body><h1>Quiet Builders</h1><p>Deck design by appointment</p></body></html>",
     },
+    # ---- Website-Based Smart Outreach ----
+    # 1. Relevant architecture firm with a detailed website
+    "/northwind": {
+        "/": ("<html><head><title>Northwind Architects | Austin, Texas</title>"
+              '<meta name="description" content="Residential and commercial architecture studio in Austin."></head>'
+              "<body><nav><a href='/about-us'>About</a> <a href='/our-services'>Services</a> <a href='/contact'>Contact</a></nav>"
+              "<h1>Northwind Architects</h1><h2>Custom homes, multi-family and tenant improvements</h2>"
+              "<p>We design custom homes and multi-family buildings for developers and private clients across Central Texas.</p>"
+              "<script>var tracking = 'ignore me';</script></body></html>"),
+        "/about-us": ("<html><body><h1>About our studio</h1><p>Our team of six architects handles schematic design, "
+                      "design development and permit sets. During busy seasons we partner with outside drafters "
+                      "to keep construction documents on schedule.</p></body></html>"),
+        "/our-services": ("<html><body><h2>Services</h2><ul><li>Schematic design</li><li>Construction documents</li>"
+                          "<li>Tenant improvement planning</li></ul></body></html>"),
+        "/contact": '<html><body><p>Write to <a href="mailto:studio@northwind.test">studio@northwind.test</a></p></body></html>',
+    },
+    # 2. Construction business that may need drafting support
+    "/summit": {
+        "/": ("<html><head><title>Summit Builders - General Contractor</title></head><body>"
+              "<h1>Summit Builders</h1><h2>General contractor for custom homes, remodeling and additions</h2>"
+              "<p>Family-owned general contractor building custom homes, kitchen remodels and room additions in Columbus, Ohio. "
+              "We manage every project from permits to final walkthrough.</p>"
+              "<p>Contact our estimating team: projects@summitbuilders.test</p></body></html>"),
+    },
+    # 3. Business whose services don't fit
+    "/bakery": {
+        "/": ("<html><head><title>Sweet Crumb Bakery</title></head><body><h1>Sweet Crumb Bakery</h1>"
+              "<h2>Fresh bread, cupcakes and wedding cakes</h2>"
+              "<p>We bake fresh sourdough bread, cupcakes and custom wedding cakes every morning in downtown Portland. "
+              "Order online for pickup, or visit our cafe for coffee and pastries. Open Tuesday to Sunday.</p>"
+              "<p>hello@sweetcrumb.test</p></body></html>"),
+    },
+    # 5. Insufficient information
+    "/sparse": {"/": "<html><head><title>Coming soon</title></head><body><h1>Coming soon</h1></body></html>"},
+    # AI invents quotes that are not on this site -> must be rejected
+    "/lagoon": {
+        "/": ("<html><head><title>Blue Lagoon Pools</title></head><body><h1>Blue Lagoon Pools</h1>"
+              "<p>Blue Lagoon Pools builds residential swimming pools and spas. We also repair pool equipment, "
+              "replace liners and handle weekly pool cleaning for homeowners in Tampa Bay.</p>"
+              "<p>Every new pool comes with a two-year workmanship warranty and a free first season of water testing. "
+              "Call us for a free in-home consultation.</p></body></html>"),
+    },
 }
 
 
@@ -185,6 +227,14 @@ class FakeGemini:
 
     def generate(self, prompt):
         FakeGemini.calls.append(prompt)
+        if prompt.startswith("TASK: WEBSITE_RELEVANCE"):
+            return json.dumps(_relevance_answer(prompt))
+        if "REGENERATE ONLY THE SUBJECT LINE" in prompt:
+            return json.dumps({"subject": "A fresh subject line"})
+        if "MANUAL_ASSUME_TEST" in prompt:
+            return json.dumps({"subject": "Hello", "body": "Hi there,\n\nI came across your website and loved your recent projects."})
+        if "GUARANTEE_TEST" in prompt:
+            return json.dumps({"subject": "Permits", "body": "Hi there,\n\nWe guarantee permit approval on every set."})
         if prompt.startswith("Return JSON only"):
             return json.dumps({
                 "relevant": True,
@@ -198,6 +248,61 @@ class FakeGemini:
             "subject": "Deck permit drawings support",
             "body": "Hi team,\n\nWe help deck builders with permit-ready drawings.\n\nWould a quick call make sense?\n\nBest regards,\nSomeone Else",
         }) + "\n```"
+
+
+def _relevance_answer(prompt):
+    """Deterministic relevance decisions per fake website (quotes copied from SITES)."""
+    content = prompt.split("WEBSITE CONTENT", 1)[1]
+    if "Northwind Architects" in content:
+        return {
+            "decision": "relevant", "confidence": "high", "company_name": "Northwind Architects",
+            "business_type": "Architecture studio", "services_offered": ["Schematic design", "Construction documents"],
+            "target_customers": "Developers and private clients", "project_types": ["Custom homes", "Multi-family buildings"],
+            "explanation": "An architecture studio that outsources drafting in busy seasons.",
+            "evidence": [
+                {"quote": "During busy seasons we partner with outside drafters", "url": "/about-us"},
+                {"quote": "We design custom homes and multi-family buildings", "url": "/"},
+            ],
+            "recommended_service_id": "19", "secondary_service_id": "2",
+            "service_fit_reason": "They already use outside drafters for construction documents.",
+            "prospect_fit": "partner", "missing_information": "",
+        }
+    if "Summit Builders" in content:
+        return {
+            "decision": "relevant", "confidence": "high", "company_name": "Summit Builders",
+            "business_type": "General contractor", "services_offered": ["Custom homes", "Kitchen remodels", "Room additions"],
+            "target_customers": "Homeowners", "project_types": ["Room additions"],
+            "explanation": "A general contractor building homes and additions who handles permits.",
+            "evidence": [{"quote": "building custom homes, kitchen remodels and room additions", "url": "/"},
+                         {"quote": "We manage every project from permits to final walkthrough", "url": "/"}],
+            "recommended_service_id": "9", "service_fit_reason": "Additions need permit drawing packages.",
+            "prospect_fit": "customer",
+        }
+    if "Sweet Crumb Bakery" in content:
+        return {
+            "decision": "not_relevant", "confidence": "high", "company_name": "Sweet Crumb Bakery",
+            "business_type": "Bakery", "services_offered": ["Sourdough bread", "Wedding cakes"],
+            "explanation": "A bakery and cafe with no construction or design work.",
+            "evidence": [{"quote": "We bake fresh sourdough bread, cupcakes and custom wedding cakes", "url": "/"}],
+            "recommended_service_id": None, "prospect_fit": "uncertain",
+        }
+    if "Blue Lagoon Pools" in content:
+        return {
+            "decision": "relevant", "confidence": "high", "company_name": "Blue Lagoon Pools",
+            "services_offered": ["Commercial skyscraper engineering", "Swimming pools"],
+            "explanation": "Invented.",
+            "evidence": [{"quote": "We are looking for an outsourced drafting partner today", "url": "/"},
+                         {"quote": "Our 40 architects design hotels nationwide", "url": "/"}],
+            "recommended_service_id": "999", "prospect_fit": "customer",
+        }
+    if "composite decks in Dayton" in content:  # sparse site + team member's notes
+        return {
+            "decision": "relevant", "confidence": "medium", "company_name": "Coming soon",
+            "explanation": "The team member says they build decks.",
+            "evidence": [{"quote": "They build composite decks in Dayton", "url": "team-notes"}],
+            "recommended_service_id": "12", "prospect_fit": "customer",
+        }
+    return {"decision": "insufficient_information", "evidence": []}
 
 
 def patch_gemini():
@@ -262,7 +367,11 @@ class SMTPSink:
                         mail_from = line[10:].strip("<> ")
                         self.w("250 OK")
                     elif cmd == "RCPT":
-                        rcpts.append(line[8:].strip("<> "))
+                        rcpt = line[8:].strip("<> ")
+                        if "bounce" in rcpt:  # simulates a refused recipient
+                            self.w("550 5.1.1 No such user")
+                            continue
+                        rcpts.append(rcpt)
                         self.w("250 OK")
                     elif cmd == "DATA":
                         data_mode = True

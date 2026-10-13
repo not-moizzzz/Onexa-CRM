@@ -92,20 +92,29 @@ For a production build: `npm run build`, then `npm start`.
    proposals (`proposals/proposal_keywords.json` + Gemini), scores the lead,
    and asks Gemini whether the company is a likely **customer, partner,
    competitor or uncertain**. It also sets a **recipient type** (see below).
-3. **Qualified Leads.** The table of QUALIFIED leads, with export to Excel.
-4. **Review & Send.** Nothing is sent without your approval:
-   1. Tick eligible leads and click **Generate drafts** (AI writes one email
-      per lead; nothing is sent).
-   2. Open each draft: check recipient, company, recipient type, proposal and
-      sending account; edit the subject/body; **Regenerate** or ask for an
-      **Alternative version**; **Preview** the final email; then **Approve**
-      (or **Cancel**). Your edits never change the proposals or the template;
-      the generated version is kept under "Generated version".
-   3. In the **Approved** tab, tick emails and click **Send**. A confirmation
-      lists every recipient with a **Remove** button. Use **Dry Run** first.
-5. **Sending History.** Campaigns, every email (with Message-ID and sending
-   account), and all emailed leads.
-6. **Settings.** Sending accounts, email & AI settings, do-not-email list.
+   A lead qualifies at a score of **40** or more.
+3. **Campaigns.** Nothing is sent without your confirmation:
+   1. Tick eligible leads, give the campaign a name, choose the **proposal
+      once** for the whole campaign (or the best match per lead) and click
+      **Write emails**.
+   2. Emails that pass every check are **Ready to send**; the rest wait in
+      **Needs attention**. Open any email to edit it, rewrite the whole email
+      or only the **subject** or **body**, change the tone, preview it, or
+      cancel it. Your edits are kept until you rewrite or undo them.
+   3. Tick ready emails and click **Send**. The confirmation shows every
+      recipient, subject, sending account and the full email, each with a
+      **Remove** button. Use **Dry Run** first.
+4. **Website Outreach.** Enter a company's website: the AI decides whether it
+   is a relevant prospect (with quotes checked against the website) and writes
+   a context-based email only for relevant companies.
+5. **Manual Email.** Only have an email address? Write a general
+   introduction to US Archit; nothing is assumed about the recipient.
+6. **Campaign History.** Every campaign with its ready / sent / failed counts
+   and every email sent or dry-run.
+7. **Settings.** Sending accounts, email & AI settings (including whether
+   clean emails are ready to send automatically), do-not-email list.
+
+Details of the October 2026 changes: `docs/OUTREACH_UPGRADE.md`.
 
 ### Recipient types
 Business Owner / Decision-Maker, Project / Technical Department, General

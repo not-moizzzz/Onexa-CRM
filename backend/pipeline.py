@@ -187,8 +187,8 @@ def qualify_leads(keyword, state, city,
         # AI QUALIFICATION
         # ------------------------------------------------
 
-        # Runs for leads that pass the scorer (QUALIFIED) or are close
-        # (REVIEW); with the original thresholds that is score >= 60.
+        # Runs for leads that pass the scorer (QUALIFIED: score >= 40).
+        # REVIEW is kept for leads saved by older versions.
         ai_result = None
         if ai and lead["lead_status"] in ("QUALIFIED", "REVIEW"):
             try:

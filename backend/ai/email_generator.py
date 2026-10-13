@@ -13,12 +13,63 @@ Inputs used (only real data, nothing invented):
 * contact history (new vs previously contacted)
 """
 
+import hashlib
 import json
 import re
 
 from ai.json_utils import parse_json_object
-from ai import recipient_strategy
+from ai import recipient_strategy, service_knowledge
 from config.settings import settings
+
+# Tone the user can pick when generating or regenerating.
+TONES = {
+    "professional": "Professional and natural: clear, warm, no hype.",
+    "friendly": "Friendly and conversational, still businesslike.",
+    "concise": "Very concise: 3 short paragraphs at most, no filler.",
+    "formal": "Formal and polite, suitable for a senior decision-maker.",
+}
+
+# Rotated so emails don't all open the same way.
+OPENING_STYLES = [
+    "Open with the specific way US Archit could help them, in one sentence.",
+    "Open with a short question about how they currently handle drafting, drawings or estimates.",
+    "Open by naming the kind of projects they do (only if stated in the facts) and the support we offer for them.",
+    "Open with who you are in one short clause, then go straight to the benefit for their team.",
+    "Open with a practical problem companies like theirs often face (overflow work, permit drawings, tight bid deadlines), without claiming they have it.",
+]
+
+AVOID_PHRASES = (
+    '"I hope this email finds you well", "I hope you are doing well", "I wanted to reach out", '
+    '"My name is", "I am writing to", "In today\'s fast-paced world", "Look no further", '
+    '"game-changer", "cutting-edge", "seamless", "synergy"'
+)
+
+
+def tone_text(tone):
+    return TONES.get(str(tone or "").lower(), "")
+
+
+def opening_style(seed):
+    h = int(hashlib.sha256(str(seed).encode()).hexdigest(), 16)
+    return OPENING_STYLES[h % len(OPENING_STYLES)]
+
+
+def _knowledge_rules():
+    return "\n".join(f"- {r}" for r in service_knowledge.email_rules())
+
+
+def part_instructions(part, current):
+    """Extra prompt text when only the subject or only the body is regenerated."""
+    current = current or {}
+    if part == "subject":
+        return ("\nREGENERATE ONLY THE SUBJECT LINE. Write a new, different subject (max 9 words) that fits "
+                "this exact body, which stays unchanged:\n"
+                f"{current.get('body', '')}\n"
+                'Return ONLY valid JSON, no code fences: {"subject": "..."}\n')
+    if part == "body":
+        return ("\nREGENERATE ONLY THE BODY. The subject line stays exactly: "
+                f"{current.get('subject', '')}\nWrite a new body that fits that subject.\n")
+    return ""
 
 
 def _default_identity():
@@ -155,7 +206,7 @@ _FIT_GUIDANCE = {
 
 def build_prompt(lead, identity, recipient_type, proposal=None, proposal_lines=None,
                  prospect_fit="uncertain", history=None, alternative_of=None,
-                 instructions="", max_words=170):
+                 instructions="", max_words=170, tone="", part="all", current=None, seed=""):
     company = identity.get("company") or "US Archit LLC"
     website = identity.get("website") or ""
     greeting = f"Hi {recipient_name(lead)},"
@@ -205,6 +256,22 @@ RULES:
 - One clear call to action at the end.
 - Do NOT write a sign-off or signature (no "Best regards", no name). It is added automatically.
 """
+    prompt += _style_block(tone, seed or lead.get("email") or lead.get("business_name"))
+    return _tail(prompt, instructions, alternative_of, part, current)
+
+
+def _style_block(tone, seed):
+    t = tone_text(tone)
+    return (
+        "\nCOMPANY RULES (always apply):\n" + _knowledge_rules() + "\n"
+        f"- Never use these phrases: {AVOID_PHRASES}.\n"
+        f"OPENING: {opening_style(seed)}\n"
+        + (f"TONE (requested by the user, takes priority): {t}\n" if t else "")
+    )
+
+
+def _tail(prompt, instructions, alternative_of, part, current):
+    """User instructions, 'different version' request and output format."""
     if instructions:
         prompt += f"\nADDITIONAL INSTRUCTIONS FROM THE USER:\n{instructions}\n"
     if alternative_of:
@@ -214,19 +281,23 @@ RULES:
             f"Previous subject: {alternative_of.get('subject', '')}\n"
             f"Previous body:\n{alternative_of.get('body', '')}\n"
         )
-    prompt += '\nReturn ONLY valid JSON, no code fences:\n{"subject": "...", "body": "..."}\n'
+    prompt += part_instructions(part, current)
+    if part != "subject":
+        prompt += '\nReturn ONLY valid JSON, no code fences:\n{"subject": "...", "body": "..."}\n'
     return prompt
 
 
 def generate_email(client, lead, template=None, sender_name="", *, identity=None,
                    recipient_type=None, proposal=None, proposal_lines=None,
                    prospect_fit="uncertain", history=None, alternative_of=None,
-                   instructions="", max_words=170):
+                   instructions="", max_words=170, tone="", part="all", current=None):
     """
     Returns (subject, body). body = greeting + AI text + signature.
 
     `template` and `sender_name` are kept for backward compatibility: when
     no proposal is given, the filled-in template is offered as a reference.
+    part="subject" / "body" regenerates only that part; the other one is
+    taken unchanged from `current`.
     """
     ident = dict(identity or _default_identity())
     if sender_name:
@@ -234,23 +305,163 @@ def generate_email(client, lead, template=None, sender_name="", *, identity=None
     rtype = recipient_strategy.normalize_type(recipient_type) or "general"
 
     prompt = build_prompt(lead, ident, rtype, proposal, proposal_lines, prospect_fit,
-                          history, alternative_of, instructions, max_words)
+                          history, alternative_of, instructions, max_words, tone, part, current)
     if template and not proposal:
         prompt += ("\nReference template (adapt freely, it is already filled in):\n"
                    f"{render_template(template, lead, ident['name'])}\n")
+    return finish(client, prompt, recipient_name(lead), ident, part, current)
 
+
+def finish(client, prompt, name, identity, part="all", current=None):
+    """Call the AI, then force the greeting and add the signature."""
     data = parse_json_object(client.generate(prompt))
 
     subject = str(data.get("subject") or "").strip()
     body = str(data.get("body") or "").strip()
+    if part == "subject":
+        if not subject:
+            raise ValueError(f"AI response is missing 'subject'.\nResponse:\n{data}")
+        return subject, (current or {}).get("body", "")
+    if part == "body":
+        subject = (current or {}).get("subject", "") or subject
     if not subject:
         raise ValueError(f"AI response is missing 'subject'.\nResponse:\n{data}")
     if not body:
         raise ValueError(f"AI response is missing 'body'.\nResponse:\n{data}")
 
     body = strip_signature(body)
-    body = apply_greeting(body, f"Hi {recipient_name(lead)},")
-    body += build_signature(ident)
+    body = apply_greeting(body, f"Hi {name},")
+    body += build_signature(identity)
+    return subject, body
+
+
+# ============================================================
+# WEBSITE-BASED SMART OUTREACH and MANUAL EMAIL GENERATOR
+# ============================================================
+
+def _service_section(service_id, general_text):
+    block = service_knowledge.service_block(service_id) if service_id else None
+    return block or general_text
+
+
+def _common_rules(identity, max_words):
+    company = identity.get("company") or "US Archit LLC"
+    return f"""RULES:
+- The sender is {identity.get('name', '')} of {company}. Never greet or address the sender.
+- Plain text, no markdown, no emojis. Short paragraphs. At most one short list using "-".
+- At most {max_words} words in the body.
+- End with one clear, low-pressure call to action, for example inviting them to send project details,
+  sketches, dimensions, PDFs or drawings so the team can review them and reply with an estimated cost
+  and turnaround.
+- Do NOT write a sign-off or signature (no "Best regards", no name). It is added automatically.
+"""
+
+
+def build_website_prompt(analysis, lead, identity, service_id, history=None, tone="", instructions="",
+                         alternative_of=None, max_words=170, part="all", current=None, seed=""):
+    """Email based ONLY on facts verified on the prospect's website."""
+    company = identity.get("company") or "US Archit LLC"
+    a = analysis or {}
+    evidence = "\n".join(f'- "{e.get("quote", "")}"' + (" (from our team member's notes)" if e.get("source") == "team notes" else "")
+                         for e in a.get("evidence", [])) or "- none"
+    history = history or {"state": "new"}
+    if history.get("state") == "previously_contacted":
+        history_text = ("We emailed this address before. You may say we reached out previously. Never claim "
+                        "they replied or that any conversation took place.")
+    else:
+        history_text = "First email to this address. Do not imply any previous contact or relationship."
+    override = (a.get("override") or {})
+    override_text = ""
+    if override.get("decision") == "relevant" and a.get("decision") != "relevant":
+        override_text = ("NOTE: our team member decided to contact this company although the website evidence "
+                         "was not conclusive. Keep the email general and do not claim they need our services.\n")
+
+    prompt = f"""TASK: OUTREACH_EMAIL (website-based)
+You write one short, personalised B2B outreach email on behalf of {company} ({identity.get('website', '')}).
+About {company}: {service_knowledge.company().get('summary', '')}
+
+VERIFIED FACTS FROM THE PROSPECT'S WEBSITE (the only facts about them you may use):
+Company: {a.get('company_name') or lead.get('business_name', '')}
+Website: {lead.get('website', '')}
+Business type: {a.get('business_type', '')}
+Services they offer: {', '.join(a.get('services_offered', [])) or 'not stated'}
+Their customers: {a.get('target_customers', '') or 'not stated'}
+Project types: {', '.join(a.get('project_types', [])) or 'not stated'}
+Quotes from their website:
+{evidence}
+{override_text}
+WHY THIS SERVICE FITS (our analysis): {a.get('service_fit_reason', '') or 'not stated'}
+
+SERVICE TO OFFER (focus on this one; do not switch to another service):
+{_service_section(service_id, "No specific service chosen: offer outsourced drafting and design support in general terms.")}
+
+CONTACT HISTORY:
+{history_text}
+
+PERSONALISATION:
+- You may refer to what they do, using only the facts and quotes above (e.g. the kind of projects they
+  build). Do not invent details, numbers, locations, clients or opinions about their work.
+- Explain in one or two sentences how the service could help a business like theirs (e.g. permit
+  drawings, extra drafting capacity for upcoming projects, faster bids).
+
+{_common_rules(identity, max_words)}"""
+    prompt += _style_block(tone, seed or lead.get("website"))
+    return _tail(prompt, instructions, alternative_of, part, current)
+
+
+MANUAL_PURPOSES = {
+    "introduction": "Introduce US Archit and its services.",
+    "outsourcing": "Offer outsourced drafting / design capacity for busy periods and upcoming projects.",
+    "upcoming_projects": "Ask whether they have upcoming projects that need drawings, renderings or estimates.",
+}
+
+
+def build_manual_prompt(inputs, identity, service_id, tone="", purpose="introduction", instructions="",
+                        alternative_of=None, max_words=150, part="all", current=None, seed=""):
+    """General introduction when we only have an email address (and maybe a few details)."""
+    company = identity.get("company") or "US Archit LLC"
+    i = inputs or {}
+    known = [f"Email address: {i.get('email', '')}"]
+    for key, label in (("name", "Name"), ("company", "Company"), ("industry", "Industry"),
+                       ("notes", "Other details from our team member")):
+        if str(i.get(key) or "").strip():
+            known.append(f"{label}: {str(i[key]).strip()}")
+
+    prompt = f"""TASK: OUTREACH_EMAIL (general introduction)
+You write one short, general B2B introduction email on behalf of {company} ({identity.get('website', '')}).
+About {company}: {service_knowledge.company().get('summary', '')}
+How we work: {service_knowledge.company().get('how_we_work', '')}
+
+WHAT WE KNOW ABOUT THE RECIPIENT (nothing else is known):
+{chr(10).join(known)}
+
+IMPORTANT - THIS IS NOT A RESEARCHED OR QUALIFIED PROSPECT:
+- We have NOT looked at their website, projects or business. Do not say or imply that we did.
+- Do not claim to know their company, role, projects, needs, size or location unless stated above.
+- Do not write "I noticed", "I saw", "I came across", "your website", "your recent project" or similar.
+- Do not assume they need our services; offer them as something that may be useful.
+
+PURPOSE: {MANUAL_PURPOSES.get(purpose, MANUAL_PURPOSES['introduction'])}
+
+SERVICE FOCUS:
+{_service_section(service_id, "No specific service chosen: briefly mention 2-3 of our main services (architectural drafting and permit drawings, structural drafting, 3D renderings, shop drawings, CAD conversion, cost estimating).")}
+
+{_common_rules(identity, max_words)}"""
+    prompt += _style_block(tone, seed or i.get("email"))
+    return _tail(prompt, instructions, alternative_of, part, current)
+
+
+def general_intro_email(name, identity, service_id=None):
+    """No-AI fallback for the manual generator: a neutral introduction, nothing assumed."""
+    c = service_knowledge.company()
+    s = service_knowledge.get(service_id) if service_id else None
+    subject = f"{s['category']} support from {identity.get('company') or 'US Archit LLC'}" if s else \
+        f"Drafting and design support from {identity.get('company') or 'US Archit LLC'}"
+    body = (f"Hi {name},\n\n{c.get('summary', '')}\n\n"
+            + (f"{s['summary']}\n\n" if s else "")
+            + "If you have a project coming up, feel free to send over any sketches, dimensions, PDFs or drawings. "
+              "We'll review them and reply with an estimated cost and turnaround."
+            + build_signature(identity))
     return subject, body
 
 

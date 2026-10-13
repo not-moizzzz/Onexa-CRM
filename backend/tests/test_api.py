@@ -312,6 +312,17 @@ class T05SendRules(unittest.TestCase):
 
 
 class T06Send(unittest.TestCase):
+    """The manual-approval path: every draft needs its own Approve click."""
+
+    @classmethod
+    def setUpClass(cls):
+        s, b, _ = call("PUT", "/api/settings", {"auto_approve_drafts": False})
+        assert s == 200, b
+
+    @classmethod
+    def tearDownClass(cls):
+        call("PUT", "/api/settings", {"auto_approve_drafts": True})
+
     def test_a_legacy_live_send_requires_review(self):
         s, b, _ = call("POST", "/api/campaigns/send", {"dry_run": False, "max_send": 3, "confirm_live_send": True})
         self.assertEqual(s, 400)
@@ -802,3 +813,387 @@ class T09Outreach(unittest.TestCase):
         self.assertTrue(r["proposal_category"], r)
         self.assertIn(r["prospect_fit"], ("customer", "partner", "competitor", "uncertain"))
         self.assertEqual((r["recipient_type"], r["recipient_type_source"]), ("general", "rule"))
+
+
+# ======================================================================
+# Website-Based Smart Outreach, Manual Email Generator, campaigns and
+# automatic approval. Numbers in the test names refer to the required
+# test cases (see docs/OUTREACH_UPGRADE.md).
+# ======================================================================
+
+def lead_count():
+    return db.rows("SELECT COUNT(*) AS n FROM leads")[0]["n"]
+
+
+class T10Workflows(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        import scraper.website_analyzer as wa
+
+        wa.ALLOW_PRIVATE_HOSTS = True  # the fake websites run on 127.0.0.1
+        call("PUT", "/api/settings", {"auto_approve_drafts": True})
+
+    def analyze(self, site, notes=""):
+        s, b, _ = call("POST", "/api/website-outreach/analyze", {"url": SITES[site], "notes": notes})
+        self.assertEqual(s, 200, b)
+        return b
+
+    # ---------------- relevance decisions ----------------
+
+    def test_01_relevant_architecture_firm(self):
+        b = self.analyze("northwind")
+        a = b["analysis"]
+        self.assertEqual(a["decision"], "relevant")
+        self.assertEqual(a["company_name"], "Northwind Architects")
+        self.assertEqual(a["recommended_service_id"], "19")
+        self.assertEqual(a["prospect_fit"], "partner")
+        self.assertEqual(len(a["evidence"]), 2)
+        self.assertTrue(all(e["source"] == "website" for e in a["evidence"]))
+        self.assertIn("studio@northwind.test", a["site"]["contacts"]["emails"])  # from /contact
+        self.assertGreaterEqual(len(a["site"]["pages"]), 3)  # about / services / contact were read
+        self.assertNotIn("ignore me", fakes.FakeGemini.calls[-1])  # scripts are not sent to the AI
+        lead = b["lead"]
+        self.assertEqual(lead["lead_status"], "QUALIFIED")
+        self.assertEqual(lead["source"], "Website Outreach")
+        self.assertEqual(lead["email"], "studio@northwind.test")
+
+    def test_02_relevant_construction_business_and_email(self):
+        b = self.analyze("summit")
+        self.assertEqual(b["analysis"]["decision"], "relevant")
+        self.assertEqual(b["analysis"]["recommended_service_id"], "9")
+        s, r, _ = call("POST", f"/api/website-outreach/{b['lead']['id']}/draft",
+                       {"recipient_email": "projects@summitbuilders.test", "tone": "friendly"})
+        self.assertEqual(s, 200, r)
+        d = r["draft"]
+        self.assertFalse(r["existing"])
+        self.assertEqual(d["proposal_id"], "9")
+        self.assertEqual(d["campaign_id"], "WEBSITE-OUTREACH")
+        self.assertEqual(d["context"]["kind"], "website")
+        self.assertEqual(d["status"], "APPROVED")  # passes every check -> ready to send
+        self.assertTrue(d["context"].get("auto_approved"))
+        prompt = fakes.FakeGemini.calls[-1]
+        self.assertIn("TASK: OUTREACH_EMAIL (website-based)", prompt)
+        self.assertIn("We manage every project from permits to final walkthrough", prompt)  # verified quote
+        self.assertIn("Residential Additions & ADU Design", prompt)  # the selected service
+        self.assertIn("Never guarantee permit approval", prompt)
+        self.assertIn("Friendly and conversational", prompt)
+        self.assertTrue(d["body"].startswith("Hi Summit Builders team,"), d["body"])
+
+    def test_03_not_relevant_business(self):
+        b = self.analyze("bakery")
+        self.assertEqual(b["analysis"]["decision"], "not_relevant")
+        self.assertEqual(b["lead"]["lead_status"], "REJECTED")
+        s, r, _ = call("POST", f"/api/website-outreach/{b['lead']['id']}/draft",
+                       {"recipient_email": "hello@sweetcrumb.test", "service_id": "1"})
+        self.assertEqual(s, 400)
+        self.assertIn("not relevant", r["detail"])
+        # A manual override is recorded next to the AI's decision, not instead of it.
+        s, r, _ = call("POST", f"/api/website-outreach/{b['lead']['id']}/override", {"decision": "relevant"})
+        self.assertEqual(s, 400)  # a reason is required
+        s, r, _ = call("POST", f"/api/website-outreach/{b['lead']['id']}/override",
+                       {"decision": "relevant", "note": "Owner told us they are opening a second cafe"})
+        self.assertEqual(s, 200, r)
+        self.assertEqual(r["analysis"]["decision"], "not_relevant")
+        self.assertEqual(r["analysis"]["override"]["decision"], "relevant")
+        self.assertEqual(r["lead"]["lead_status"], "QUALIFIED")
+        s, r, _ = call("POST", f"/api/website-outreach/{b['lead']['id']}/draft",
+                       {"recipient_email": "hello@sweetcrumb.test", "service_id": "10"})
+        self.assertEqual(s, 200, r)
+        self.assertIn("decided to contact this company although", fakes.FakeGemini.calls[-1])
+        call("POST", f"/api/drafts/{r['draft']['id']}/cancel")
+        s, r, _ = call("POST", f"/api/website-outreach/{b['lead']['id']}/override", {"decision": None})
+        self.assertEqual(r["lead"]["lead_status"], "REJECTED")
+        self.assertNotIn("override", r["analysis"])
+
+    def test_04_inaccessible_website(self):
+        n = len(fakes.FakeGemini.calls)
+        s, b, _ = call("POST", "/api/website-outreach/analyze", {"url": f"http://127.0.0.1:{fakes.free_port()}"})
+        self.assertEqual(s, 200, b)
+        a = b["analysis"]
+        self.assertEqual(a["decision"], "insufficient_information")
+        self.assertEqual(a["decision_source"], "rule")
+        self.assertIn("does not mean the business is irrelevant", a["explanation"])
+        self.assertEqual(len(fakes.FakeGemini.calls), n)  # no AI call, nothing invented
+        self.assertEqual(b["lead"]["lead_status"], "REVIEW")  # not REJECTED
+        s, r, _ = call("POST", f"/api/website-outreach/{b['lead']['id']}/draft", {"recipient_email": "a@b.test", "service_id": "1"})
+        self.assertEqual(s, 400)
+        self.assertIn("not enough information", r["detail"])
+
+    def test_05_insufficient_information_then_retry_with_notes(self):
+        n = len(fakes.FakeGemini.calls)
+        b = self.analyze("sparse")
+        self.assertEqual(b["analysis"]["decision"], "insufficient_information")
+        self.assertEqual(len(fakes.FakeGemini.calls), n)
+        before = lead_count()
+        b2 = self.analyze("sparse", notes="They build composite decks in Dayton, Ohio.")
+        a = b2["analysis"]
+        self.assertEqual(a["decision"], "relevant")
+        self.assertEqual(a["evidence"][0]["source"], "team notes")  # labelled, not passed off as website text
+        self.assertEqual(b2["lead"]["id"], b["lead"]["id"])  # same company, same lead
+        self.assertEqual(lead_count(), before)
+
+    def test_05b_invented_findings_are_rejected(self):
+        a = self.analyze("lagoon")["analysis"]
+        self.assertEqual(a["decision"], "insufficient_information")  # downgraded: no verifiable evidence
+        self.assertEqual(a["evidence"], [])
+        self.assertIsNone(a["recommended_service_id"])  # "999" is not a real service
+        self.assertEqual(a["services_offered"], ["Swimming pools"])  # "skyscraper engineering" removed
+        self.assertTrue(any("do not appear on the website" in c for c in a["checks"]))
+
+    def test_05c_url_validation(self):
+        import scraper.website_analyzer as wa
+
+        for bad in ("", "not a website", "ftp://files.example.com"):
+            s, b, _ = call("POST", "/api/website-outreach/analyze", {"url": bad})
+            self.assertEqual(s, 400, (bad, b))
+        wa.ALLOW_PRIVATE_HOSTS = False
+        try:
+            s, b, _ = call("POST", "/api/website-outreach/analyze", {"url": SITES["summit"]})
+            self.assertEqual(s, 400)
+            self.assertIn("private network", b["detail"])
+        finally:
+            wa.ALLOW_PRIVATE_HOSTS = True
+
+    # ---------------- manual email generator ----------------
+
+    def test_06_email_address_only(self):
+        s, r, _ = call("POST", "/api/manual-email/draft", {"email": "Owner@Unknown-Co.test"})
+        self.assertEqual(s, 200, r)
+        d = r["draft"]
+        prompt = fakes.FakeGemini.calls[-1]
+        self.assertIn("TASK: OUTREACH_EMAIL (general introduction)", prompt)
+        known = prompt.split("WHAT WE KNOW ABOUT THE RECIPIENT (nothing else is known):", 1)[1].split("IMPORTANT", 1)[0]
+        self.assertEqual(known.strip(), "Email address: owner@unknown-co.test")
+        self.assertIn("We have NOT looked at their website", prompt)
+        self.assertEqual(d["campaign_id"], "MANUAL-EMAILS")
+        self.assertEqual(d["context"]["kind"], "manual")
+        self.assertEqual(d["proposal_id"], "")
+        self.assertTrue(d["body"].startswith("Hi there,"), d["body"])
+        lead = db.find_lead_by_email("owner@unknown-co.test")
+        self.assertEqual((lead["lead_status"], lead["source"]), ("NEW", "Manual email"))  # never "qualified"
+        _, sendable, _ = call("GET", "/api/leads/sendable")
+        self.assertNotIn("owner@unknown-co.test", [l["email"] for l in sendable["leads"]])
+
+    def test_07_email_and_service_category(self):
+        s, r, _ = call("POST", "/api/manual-email/draft",
+                       {"email": "jane@deckpros.test", "name": "Jane Roe", "service_id": "12", "purpose": "outsourcing"})
+        self.assertEqual(s, 200, r)
+        prompt = fakes.FakeGemini.calls[-1]
+        self.assertIn("Service: Outdoor Living, Deck & Patio Design", prompt)
+        self.assertIn("Name: Jane Roe", prompt)
+        self.assertNotIn("Company:", prompt.split("IMPORTANT", 1)[0])
+        self.assertIn("outsourced drafting / design capacity", prompt)
+        self.assertEqual(r["draft"]["proposal_id"], "12")
+        self.assertTrue(r["draft"]["body"].startswith("Hi Jane,"))
+        s, r, _ = call("POST", "/api/manual-email/draft", {"email": "x@y.test", "service_id": "999"})
+        self.assertEqual(s, 400)
+        s, r, _ = call("POST", "/api/manual-email/draft", {"email": "not-an-email"})
+        self.assertEqual(s, 400)
+
+    def test_07b_unsupported_claims_need_attention(self):
+        s, r, _ = call("POST", "/api/manual-email/draft", {"email": "a@assume.test", "instructions": "MANUAL_ASSUME_TEST"})
+        d = r["draft"]
+        self.assertEqual(d["status"], "AWAITING_REVIEW")  # not auto-approved
+        self.assertTrue(any("general introduction" in w for w in d["warnings"]))
+        s, r, _ = call("POST", "/api/manual-email/draft", {"email": "b@guarantee.test", "instructions": "GUARANTEE_TEST"})
+        g = r["draft"]
+        self.assertEqual(g["status"], "AWAITING_REVIEW")
+        self.assertTrue(any("guarantee" in w for w in g["warnings"]))
+        # "Approve all" approves what a human has looked at; problems still block.
+        s, res, _ = call("POST", "/api/drafts/approve-many", {"draft_ids": [d["id"], g["id"], 999999]})
+        self.assertEqual(sorted(res["approved"]), sorted([d["id"], g["id"]]))
+        self.assertEqual(res["failed"][0]["draft_id"], 999999)
+
+    # ---------------- editing and regeneration ----------------
+
+    def test_08_edit_without_regenerating(self):
+        _, r, _ = call("POST", "/api/manual-email/draft", {"email": "edit@me.test", "company": "Edit Co"})
+        d = r["draft"]
+        edited = "Hi Edit Co team,\n\nMy own words, written by hand.\n\nThanks"
+        s, d2, _ = call("PATCH", f"/api/drafts/{d['id']}", {"body": edited})
+        self.assertEqual(s, 200, d2)
+        self.assertEqual(d2["edited"], 1)
+        self.assertEqual(d2["status"], "APPROVED")  # still ready to send after a clean edit
+        _, d3, _ = call("GET", f"/api/drafts/{d['id']}")
+        self.assertEqual(d3["body"], edited)  # kept until the user regenerates or reverts
+        self.assertEqual(d3["generated_body"], d["generated_body"])
+        # Regenerating only the subject keeps the hand-written body.
+        s, d4, _ = call("POST", f"/api/drafts/{d['id']}/regenerate", {"part": "subject"})
+        self.assertEqual(s, 200, d4)
+        self.assertEqual(d4["subject"], "A fresh subject line")
+        self.assertEqual(d4["body"], edited)
+        self.assertEqual(d4["edited"], 1)
+        s, _, _ = call("POST", f"/api/drafts/{d['id']}/regenerate", {"part": "footer"})
+        self.assertEqual(s, 400)
+
+    def test_09_regenerate_with_instructions_and_tone(self):
+        _, r, _ = call("POST", "/api/manual-email/draft", {"email": "regen@me.test", "service_id": "7"})
+        d = r["draft"]
+        s, d2, _ = call("POST", f"/api/drafts/{d['id']}/regenerate",
+                        {"instructions": "Mention bid deadlines", "tone": "formal", "part": "body"})
+        self.assertEqual(s, 200, d2)
+        prompt = fakes.FakeGemini.calls[-1]
+        self.assertIn("Mention bid deadlines", prompt)
+        self.assertIn("Formal and polite", prompt)
+        self.assertIn("The subject line stays exactly: " + d["subject"], prompt)
+        self.assertIn("Construction Cost Estimating & Takeoffs", prompt)  # service unchanged
+        self.assertIn("We have NOT looked at their website", prompt)  # still a general introduction
+        self.assertEqual(d2["proposal_id"], "7")
+        self.assertEqual(d2["subject"], d["subject"])
+        self.assertEqual(d2["context"]["tone"], "formal")
+        self.assertEqual(d2["context"]["instructions"], "Mention bid deadlines")
+        s, _, _ = call("POST", f"/api/drafts/{d['id']}/regenerate", {"tone": "sarcastic"})
+        self.assertEqual(s, 400)
+
+    # ---------------- approval, sending, failures ----------------
+
+    def test_10_review_and_send(self):
+        before = len(SMTP.messages)
+        _, r, _ = call("GET", "/api/website-outreach/recent")
+        summit = [x for x in r["items"] if "Summit" in x["business_name"]][0]
+        draft_id = summit["open_draft"]["id"]
+        _, pv, _ = call("GET", f"/api/drafts/{draft_id}/preview")  # what the confirm screen shows
+        self.assertEqual(pv["to"], "projects@summitbuilders.test")
+        self.assertIn("sender@cubix.test", pv["from"])
+        self.assertTrue(pv["subject"] and pv["body"])
+        s, _, _ = call("POST", "/api/drafts/send", {"draft_ids": [draft_id], "dry_run": False})
+        self.assertEqual(s, 400)  # an approved draft still needs the explicit send confirmation
+        s, job, _ = call("POST", "/api/drafts/send", {"draft_ids": [draft_id], "dry_run": False, "confirm_live_send": True})
+        res = wait_job(job["id"])["result"]
+        self.assertEqual(res["summary"]["sent"], 1, res)
+        self.assertEqual(res["campaign_id"], "WEBSITE-OUTREACH")
+        self.assertEqual(len(SMTP.messages), before + 1)
+        lead = db.get_by_ids([summit["lead_id"]])[0]
+        self.assertEqual((lead["email_sent"], lead["lead_status"]), (1, "SENT"))
+        # Qualification and email status stay separate: the AI decision is unchanged.
+        self.assertEqual(json.loads(lead["ai_analysis"])["decision"], "relevant")
+
+    def test_11_failed_send_is_not_marked_sent(self):
+        _, r, _ = call("POST", "/api/manual-email/draft", {"email": "bounce@nowhere.test"})
+        d = r["draft"]
+        self.assertEqual(d["status"], "APPROVED")
+        s, job, _ = call("POST", "/api/drafts/send", {"draft_ids": [d["id"]], "dry_run": False, "confirm_live_send": True})
+        res = wait_job(job["id"])["result"]
+        self.assertEqual(res["summary"]["sent"], 0)
+        self.assertEqual(res["summary"]["failed"], 1)
+        _, d2, _ = call("GET", f"/api/drafts/{d['id']}")
+        self.assertEqual(d2["status"], "FAILED")
+        self.assertIn("refused the recipient", d2["error"])
+        self.assertFalse(d2["sent_at"])
+        lead = db.find_lead_by_email("bounce@nowhere.test")
+        self.assertEqual(int(lead["email_sent"] or 0), 0)
+        _, h, _ = call("GET", "/api/campaigns/history")
+        row = [x for x in h["log"] if x["email"] == "bounce@nowhere.test"][0]
+        self.assertTrue(row["status"].startswith("FAILED"))
+        manual = [c for c in h["campaigns"] if c["campaign_id"] == "MANUAL-EMAILS"][0]
+        self.assertEqual(manual["kind"], "manual")
+        self.assertGreaterEqual(manual["drafts"].get("FAILED", 0), 1)
+
+    def test_12_repeated_entries_do_not_duplicate(self):
+        before = lead_count()
+        a1 = self.analyze("northwind")
+        a2 = self.analyze("northwind")
+        self.assertEqual(a1["lead"]["id"], a2["lead"]["id"])
+        self.assertEqual(lead_count(), before)
+        body = {"recipient_email": "studio@northwind.test"}
+        _, r1, _ = call("POST", f"/api/website-outreach/{a1['lead']['id']}/draft", body)
+        _, r2, _ = call("POST", f"/api/website-outreach/{a1['lead']['id']}/draft", body)
+        self.assertFalse(r1["existing"])
+        self.assertTrue(r2["existing"])
+        self.assertEqual(r1["draft"]["id"], r2["draft"]["id"])
+        # The same address in the manual generator reuses the same lead and open draft.
+        _, r3, _ = call("POST", "/api/manual-email/draft", {"email": "STUDIO@northwind.test"})
+        self.assertTrue(r3["existing"])
+        self.assertEqual(r3["draft"]["id"], r1["draft"]["id"])
+        self.assertEqual(lead_count(), before)
+        # An address that was already emailed is not emailed again by accident.
+        _, r4, _ = call("POST", "/api/manual-email/draft", {"email": "projects@summitbuilders.test"})
+        self.assertEqual(r4["draft"]["status"], "AWAITING_REVIEW")
+        self.assertTrue(any("already emailed" in p for p in r4["draft"]["problems"]))
+
+    # ---------------- bulk campaigns ----------------
+
+    def test_13_campaign_with_one_proposal(self):
+        from models.lead import normalize
+
+        db.upsert_leads([normalize({"business_name": "R7 deck co", "email": "x@r7.test", "email_status": "VALID",
+                                    "lead_status": "QUALIFIED", "lead_score": 60}, "Test")])
+        _, sendable, _ = call("GET", "/api/leads/sendable")
+        ids = [l["id"] for l in sendable["leads"] if l["email"] == "x@r7.test"]
+        self.assertEqual(len(ids), 1)
+        s, job, _ = call("POST", "/api/drafts/generate",
+                         {"lead_ids": ids, "proposal_id": "12", "campaign_name": "Deck builders - spring"})
+        self.assertEqual(s, 202, job)
+        res = wait_job(job["id"])["result"]
+        self.assertEqual(res["created_count"], 1, res)
+        self.assertEqual(res["ready_count"], 1)
+        cid = res["campaign_id"]
+        _, dl, _ = call("GET", f"/api/drafts?campaign={cid}")
+        self.assertEqual([d["proposal_id"] for d in dl["drafts"]], ["12"])
+        self.assertEqual(dl["drafts"][0]["status"], "APPROVED")
+        _, h, _ = call("GET", "/api/campaigns/history")
+        c = [x for x in h["campaigns"] if x["campaign_id"] == cid][0]
+        self.assertEqual((c["name"], c["kind"], c["proposal_category"]),
+                         ("Deck builders - spring", "bulk", "Outdoor Living, Deck & Patio Design"))
+        self.assertEqual(c["drafts"], {"APPROVED": 1})
+        s, _, _ = call("POST", "/api/drafts/generate", {"lead_ids": ids, "proposal_id": "999"})
+        self.assertEqual(s, 400)
+
+    def test_14_scorer_threshold_is_40(self):
+        from leads.scorer import score
+
+        self.assertEqual(score({"business_name": "x", "website": "w", "email": "a@b.co"}, "deck")[1], "QUALIFIED")  # 45
+        self.assertEqual(score({"business_name": "x", "website": "w", "email": "bad"}, "deck")[1], "REJECTED")  # 25
+
+
+class T11Robustness(unittest.TestCase):
+    def test_gemini_retries_temporary_errors_only(self):
+        import types
+        import ai.gemini_client as gc
+
+        def client_with(errors):
+            calls = []
+
+            def generate_content(model, contents):
+                calls.append(1)
+                if errors:
+                    raise errors.pop(0)
+                return types.SimpleNamespace(text=" ok ")
+
+            c = gc.GeminiClient.__new__(gc.GeminiClient)
+            c.model = "m"
+            c.client = types.SimpleNamespace(models=types.SimpleNamespace(generate_content=generate_content))
+            return c, calls
+
+        slept = []
+        c, calls = client_with([RuntimeError("503 UNAVAILABLE high demand"), RuntimeError("429 RESOURCE_EXHAUSTED")])
+        self.assertEqual(c.generate("p", sleep=slept.append), "ok")
+        self.assertEqual((len(calls), slept), (3, [2, 5]))
+
+        c, calls = client_with([ValueError("400 INVALID_ARGUMENT")])
+        with self.assertRaises(ValueError):
+            c.generate("p", sleep=slept.append)
+        self.assertEqual(len(calls), 1)  # not retried
+
+        c, calls = client_with([RuntimeError("503 UNAVAILABLE")] * 4)
+        with self.assertRaises(RuntimeError):
+            c.generate("p", sleep=lambda s: None)
+        self.assertEqual(len(calls), 4)
+
+    def test_empty_and_junk_emails_are_ignored(self):
+        import scraper.website_analyzer as wa
+
+        page = ('<html><body><a href="mailto:">x</a><a href="mailto:?subject=hi">y</a>'
+                '<p>logo@2x.png real@firm.com</p></body></html>')
+        self.assertEqual(wa.clean_emails(wa._page("http://x.test/", page)["_emails"]), ["real@firm.com"])
+
+    def test_ai_failure_is_not_a_decision(self):
+        from ai.website_relevance import assess
+
+        class Down:
+            def generate(self, prompt):
+                raise RuntimeError("503 UNAVAILABLE")
+
+        site = {"reachable": True, "text_chars": 1000, "pages": [{"url": "u", "text": "x" * 1000}], "site_name": "X"}
+        a = assess(Down(), site)
+        self.assertEqual((a["decision"], a["decision_source"]), ("insufficient_information", "ai_unavailable"))

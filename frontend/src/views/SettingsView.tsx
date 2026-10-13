@@ -158,9 +158,19 @@ function GeneralSettings() {
           </div>
         </Card>
 
-        <Card title="Sending" description="Defaults for the Review & Send page.">
+        <Card title="Sending" description="Defaults for Campaigns, Website Outreach and Manual Email.">
           <div className="space-y-4">
             <Toggle id="s-dry" checked={form.default_dry_run} onChange={(v) => set("default_dry_run", v)} label="Dry Run on by default" />
+            <Toggle
+              id="s-auto"
+              checked={form.auto_approve_drafts}
+              onChange={(v) => set("auto_approve_drafts", v)}
+              label="Emails that pass every check are ready to send"
+            />
+            <p className="text-xs text-slate-500">
+              On: no Approve click per email; you still confirm every send and see each email first. Emails with a problem or warning always wait in
+              “Needs attention”. Off: every email needs its own approval.
+            </p>
             <Field label="Max emails per run" htmlFor="s-max" hint="1–10.">
               <input id="s-max" type="number" min={1} max={10} className={inputCls} value={form.max_emails_per_run} onChange={(e) => set("max_emails_per_run", Number(e.target.value))} />
             </Field>

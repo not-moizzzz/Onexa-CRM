@@ -3,20 +3,30 @@
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { DataTable } from "@/components/DataTable";
-import { accountLabel, ContactBadge, DraftEditor, FitBadge } from "@/components/drafts";
+import {
+  accountLabel,
+  ContactBadge,
+  DraftEditor,
+  FitBadge,
+  SendConfirmModal,
+  SendResultCard,
+  StatusBadge,
+  TONES,
+  useDraftSender,
+} from "@/components/drafts";
 import { leadColumns } from "@/components/leads";
-import { JobPanel, StatsRow } from "@/components/shell";
-import { Alert, Badge, Button, Card, cx, Field, inputCls, Metric, Modal, PageHeader, Toggle } from "@/components/ui";
+import { JobPanel } from "@/components/shell";
+import { Alert, Badge, Button, Card, cx, Field, inputCls, PageHeader, Toggle } from "@/components/ui";
 import { useAppState, useJob } from "@/lib/app-state";
 import { api, ApiError } from "@/lib/api";
-import type { Draft, DraftSendResult, DraftSendRow, DraftStatus, GenerateResult, Lead, Proposal, RecipientType, SenderAccount } from "@/lib/types";
+import type { CampaignSummary, Draft, DraftStatus, GenerateResult, Lead, Proposal, RecipientType, SenderAccount } from "@/lib/types";
 
-const TABS: { key: DraftStatus; label: string }[] = [
-  { key: "AWAITING_REVIEW", label: "To review" },
-  { key: "APPROVED", label: "Approved" },
-  { key: "SENT", label: "Sent" },
-  { key: "FAILED", label: "Failed" },
-  { key: "CANCELLED", label: "Cancelled" },
+const TABS: { key: DraftStatus; label: string; hint: string }[] = [
+  { key: "APPROVED", label: "Ready to send", hint: "Passed every check. Tick the ones to send, or open one to read or edit it." },
+  { key: "AWAITING_REVIEW", label: "Needs attention", hint: "These need a look first (AI failed, possible competitor, a claim to reword…)." },
+  { key: "SENT", label: "Sent", hint: "Accepted by the mail server." },
+  { key: "FAILED", label: "Failed", hint: "Not sent. Open one to see why; reopen it to try again." },
+  { key: "CANCELLED", label: "Cancelled", hint: "You chose not to send these." },
 ];
 const OPEN_STATES: DraftStatus[] = ["DRAFT", "AWAITING_REVIEW", "APPROVED", "SENDING"];
 const MAX_GENERATE = 50;
@@ -24,20 +34,24 @@ const MAX_GENERATE = 50;
 const errMsg = (e: unknown) => (e instanceof ApiError ? e.message : String(e));
 
 export default function CampaignView() {
-  const { dryRun, setDryRun, config, refreshStats, bumpData, dataVersion, jobIds, setJobId } = useAppState();
+  const { dryRun, setDryRun, config, jobIds, setJobId, dataVersion } = useAppState();
   const maxRun = config?.max_emails_per_run ?? 10;
 
   // Reference data
   const [accounts, setAccounts] = useState<SenderAccount[]>([]);
   const [proposals, setProposals] = useState<Proposal[]>([]);
   const [recipientTypes, setRecipientTypes] = useState<RecipientType[]>([]);
+  const [campaigns, setCampaigns] = useState<CampaignSummary[]>([]);
   const [refError, setRefError] = useState<string | null>(null);
 
-  // Step 1: eligible leads -> drafts
+  // Step 1: eligible leads -> campaign drafts
   const [sendable, setSendable] = useState<Lead[]>([]);
   const [leadsLoading, setLeadsLoading] = useState(true);
   const [leadsError, setLeadsError] = useState<string | null>(null);
   const [selectedLeads, setSelectedLeads] = useState<Set<string | number>>(new Set());
+  const [campaignName, setCampaignName] = useState("");
+  const [genProposal, setGenProposal] = useState("auto");
+  const [genTone, setGenTone] = useState("");
   const [genAccount, setGenAccount] = useState<number | "">("");
   const [genType, setGenType] = useState("auto");
   const [genError, setGenError] = useState<string | null>(null);
@@ -47,22 +61,23 @@ export default function CampaignView() {
   const [drafts, setDrafts] = useState<Draft[]>([]);
   const [draftsLoading, setDraftsLoading] = useState(true);
   const [draftsError, setDraftsError] = useState<string | null>(null);
-  const [tab, setTab] = useState<DraftStatus>("AWAITING_REVIEW");
+  const [campaignFilter, setCampaignFilter] = useState("");
+  const [tab, setTab] = useState<DraftStatus>("APPROVED");
   const [editorId, setEditorId] = useState<number | null>(null);
+  const [bulkMsg, setBulkMsg] = useState<{ tone: "success" | "warning"; text: string } | null>(null);
+  const [approving, setApproving] = useState(false);
 
-  // Step 3: send approved
-  const [selectedApproved, setSelectedApproved] = useState<Set<string | number>>(new Set());
+  // Step 3: send
+  const [selectedReady, setSelectedReady] = useState<Set<string | number>>(new Set());
   const [confirmIds, setConfirmIds] = useState<number[] | null>(null);
-  const [sendError, setSendError] = useState<string | null>(null);
-  const [starting, setStarting] = useState(false);
-  const [openRow, setOpenRow] = useState<DraftSendRow | null>(null);
 
   const loadRefs = useCallback(async () => {
     try {
-      const [a, p, t] = await Promise.all([api.accounts(), api.proposals(), api.recipientTypes()]);
+      const [a, p, t, h] = await Promise.all([api.accounts(), api.proposals(), api.recipientTypes(), api.history()]);
       setAccounts(a.accounts);
       setProposals(p.proposals);
       setRecipientTypes(t.types);
+      setCampaigns(h.campaigns.filter((c) => c.kind === "bulk" || c.kind === "website" || c.kind === "manual"));
       setGenAccount((prev) => (prev === "" && a.default_id ? a.default_id : prev));
       setRefError(null);
     } catch (e) {
@@ -85,14 +100,14 @@ export default function CampaignView() {
   const loadDrafts = useCallback(async () => {
     setDraftsLoading(true);
     try {
-      setDrafts((await api.drafts()).drafts);
+      setDrafts((await api.drafts(undefined, campaignFilter || undefined)).drafts);
       setDraftsError(null);
     } catch (e) {
       setDraftsError(errMsg(e));
     } finally {
       setDraftsLoading(false);
     }
-  }, []);
+  }, [campaignFilter]);
 
   const reloadAll = useCallback(() => {
     loadSendable();
@@ -104,28 +119,27 @@ export default function CampaignView() {
     reloadAll();
   }, [reloadAll, dataVersion]);
 
+  useEffect(() => setSelectedReady(new Set()), [campaignFilter, tab]);
+
   const genJob = useJob<GenerateResult>(
     jobIds.drafts,
-    () => {
+    (j) => {
       setSelectedLeads(new Set());
-      setTab("AWAITING_REVIEW");
+      setCampaignName("");
+      if (j.result?.campaign_id) setCampaignFilter(j.result.campaign_id);
+      setTab(j.result && j.result.ready_count === 0 && j.result.created_count > 0 ? "AWAITING_REVIEW" : "APPROVED");
       reloadAll();
     },
     () => setJobId("drafts", undefined),
   );
-  const sendJob = useJob<DraftSendResult>(
-    jobIds.send,
-    () => {
-      setSelectedApproved(new Set());
-      refreshStats();
-      bumpData();
-    },
-    () => setJobId("send", undefined),
-  );
+  const sender = useDraftSender(() => setSelectedReady(new Set()));
 
   const counts = useMemo(() => {
     const c: Record<string, number> = {};
-    for (const d of drafts) c[d.status] = (c[d.status] || 0) + 1;
+    for (const d of drafts) {
+      const k = d.status === "DRAFT" ? "AWAITING_REVIEW" : d.status;
+      c[k] = (c[k] || 0) + 1;
+    }
     return c;
   }, [drafts]);
   const openDraftByLead = useMemo(() => {
@@ -137,9 +151,10 @@ export default function CampaignView() {
     () => drafts.filter((d) => (tab === "AWAITING_REVIEW" ? d.status === "AWAITING_REVIEW" || d.status === "DRAFT" : d.status === tab)),
     [drafts, tab],
   );
-  const approved = useMemo(() => drafts.filter((d) => d.status === "APPROVED"), [drafts]);
-  const approvedSelected = approved.filter((d) => selectedApproved.has(d.id));
+  const ready = useMemo(() => drafts.filter((d) => d.status === "APPROVED"), [drafts]);
+  const readySelected = ready.filter((d) => selectedReady.has(d.id));
   const accountById = useMemo(() => new Map(accounts.map((a) => [a.id, a])), [accounts]);
+  const campaignById = useMemo(() => new Map(campaigns.map((c) => [c.campaign_id, c])), [campaigns]);
 
   // ------------------------------------------------------------
   const generate = async () => {
@@ -156,6 +171,9 @@ export default function CampaignView() {
         lead_ids: ids,
         sender_account_id: genAccount === "" ? null : genAccount,
         recipient_type: genType,
+        proposal_id: genProposal,
+        campaign_name: campaignName.trim(),
+        tone: genTone,
       });
       setJobId("drafts", j.id);
     } catch (e) {
@@ -169,51 +187,75 @@ export default function CampaignView() {
     }
   };
 
-  const startSend = async (ids: number[]) => {
-    setSendError(null);
-    setStarting(true);
+  const markAllReady = async () => {
+    const ids = tabRows.map((d) => d.id);
+    if (!ids.length) return;
+    setApproving(true);
+    setBulkMsg(null);
     try {
-      const j = await api.sendDrafts({ draft_ids: ids, dry_run: dryRun, confirm_live_send: !dryRun });
-      setJobId("send", j.id);
+      const r = await api.approveMany(ids);
+      setBulkMsg(
+        r.failed.length
+          ? { tone: "warning", text: `${r.approved.length} marked ready. ${r.failed.length} can’t be sent yet: ${r.failed.map((f) => f.reason).join(" · ")}` }
+          : { tone: "success", text: `${r.approved.length} email(s) marked ready to send.` },
+      );
+      loadDrafts();
     } catch (e) {
-      if (e instanceof ApiError && e.status === 409 && e.activeJob) {
-        setSendError(`Another operation (${e.activeJob.type}) is already running. Wait for it to finish.`);
-      } else {
-        setSendError(errMsg(e));
-      }
+      setBulkMsg({ tone: "warning", text: errMsg(e) });
     } finally {
-      setStarting(false);
+      setApproving(false);
     }
   };
 
   const confirmDrafts = (confirmIds || []).map((id) => drafts.find((d) => d.id === id)).filter(Boolean) as Draft[];
   const genResult = genJob.job?.status === "succeeded" ? genJob.job.result : null;
-  const sendResult = sendJob.job?.status === "succeeded" ? sendJob.job.result : null;
+  const currentTab = TABS.find((t) => t.key === tab)!;
 
   return (
     <>
       <PageHeader
-        title="Review & Send"
-        description="1) Pick leads and generate drafts. 2) Review, edit and approve each email. 3) Send only the approved emails. Nothing is sent without your approval."
+        title="Campaigns"
+        description="1) Pick leads, choose the proposal once and create a campaign. 2) Emails that pass every check are ready to send; fix the ones that need attention. 3) Confirm and send."
         actions={
           <Link href="/settings" className="text-sm font-medium text-brand-700 hover:underline">
             Sending accounts & settings →
           </Link>
         }
       />
-      <StatsRow />
       {refError && (
-        <div className="mt-4">
+        <div className="mb-4">
           <Alert tone="error">{refError}</Alert>
         </div>
       )}
 
-      <div className="mt-6 grid gap-6 xl:grid-cols-[360px_1fr]">
+      <div className="grid gap-6 xl:grid-cols-[360px_1fr]">
         {/* ---------------- Left: actions ---------------- */}
         <div className="space-y-6">
-          <Card title="1. Generate drafts" description="Creates one draft per selected lead for you to review. No email is sent.">
+          <Card title="1. Create a campaign" description="Writes one email per selected lead. Nothing is sent.">
             <div className="space-y-4">
-              <Field label="Send from" htmlFor="gen-account" hint="You can change it per email while reviewing.">
+              <Field label="Campaign name (optional)" htmlFor="gen-name" hint="Shown in Campaign History.">
+                <input id="gen-name" className={inputCls} value={campaignName} maxLength={120} placeholder="e.g. Deck builders – Georgia" onChange={(e) => setCampaignName(e.target.value)} />
+              </Field>
+              <Field label="Proposal for the whole campaign" htmlFor="gen-proposal" hint="Chosen once for every email in this campaign.">
+                <select id="gen-proposal" className={inputCls} value={genProposal} onChange={(e) => setGenProposal(e.target.value)}>
+                  <option value="auto">Best match for each lead (picked during qualification)</option>
+                  {proposals.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.id}. {p.category}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+              <Field label="Tone" htmlFor="gen-tone">
+                <select id="gen-tone" className={inputCls} value={genTone} onChange={(e) => setGenTone(e.target.value)}>
+                  {TONES.map((t) => (
+                    <option key={t.key} value={t.key}>
+                      {t.label}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+              <Field label="Send from" htmlFor="gen-account">
                 <select id="gen-account" className={inputCls} value={genAccount} onChange={(e) => setGenAccount(e.target.value ? Number(e.target.value) : "")}>
                   <option value="">Default account</option>
                   {accounts.map((a) => (
@@ -225,23 +267,33 @@ export default function CampaignView() {
                   ))}
                 </select>
               </Field>
-              <Field label="Recipient type" htmlFor="gen-type" hint="Auto uses evidence from the address/job title, otherwise your default from Settings.">
-                <select id="gen-type" className={inputCls} value={genType} onChange={(e) => setGenType(e.target.value)}>
-                  <option value="auto">Auto (per lead)</option>
-                  {recipientTypes.map((t) => (
-                    <option key={t.key} value={t.key}>
-                      {t.label}
-                    </option>
-                  ))}
-                </select>
-              </Field>
+              <details className="text-sm">
+                <summary className="cursor-pointer text-xs font-medium text-slate-600">More options</summary>
+                <div className="mt-2">
+                  <Field label="Recipient type" htmlFor="gen-type" hint="Auto uses evidence from the address/job title, otherwise your default from Settings.">
+                    <select id="gen-type" className={inputCls} value={genType} onChange={(e) => setGenType(e.target.value)}>
+                      <option value="auto">Auto (per lead)</option>
+                      {recipientTypes.map((t) => (
+                        <option key={t.key} value={t.key}>
+                          {t.label}
+                        </option>
+                      ))}
+                    </select>
+                  </Field>
+                </div>
+              </details>
               <Button className="w-full" onClick={generate} loading={generating || genJob.running} disabled={selectedLeads.size === 0} data-testid="generate-drafts">
-                ✎ Generate {selectedLeads.size || ""} draft{selectedLeads.size === 1 ? "" : "s"}
+                ✎ Write {selectedLeads.size || ""} email{selectedLeads.size === 1 ? "" : "s"}
               </Button>
               {selectedLeads.size === 0 && <p className="text-xs text-slate-500">Tick leads in the Eligible leads table below.</p>}
               {genError && <Alert tone="error">{genError}</Alert>}
               {genResult && (
-                <Alert tone={genResult.created_count ? "success" : "warning"} title={`${genResult.created_count} draft(s) created`}>
+                <Alert tone={genResult.created_count ? "success" : "warning"} title={`${genResult.created_count} email(s) written${genResult.campaign_name ? ` in “${genResult.campaign_name}”` : ""}`}>
+                  {genResult.created_count > 0 && (
+                    <p>
+                      {genResult.ready_count} ready to send · {genResult.needs_attention_count} need attention
+                    </p>
+                  )}
                   {genResult.skipped.length > 0 && (
                     <details>
                       <summary className="cursor-pointer">{genResult.skipped.length} skipped</summary>
@@ -259,34 +311,37 @@ export default function CampaignView() {
             </div>
           </Card>
 
-          <Card title="3. Send approved emails" description={`Tick approved emails in the Approved tab. Max ${maxRun} per run.`}>
+          <Card title="3. Send" description={`Tick emails in “Ready to send”. At most ${maxRun} per run.`}>
             <div className="space-y-4">
-              <Toggle id="dry-run" checked={dryRun} onChange={setDryRun} label="Dry Run" />
+              <Toggle id="dry-run" checked={dryRun} onChange={setDryRun} label="Dry Run (practice, nothing is sent)" />
               <p className={cx("rounded-lg px-3 py-2 text-xs", dryRun ? "bg-brand-50 text-brand-800" : "bg-cube-red-light text-[#7f1d1d]")}>
                 {dryRun
-                  ? "Dry Run: nothing is sent; the emails are only logged in history and stay approved."
-                  : "LIVE: real emails are sent through the selected sending account(s). You will be asked to confirm."}
+                  ? "Dry Run: nothing is sent; the emails are only logged in history and stay ready."
+                  : "LIVE: real emails are sent. You will see every recipient and email before confirming."}
               </p>
               <Button
                 className="w-full"
                 variant={dryRun ? "primary" : "danger"}
-                disabled={approvedSelected.length === 0 || approvedSelected.length > maxRun}
-                loading={starting || sendJob.running}
-                onClick={() => setConfirmIds(approvedSelected.map((d) => d.id))}
+                disabled={readySelected.length === 0 || readySelected.length > maxRun}
+                loading={sender.starting || sender.job.running}
+                onClick={() => setConfirmIds(readySelected.map((d) => d.id))}
                 data-testid="send-button"
               >
-                📧 {dryRun ? "DRY RUN" : "SEND"} {approvedSelected.length} APPROVED EMAIL{approvedSelected.length === 1 ? "" : "S"}
+                📧 {dryRun ? "Dry run" : "Send"} {readySelected.length} email{readySelected.length === 1 ? "" : "s"}…
               </Button>
-              {approvedSelected.length > maxRun && <Alert tone="warning">Select at most {maxRun} emails per run.</Alert>}
-              {approved.length > 0 && approvedSelected.length === 0 && (
-                <button className="text-xs font-medium text-brand-700 underline" onClick={() => {
-                  setTab("APPROVED");
-                  setSelectedApproved(new Set(approved.slice(0, maxRun).map((d) => d.id)));
-                }}>
-                  Select the first {Math.min(maxRun, approved.length)} approved email(s)
+              {readySelected.length > maxRun && <Alert tone="warning">Select at most {maxRun} emails per run.</Alert>}
+              {ready.length > 0 && readySelected.length === 0 && (
+                <button
+                  className="text-xs font-medium text-brand-700 underline"
+                  onClick={() => {
+                    setTab("APPROVED");
+                    setSelectedReady(new Set(ready.slice(0, maxRun).map((d) => d.id)));
+                  }}
+                >
+                  Select the first {Math.min(maxRun, ready.length)} ready email(s)
                 </button>
               )}
-              {sendError && <Alert tone="error">{sendError}</Alert>}
+              {sender.error && <Alert tone="error">{sender.error}</Alert>}
             </div>
           </Card>
 
@@ -306,10 +361,7 @@ export default function CampaignView() {
                         {a.sent_today}/{a.effective_daily_limit} today{a.warmup_enabled ? " · warm-up" : ""}
                       </p>
                     </div>
-                    <div className="flex shrink-0 flex-col items-end gap-1">
-                      <Badge value={a.status} title={a.blocked_reason || undefined} />
-                      <Badge value={a.account_age === "new" ? "NEW ACCOUNT" : "EXISTING ACCOUNT"} />
-                    </div>
+                    <Badge value={a.status} title={a.blocked_reason || undefined} />
                   </li>
                 ))}
               </ul>
@@ -317,40 +369,62 @@ export default function CampaignView() {
           </Card>
         </div>
 
-        {/* ---------------- Right: drafts + leads ---------------- */}
+        {/* ---------------- Right: emails + leads ---------------- */}
         <div className="min-w-0 space-y-6">
-          <JobPanel job={genJob.job} error={genJob.error} title="Generating drafts" />
-          <JobPanel job={sendJob.job} error={sendJob.error} title={sendJob.job?.params?.dry_run === false ? "Live send" : "Dry run"} />
-          {sendResult && <SendResultCard result={sendResult} onOpen={setOpenRow} />}
+          <JobPanel job={genJob.job} error={genJob.error} title="Writing emails" />
+          <JobPanel job={sender.job.job} error={sender.job.error} title={sender.job.job?.params?.dry_run === false ? "Sending" : "Dry run"} />
+          {sender.result && <SendResultCard result={sender.result} />}
 
           <Card
-            title="2. Review drafts"
-            description="Click an email to read, edit, regenerate, approve or cancel it."
+            title="2. Emails"
+            description={currentTab.hint}
             actions={
-              <Button variant="secondary" onClick={loadDrafts} loading={draftsLoading}>
-                Refresh
-              </Button>
+              <>
+                <select aria-label="Campaign" className={cx(inputCls, "w-64")} value={campaignFilter} onChange={(e) => setCampaignFilter(e.target.value)}>
+                  <option value="">All campaigns</option>
+                  {campaigns.map((c) => (
+                    <option key={c.campaign_id} value={c.campaign_id}>
+                      {c.name || c.campaign_id}
+                    </option>
+                  ))}
+                </select>
+                <Button variant="secondary" onClick={loadDrafts} loading={draftsLoading}>
+                  Refresh
+                </Button>
+              </>
             }
           >
             <div className="mb-4 flex flex-wrap gap-1 border-b border-slate-200" role="tablist">
-              {TABS.map((t) => {
-                const n = t.key === "AWAITING_REVIEW" ? (counts.AWAITING_REVIEW || 0) + (counts.DRAFT || 0) : counts[t.key] || 0;
-                return (
-                  <button
-                    key={t.key}
-                    role="tab"
-                    aria-selected={tab === t.key}
-                    onClick={() => setTab(t.key)}
-                    className={cx(
-                      "-mb-px border-b-2 px-3 py-2 text-sm font-medium",
-                      tab === t.key ? "border-brand-600 text-brand-700" : "border-transparent text-slate-500 hover:text-slate-700",
-                    )}
-                  >
-                    {t.label} <span className="ml-1 rounded bg-slate-100 px-1.5 text-xs text-slate-600">{n}</span>
-                  </button>
-                );
-              })}
+              {TABS.map((t) => (
+                <button
+                  key={t.key}
+                  role="tab"
+                  aria-selected={tab === t.key}
+                  onClick={() => setTab(t.key)}
+                  className={cx(
+                    "-mb-px border-b-2 px-3 py-2 text-sm font-medium",
+                    tab === t.key ? "border-brand-600 text-brand-700" : "border-transparent text-slate-500 hover:text-slate-700",
+                  )}
+                >
+                  {t.label} <span className="ml-1 rounded bg-slate-100 px-1.5 text-xs text-slate-600">{counts[t.key] || 0}</span>
+                </button>
+              ))}
             </div>
+            {tab === "AWAITING_REVIEW" && tabRows.length > 0 && (
+              <div className="mb-4 flex flex-wrap items-center gap-3">
+                <Button variant="success" onClick={markAllReady} loading={approving}>
+                  ✓ Mark all {tabRows.length} ready to send
+                </Button>
+                <span className="text-xs text-slate-500">Only after you have read them. Emails with a blocking problem stay here.</span>
+              </div>
+            )}
+            {bulkMsg && (
+              <div className="mb-4">
+                <Alert tone={bulkMsg.tone} onClose={() => setBulkMsg(null)}>
+                  {bulkMsg.text}
+                </Alert>
+              </div>
+            )}
             <DataTable<Draft>
               testId="drafts-table"
               rows={tabRows}
@@ -359,13 +433,13 @@ export default function CampaignView() {
               error={draftsError}
               onRowClick={(d) => setEditorId(d.id)}
               selectable={tab === "APPROVED"}
-              selected={selectedApproved}
-              onSelectedChange={setSelectedApproved}
+              selected={selectedReady}
+              onSelectedChange={setSelectedReady}
               emptyMessage={
-                tab === "AWAITING_REVIEW"
-                  ? "Nothing to review. Generate drafts from the eligible leads below."
-                  : tab === "APPROVED"
-                    ? "No approved emails yet. Open a draft and click Approve."
+                tab === "APPROVED"
+                  ? "No emails ready to send. Create a campaign from the eligible leads below."
+                  : tab === "AWAITING_REVIEW"
+                    ? "Nothing needs attention."
                     : "Nothing here."
               }
               columns={[
@@ -374,30 +448,36 @@ export default function CampaignView() {
                   header: "To",
                   render: (d) => (
                     <div className="min-w-0">
-                      <p className="font-medium text-slate-900">{d.business_name}</p>
+                      <p className="font-medium text-slate-900">{d.business_name || "—"}</p>
                       <p className="break-all text-xs text-slate-500">{d.recipient_email}</p>
                     </div>
                   ),
                 },
-                { key: "recipient_type_label", header: "Recipient type" },
-                { key: "proposal_category", header: "Service", render: (d) => d.proposal_category || <span className="text-slate-400">—</span> },
+                {
+                  key: "campaign_id",
+                  header: "Campaign",
+                  value: (d) => campaignById.get(d.campaign_id || "")?.name || d.campaign_id || "",
+                  render: (d) => <span className="text-xs">{campaignById.get(d.campaign_id || "")?.name || d.campaign_id || <span className="text-slate-400">—</span>}</span>,
+                },
+                { key: "proposal_category", header: "Service", render: (d) => d.proposal_category || <span className="text-slate-400">General</span> },
                 { key: "subject", header: "Subject", render: (d) => <span className="line-clamp-2">{d.subject}</span> },
                 { key: "contact_state", header: "Contact", render: (d) => <ContactBadge state={d.contact_state} /> },
-                { key: "fit", header: "Fit", value: (d) => d.context?.prospect_fit, render: (d) => <FitBadge fit={d.context?.prospect_fit} /> },
+                { key: "fit", header: "Fit", hidden: true, value: (d) => d.context?.prospect_fit, render: (d) => <FitBadge fit={d.context?.prospect_fit} /> },
                 {
                   key: "sender_account_id",
                   header: "From",
+                  hidden: true,
                   value: (d) => accountById.get(d.sender_account_id ?? -1)?.from_email || "",
                   render: (d) => <span className="text-xs">{accountById.get(d.sender_account_id ?? -1)?.from_email || <span className="text-rose-600">not set</span>}</span>,
                 },
-                { key: "status", header: "Status", render: (d) => <Badge value={d.status} title={d.error || undefined} /> },
+                { key: "status", header: "Status", render: (d) => <StatusBadge status={d.status} title={d.error || undefined} /> },
               ]}
             />
           </Card>
 
           <Card
             title={`Eligible leads (${sendable.length})`}
-            description="QUALIFIED/READY leads with a VALID/VERIFIED email that were never emailed. Tick the ones to draft emails for."
+            description="Qualified leads with a valid email that were never emailed. Tick the ones to include in a new campaign."
             actions={
               <Button variant="secondary" onClick={loadSendable} loading={leadsLoading}>
                 Refresh
@@ -410,17 +490,23 @@ export default function CampaignView() {
               selected={selectedLeads}
               onSelectedChange={setSelectedLeads}
               columns={leadColumns({
-                primary: ["business_name", "email", "recipient_type", "proposal_category", "prospect_fit", "lead_score", "city", "state"],
+                primary: ["business_name", "email", "proposal_category", "prospect_fit", "lead_score", "city", "state"],
                 extra: [
                   {
                     key: "_draft",
-                    header: "Draft",
+                    header: "Email",
                     value: (l) => openDraftByLead.get(l.id as number)?.status || "",
                     render: (l) => {
                       const d = openDraftByLead.get(l.id as number);
                       return d ? (
-                        <button className="text-xs text-brand-700 underline" onClick={(e) => { e.stopPropagation(); setEditorId(d.id); }}>
-                          {d.status.replace("_", " ").toLowerCase()}
+                        <button
+                          className="text-xs text-brand-700 underline"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setEditorId(d.id);
+                          }}
+                        >
+                          <StatusBadge status={d.status} />
                         </button>
                       ) : (
                         <span className="text-slate-400">—</span>
@@ -437,7 +523,7 @@ export default function CampaignView() {
                 <>
                   No eligible leads. Leads need a QUALIFIED status and a VALID email —{" "}
                   <Link href="/qualify" className="text-brand-700 underline">
-                    run QUALIFY LEADS
+                    run Qualify Leads
                   </Link>
                   .
                 </>
@@ -453,6 +539,7 @@ export default function CampaignView() {
         onChanged={loadDrafts}
         onSendNow={(d) => {
           setEditorId(null);
+          setDrafts((prev) => prev.map((x) => (x.id === d.id ? d : x)));
           setConfirmIds([d.id]);
         }}
         accounts={accounts}
@@ -460,118 +547,24 @@ export default function CampaignView() {
         recipientTypes={recipientTypes}
       />
 
-      <Modal
-        open={confirmIds !== null}
-        title={dryRun ? "Dry run these emails?" : "Send real emails?"}
-        onClose={() => setConfirmIds(null)}
-        footer={
-          <>
-            <Button variant="secondary" onClick={() => setConfirmIds(null)}>
-              Cancel
-            </Button>
-            <Button
-              variant={dryRun ? "primary" : "danger"}
-              data-testid="confirm-live-send"
-              disabled={confirmDrafts.length === 0}
-              onClick={() => {
-                const ids = confirmDrafts.map((d) => d.id);
-                setConfirmIds(null);
-                startSend(ids);
-              }}
-            >
-              {dryRun ? "Dry run" : "Send"} {confirmDrafts.length} email{confirmDrafts.length === 1 ? "" : "s"}
-            </Button>
-          </>
-        }
-      >
-        <p>
-          {dryRun ? (
-            <>Dry Run is <strong>on</strong>: nothing will be sent. The emails are logged only.</>
-          ) : (
-            <>Dry Run is <strong>off</strong>. These approved emails will be sent for real:</>
-          )}
-        </p>
-        <ul className="mt-2 max-h-72 divide-y divide-slate-100 overflow-auto rounded-lg border border-slate-200" data-testid="confirm-send-list">
-          {confirmDrafts.map((d) => (
-            <li key={d.id} className="flex items-center justify-between gap-3 px-3 py-2">
-              <span className="min-w-0 break-words">
-                {d.business_name} — <span className="text-slate-500">{d.recipient_email}</span>
-                <span className="block text-xs text-slate-500">
-                  “{d.subject}” · from {accountById.get(d.sender_account_id ?? -1)?.from_email || "?"}
-                </span>
-              </span>
-              <Button
-                variant="secondary"
-                className="shrink-0"
-                onClick={() => {
-                  setConfirmIds((ids) => (ids || []).filter((x) => x !== d.id));
-                  setSelectedApproved((s) => {
-                    const n = new Set(s);
-                    n.delete(d.id);
-                    return n;
-                  });
-                }}
-                aria-label={`Don't send to ${d.business_name}`}
-              >
-                🗑 Remove
-              </Button>
-            </li>
-          ))}
-        </ul>
-        {confirmDrafts.length === 0 && <p className="mt-2 text-amber-700">All emails removed. Nothing will be sent.</p>}
-      </Modal>
-
-      <Modal open={!!openRow} title={openRow?.subject || "Email"} onClose={() => setOpenRow(null)}>
-        <p className="mb-2 text-xs text-slate-500">
-          To: {openRow?.email} · <Badge value={openRow?.status} />
-        </p>
-        <pre className="max-h-[60vh] overflow-auto whitespace-pre-wrap font-sans">{openRow?.body}</pre>
-      </Modal>
+      <SendConfirmModal
+        drafts={confirmIds === null ? null : confirmDrafts}
+        accounts={accounts}
+        dryRun={dryRun}
+        onCancel={() => setConfirmIds(null)}
+        onRemove={(id) => {
+          setConfirmIds((ids) => (ids || []).filter((x) => x !== id));
+          setSelectedReady((s) => {
+            const n = new Set(s);
+            n.delete(id);
+            return n;
+          });
+        }}
+        onConfirm={(ids) => {
+          setConfirmIds(null);
+          sender.start(ids);
+        }}
+      />
     </>
   );
 }
-
-function SendResultCard({ result, onOpen }: { result: DraftSendResult; onOpen: (r: DraftSendRow) => void }) {
-  return (
-    <Card title={result.campaign_id ? `${result.dry_run ? "Dry run" : "Campaign"}: ${result.campaign_id}` : "Send result"}>
-      <div className="space-y-4" data-testid="send-result">
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-          <Metric label="Sent" value={result.summary.sent} tone="good" />
-          <Metric label="Dry run" value={result.summary.dry_run} />
-          <Metric label="Failed" value={result.summary.failed} tone={result.summary.failed ? "bad" : "default"} />
-          <Metric label="Skipped" value={result.summary.skipped} tone={result.summary.skipped ? "warn" : "default"} />
-        </div>
-        {result.skipped.length > 0 && (
-          <Alert tone="warning" title="Skipped (nothing was sent to these)">
-            <ul className="list-disc pl-4">
-              {result.skipped.map((s) => (
-                <li key={s.draft_id}>
-                  {s.business || `Draft ${s.draft_id}`} {s.email && `(${s.email})`}: {s.reason}
-                </li>
-              ))}
-            </ul>
-          </Alert>
-        )}
-        {result.results.length > 0 && (
-          <>
-            <DataTable<DraftSendRow>
-              testId="send-results-table"
-              columns={[
-                { key: "business", header: "Business" },
-                { key: "email", header: "Email" },
-                { key: "subject", header: "Subject" },
-                { key: "status", header: "Status", render: (r) => <Badge value={r.status} title={r.status} /> },
-              ]}
-              rows={result.results}
-              rowKey={(r, i) => `${r.draft_id}-${i}`}
-              onRowClick={(r) => r.body && onOpen(r)}
-              searchable={false}
-            />
-            <p className="text-xs text-slate-500">Click a row to read the email exactly as sent.</p>
-          </>
-        )}
-      </div>
-    </Card>
-  );
-}
-

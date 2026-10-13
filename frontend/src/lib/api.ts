@@ -6,7 +6,9 @@ import type {
   Draft,
   DraftPreview,
   DraftSendResult,
+  DraftResult,
   DraftStatus,
+  EmailOptions,
   ExportScope,
   GenerateResult,
   History,
@@ -23,6 +25,8 @@ import type {
   SendResult,
   SettingsResponse,
   Stats,
+  WebsiteRecent,
+  WebsiteResult,
 } from "./types";
 
 export const API_BASE_URL = (
@@ -153,16 +157,29 @@ export const api = {
   // --- Review & Send ---
   recipientTypes: () => get<{ types: RecipientType[] }>("/api/recipient-types"),
   proposals: () => get<{ proposals: Proposal[] }>("/api/proposals"),
-  drafts: (statuses?: DraftStatus[]) =>
-    get<{ drafts: Draft[]; counts: Record<DraftStatus, number> }>(
-      `/api/drafts${statuses?.length ? `?status=${statuses.join(",")}` : ""}`,
-    ),
+  drafts: (statuses?: DraftStatus[], campaign?: string) => {
+    const q = new URLSearchParams();
+    if (statuses?.length) q.set("status", statuses.join(","));
+    if (campaign) q.set("campaign", campaign);
+    const qs = q.toString();
+    return get<{ drafts: Draft[]; counts: Record<DraftStatus, number> }>(`/api/drafts${qs ? `?${qs}` : ""}`);
+  },
   draft: (id: number) => get<Draft>(`/api/drafts/${id}`),
-  generateDrafts: (req: { lead_ids: number[]; sender_account_id?: number | null; recipient_type?: string }) =>
-    post<Job<GenerateResult>>("/api/drafts/generate", req),
+  generateDrafts: (req: {
+    lead_ids: number[];
+    sender_account_id?: number | null;
+    recipient_type?: string;
+    proposal_id?: string;
+    campaign_name?: string;
+    tone?: string;
+  }) => post<Job<GenerateResult>>("/api/drafts/generate", req),
   updateDraft: (id: number, body: DraftPatch) => patch<Draft>(`/api/drafts/${id}`, body),
-  regenerateDraft: (id: number, alternative: boolean, instructions = "") =>
-    post<Draft>(`/api/drafts/${id}/regenerate`, { alternative, instructions }),
+  regenerateDraft: (
+    id: number,
+    opts: { alternative?: boolean; instructions?: string; part?: "all" | "subject" | "body"; tone?: string },
+  ) => post<Draft>(`/api/drafts/${id}/regenerate`, { alternative: false, instructions: "", part: "all", ...opts }),
+  approveMany: (draft_ids: number[]) =>
+    post<{ approved: number[]; failed: { draft_id: number; reason: string }[] }>("/api/drafts/approve-many", { draft_ids }),
   revertDraft: (id: number) => post<Draft>(`/api/drafts/${id}/revert`, {}),
   approveDraft: (id: number, allow_repeat?: boolean) => post<Draft>(`/api/drafts/${id}/approve`, { allow_repeat }),
   cancelDraft: (id: number) => post<Draft>(`/api/drafts/${id}/cancel`, {}),
@@ -198,6 +215,31 @@ export const api = {
   dnsCheck: (id: number) => get<DnsCheck>(`/api/sender-accounts/${id}/dns`),
 
   history: () => get<History>("/api/campaigns/history"),
+
+  // --- Website-Based Smart Outreach / Manual Email Generator ---
+  emailOptions: () => get<EmailOptions>("/api/email-options"),
+  analyzeWebsite: (url: string, notes = "") => post<WebsiteResult>("/api/website-outreach/analyze", { url, notes }),
+  websiteLead: (leadId: number) => get<WebsiteResult>(`/api/website-outreach/${leadId}`),
+  websiteRecent: () => get<{ items: WebsiteRecent[] }>("/api/website-outreach/recent"),
+  overrideWebsite: (leadId: number, decision: "relevant" | "not_relevant" | null, note = "") =>
+    post<WebsiteResult>(`/api/website-outreach/${leadId}/override`, { decision, note }),
+  websiteDraft: (
+    leadId: number,
+    body: { recipient_email: string; service_id?: string; tone?: string; instructions?: string; sender_account_id?: number | null },
+  ) => post<DraftResult>(`/api/website-outreach/${leadId}/draft`, body),
+  manualDraft: (body: {
+    email: string;
+    name?: string;
+    company?: string;
+    industry?: string;
+    notes?: string;
+    service_id?: string;
+    purpose?: string;
+    tone?: string;
+    instructions?: string;
+    sender_account_id?: number | null;
+  }) => post<DraftResult>("/api/manual-email/draft", body),
+  manualRecent: () => get<{ drafts: Draft[] }>("/api/manual-email/recent"),
   job: <R>(id: string) => get<Job<R>>(`/api/jobs/${id}`),
   jobs: () => get<{ jobs: Job[]; active: Job | null }>("/api/jobs"),
 

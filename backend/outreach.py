@@ -6,6 +6,15 @@ Review-before-send workflow.
                                   v  |                            v
                                CANCELLED  <------ cancel ------  (edit returns it to AWAITING_REVIEW)
 
+* With the "auto_approve_drafts" setting (default on), a newly generated
+  draft that passes every check goes straight to APPROVED ("Ready to send").
+  Drafts with a problem or a warning that needs a human (AI failed,
+  possible competitor, a claim the AI shouldn't make...) stay in
+  AWAITING_REVIEW ("Needs attention"). Sending always needs an explicit
+  confirmation that lists recipient, subject, body and sending account.
+* Every draft belongs to a campaign (campaigns table). A bulk campaign is
+  created when drafts are generated, with one proposal chosen for all of
+  them; the website and manual workflows each use one standing campaign.
 * Nothing is sent without an approved draft.
 * The generated version (generated_subject / generated_body) is kept next
   to the edited version (subject / body). Editing a draft never changes
@@ -17,12 +26,22 @@ Review-before-send workflow.
 """
 
 import json
+import re
 import time
 import traceback
 from typing import Callable, Optional
 
 from ai import recipient_strategy
-from ai.email_generator import generate_email, recipient_name, template_email
+from ai.email_generator import (
+    build_manual_prompt,
+    build_website_prompt,
+    finish,
+    general_intro_email,
+    generate_email,
+    recipient_name,
+    template_email,
+    TONES,
+)
 from ai.gemini_client import GeminiClient
 from config import app_settings
 from config.settings import settings
@@ -82,34 +101,63 @@ def _ai_client(ai_factory=None):
 
 
 def build_content(lead, recipient_type, proposal_id, account_id, ai=None,
-                  alternative_of=None, instructions=""):
+                  alternative_of=None, instructions="", *, kind="bulk", ctx=None,
+                  tone="", part="all", current=None, recipient_email=None):
     """
     Returns (subject, body, source, ai_error). Falls back to the proposal's
-    own wording (or the email template) when AI is off or fails, so the user
-    always gets something to review.
+    own wording (or a neutral introduction) when AI is off or fails, so the
+    user always gets something to review.
+
+    kind: "bulk" (Campaigns page), "website" (Website-Based Smart Outreach,
+    uses ctx["website"]) or "manual" (Manual Email Generator, uses
+    ctx["manual"]). part: "all", "subject" or "body".
     """
     s = app_settings.get_all()
+    ctx = ctx or {}
     proposal = _proposals_by_id().get(str(proposal_id or ""))
-    lines = _json_list(lead.get("proposal_lines")) if str(lead.get("proposal_id") or "") == str(proposal_id or "") else []
     ident = _identity_for(account_id)
-    history = odb.contact_history([lead.get("email")]).get(str(lead.get("email") or "").strip().lower())
+    email = str(recipient_email or lead.get("email") or "").strip().lower()
+    history = odb.contact_history([email]).get(email)
+    extra = "\n".join(x for x in (s["ai_extra_instructions"], instructions) if x)
+    if kind == "manual":
+        # Greet only with what the user typed, never with stored lead data.
+        m = ctx.get("manual") or {}
+        lead = {"contact_name": m.get("name", ""), "business_name": m.get("company", "")}
+
+    def fallback():
+        if kind == "manual":
+            return general_intro_email(recipient_name(lead), ident, proposal_id)
+        return template_email(lead, load_template(), ident, proposal)
 
     if ai is not None:
         try:
-            extra = "\n".join(x for x in (s["ai_extra_instructions"], instructions) if x)
-            subject, body = generate_email(
-                ai, lead, identity=ident, recipient_type=recipient_type,
-                proposal=proposal, proposal_lines=lines,
-                prospect_fit=lead.get("prospect_fit") or "uncertain",
-                history=history, alternative_of=alternative_of,
-                instructions=extra, max_words=s["ai_max_words"],
-            )
+            if kind == "website":
+                prompt = build_website_prompt(
+                    ctx.get("website"), lead, ident, proposal_id, history, tone, extra,
+                    alternative_of, s["ai_max_words"], part, current, seed=f"{email}{ctx.get('variant_seed', '')}")
+                subject, body = finish(ai, prompt, recipient_name(lead), ident, part, current)
+            elif kind == "manual":
+                m = ctx.get("manual") or {}
+                prompt = build_manual_prompt(
+                    {**m, "email": email}, ident, proposal_id, tone, m.get("purpose") or "introduction", extra,
+                    alternative_of, min(s["ai_max_words"], 150), part, current, seed=f"{email}{ctx.get('variant_seed', '')}")
+                subject, body = finish(ai, prompt, recipient_name(lead), ident, part, current)
+            else:
+                lines = _json_list(lead.get("proposal_lines")) if str(lead.get("proposal_id") or "") == str(proposal_id or "") else []
+                subject, body = generate_email(
+                    ai, lead, identity=ident, recipient_type=recipient_type,
+                    proposal=proposal, proposal_lines=lines,
+                    prospect_fit=lead.get("prospect_fit") or "uncertain",
+                    history=history, alternative_of=alternative_of,
+                    instructions=extra, max_words=s["ai_max_words"],
+                    tone=tone, part=part, current=current,
+                )
             return subject, body, "ai", ""
         except Exception as e:  # noqa: BLE001 - shown to the user in the draft
-            subject, body = template_email(lead, load_template(), ident, proposal)
+            subject, body = fallback()
             return subject, body, "template", f"AI generation failed, showing the proposal/template text instead: {e}"[:600]
 
-    subject, body = template_email(lead, load_template(), ident, proposal)
+    subject, body = fallback()
     return subject, body, "template", "" if settings.gemini_api_key else "GEMINI_API_KEY is not set; using proposal/template text."
 
 
@@ -152,12 +200,25 @@ def _ai_notes(lead):
 # ============================================================
 
 def generate_drafts(lead_ids, sender_account_id=None, recipient_type=None,
-                    progress: Callable = _noop, log: Callable = _noop, ai_factory=None):
+                    progress: Callable = _noop, log: Callable = _noop, ai_factory=None,
+                    proposal_id=None, campaign_name="", tone=""):
+    """
+    Create one draft per lead in a new campaign.
+
+    proposal_id: one proposal for the whole campaign (chosen once), or
+    None / "auto" to use each lead's own matched proposal.
+    """
     s = app_settings.get_all()
     account_id = sender_account_id or accounts.default_account_id()
     if sender_account_id:
         accounts.get_account(sender_account_id, with_events=False)  # raises if unknown
     forced_type = recipient_strategy.normalize_type(recipient_type)
+    forced_proposal = None
+    if proposal_id and str(proposal_id) != "auto":
+        forced_proposal = _proposals_by_id().get(str(proposal_id))
+        if not forced_proposal:
+            raise OutreachError("Unknown proposal.")
+    campaign = None
 
     leads = get_by_ids([int(i) for i in lead_ids])
     found = {l["id"] for l in leads}
@@ -206,33 +267,73 @@ def generate_drafts(lead_ids, sender_account_id=None, recipient_type=None,
                                             "recipient_type_evidence": evidence})
         lead["recipient_type"] = rtype
 
+        if campaign is None:
+            label = forced_proposal.get("category") if forced_proposal else "Matched proposal per lead"
+            campaign = odb.create_campaign(
+                str(campaign_name or "").strip() or f"{label} - {now_iso()[:10]}", "bulk",
+                str(proposal_id) if forced_proposal else "", forced_proposal.get("category", "") if forced_proposal else "")
+            log(f"Campaign {campaign['id']}: {campaign['name']}")
+
+        pid = str(proposal_id) if forced_proposal else str(lead.get("proposal_id") or "")
+        category = forced_proposal.get("category", "") if forced_proposal else (lead.get("proposal_category") or "")
         log(f"Generating draft for {name} -> {email}")
-        subject, body, source, ai_error = build_content(lead, rtype, lead.get("proposal_id"), account_id, ai)
-        draft = odb.create_draft({
+        subject, body, source, ai_error = build_content(lead, rtype, pid, account_id, ai, tone=tone)
+        ctx = _context(lead, rtype, rsource, evidence, pid, h)
+        ctx.update(kind="bulk", tone=tone or "")
+        draft = new_draft({
             "lead_id": lead["id"],
             "recipient_email": email,
             "recipient_name": recipient_name(lead),
             "business_name": name,
             "website": lead.get("website") or "",
             "recipient_type": rtype,
-            "proposal_id": str(lead.get("proposal_id") or ""),
-            "proposal_category": lead.get("proposal_category") or "",
+            "proposal_id": pid,
+            "proposal_category": category,
             "sender_account_id": account_id,
+            "campaign_id": campaign["id"],
             "generated_subject": subject,
             "generated_body": body,
             "subject": subject,
             "body": body,
-            "status": odb.AWAITING_REVIEW,
             "source": source,
             "error": ai_error,
-            "context": _context(lead, rtype, rsource, evidence, lead.get("proposal_id"), h),
+            "context": ctx,
         })
         created.append(draft["id"])
         if ai_error:
             log(f"  {ai_error}")
 
     progress(len(leads), len(leads), "Done")
-    return {"created": created, "created_count": len(created), "skipped": skipped}
+    ready = sum(1 for i in created if odb.get_draft(i)["status"] == odb.APPROVED)
+    return {"created": created, "created_count": len(created), "skipped": skipped,
+            "ready_count": ready, "needs_attention_count": len(created) - ready,
+            "campaign_id": campaign["id"] if campaign else None,
+            "campaign_name": campaign["name"] if campaign else None}
+
+
+def new_draft(data):
+    """Save a freshly generated draft; approve it right away when allowed."""
+    draft = odb.create_draft({**data, "status": odb.AWAITING_REVIEW})
+    _auto_approve(draft["id"])
+    return odb.get_draft(draft["id"])
+
+
+def _auto_approve(draft_id):
+    """
+    AWAITING_REVIEW -> APPROVED when the auto-approve setting is on and the
+    draft needs no human attention. Returns True when it was approved.
+    """
+    if not app_settings.get_all()["auto_approve_drafts"]:
+        return False
+    d = odb.get_draft(draft_id)
+    if not d or d["status"] not in (odb.AWAITING_REVIEW, odb.DRAFT):
+        return False
+    problems, warnings = check(d)
+    if problems or d.get("source") != "ai" or _needs_attention(d, warnings):
+        return False
+    ctx = dict(d.get("context") or {}, auto_approved=True)
+    return odb.update_draft(draft_id, {"status": odb.APPROVED, "approved_at": now_iso(), "context": ctx},
+                            only_if_status=(odb.AWAITING_REVIEW, odb.DRAFT))
 
 
 # ============================================================
@@ -246,10 +347,23 @@ def _get(draft_id):
     return d
 
 
-def regenerate(draft_id, alternative=False, instructions="", ai_factory=None):
+PARTS = ("all", "subject", "body")
+
+
+def regenerate(draft_id, alternative=False, instructions="", ai_factory=None, part="all", tone=None):
+    """
+    New AI text for a draft, on the user's request only.
+
+    part="subject" keeps the current body (including the user's edits) and
+    writes a new subject; part="body" keeps the subject. The draft's
+    service, recipient, campaign and verified context never change here;
+    tone and instructions are remembered for the next regeneration.
+    """
     d = _get(draft_id)
     if d["status"] not in odb.EDITABLE_STATES:
         raise OutreachError(f"A {d['status'].lower()} draft can't be regenerated.")
+    if part not in PARTS:
+        raise OutreachError("part must be all, subject or body.")
     ai = _ai_client(ai_factory)
     if ai is None:
         raise OutreachError("AI is not configured (GEMINI_API_KEY is missing).")
@@ -258,18 +372,37 @@ def regenerate(draft_id, alternative=False, instructions="", ai_factory=None):
         raise OutreachError("The lead for this draft no longer exists.")
     lead = leads[0]
     lead["recipient_type"] = d["recipient_type"]
+    ctx = dict(d.get("context") or {})
     instructions = str(instructions or "").strip()[:1000]
-    prev = {"subject": d["subject"], "body": d["body"]} if alternative else None
+    if tone is not None:
+        if tone and tone not in TONES:
+            raise OutreachError(f"tone must be one of {', '.join(TONES)}.")
+        ctx["tone"] = tone
+    ctx["instructions"] = instructions
+    ctx["variant_seed"] = int(d.get("variant") or 1) + 1
+    current = {"subject": d["subject"], "body": d["body"]}
+    prev = current if alternative and part == "all" else None
     subject, body, source, ai_error = build_content(
-        lead, d["recipient_type"], d["proposal_id"], d["sender_account_id"], ai, prev, instructions)
+        lead, d["recipient_type"], d["proposal_id"], d["sender_account_id"], ai, prev, instructions,
+        kind=ctx.get("kind", "bulk"), ctx=ctx, tone=ctx.get("tone", ""), part=part, current=current,
+        recipient_email=d["recipient_email"])
     if source != "ai":
         raise OutreachError(ai_error or "AI generation failed.")
-    odb.update_draft(draft_id, {
-        "generated_subject": subject, "generated_body": body,
-        "subject": subject, "body": body, "source": "ai", "error": "",
-        "edited": 0, "variant": int(d.get("variant") or 1) + 1,
+    fields = {
+        "subject": subject, "body": body, "source": "ai", "error": "", "context": ctx,
+        "variant": int(d.get("variant") or 1) + 1,
         "status": odb.AWAITING_REVIEW, "approved_at": None,
-    })
+    }
+    if part == "all":
+        fields.update(generated_subject=subject, generated_body=body, edited=0)
+    else:
+        # The kept part may contain the user's edits; the "generated version"
+        # then records the AI's part next to it.
+        fields.update(generated_subject=subject if part == "subject" else d["generated_subject"],
+                      generated_body=body if part == "body" else d["generated_body"])
+        fields["edited"] = 0 if (subject == fields["generated_subject"] and body == fields["generated_body"]) else 1
+    odb.update_draft(draft_id, fields)
+    _auto_approve(draft_id)
     return get_draft(draft_id)
 
 
@@ -326,11 +459,14 @@ def update(draft_id, patch):
         new_subject = fields.get("subject", d["subject"])
         new_body = fields.get("body", d["body"])
         fields["edited"] = 0 if (new_subject == d["generated_subject"] and new_body == d["generated_body"]) else 1
-    # Any change to an approved draft needs a fresh approval.
+    # Any change to an approved draft needs a fresh approval (given again
+    # automatically below when auto-approve is on and nothing needs attention).
     if d["status"] == odb.APPROVED:
         fields["status"] = odb.AWAITING_REVIEW
         fields["approved_at"] = None
     odb.update_draft(draft_id, fields, only_if_status=odb.EDITABLE_STATES)
+    if d["status"] == odb.APPROVED:
+        _auto_approve(draft_id)
     return get_draft(draft_id)
 
 
@@ -375,11 +511,37 @@ def check(d):
     ctx = d.get("context") or {}
     if ctx.get("prospect_fit") == "competitor":
         warnings.append("This company may be a competitor (offers similar services).")
-    if ctx.get("recipient_type_source") == "default":
+    if ctx.get("recipient_type_source") == "default" and ctx.get("kind", "bulk") == "bulk":
         warnings.append("Recipient type was not determined from evidence; please confirm it.")
     if d.get("source") == "template":
         warnings.append("This draft was not written by AI (proposal/template text).")
+    warnings += content_warnings(d.get("subject", "") + "\n" + d.get("body", ""), ctx.get("kind", "bulk"))
     return problems, warnings
+
+
+# Claims the company can't make, and (for the manual generator) phrases that
+# pretend we researched the recipient.
+_GUARANTEE = re.compile(r"\bguarantee[ds]?\b|\bwill (definitely |surely )?be approved\b|\bapproval is assured\b", re.I)
+_ASSUMED = re.compile(r"\b(i|we)('ve| have)? (noticed|saw|seen|came across|come across|was impressed|were impressed|"
+                      r"reviewed|looked at)\b|\byour (website|recent projects?|portfolio|work on)\b", re.I)
+
+
+def content_warnings(text, kind="bulk"):
+    out = []
+    if _GUARANTEE.search(text or ""):
+        out.append("The email mentions a guarantee or assured approval. US Archit can't guarantee approvals, "
+                   "prices or dates; please reword it.")
+    if kind == "manual" and _ASSUMED.search(text or ""):
+        out.append("The email suggests we know the recipient's website or projects, but this is a general "
+                   "introduction. Please reword that sentence.")
+    return out
+
+
+def _needs_attention(d, warnings):
+    """Warnings a human must look at before the draft can be auto-approved."""
+    ctx = d.get("context") or {}
+    content = content_warnings(d.get("subject", "") + "\n" + d.get("body", ""), ctx.get("kind", "bulk"))
+    return bool(content) or ctx.get("prospect_fit") == "competitor" or any(w.startswith("This draft was not written") for w in warnings)
 
 
 def get_draft(draft_id):
@@ -395,10 +557,10 @@ def get_draft(draft_id):
     return d
 
 
-def list_drafts(statuses=None):
+def list_drafts(statuses=None, campaign_id=None):
     out = []
     history = None
-    rows = odb.list_drafts(statuses)
+    rows = odb.list_drafts(statuses, campaign_id=campaign_id)
     if rows:
         history = odb.contact_history([r["recipient_email"] for r in rows])
     for d in rows:
@@ -420,6 +582,18 @@ def approve(draft_id, allow_repeat=None):
     odb.update_draft(draft_id, {"status": odb.APPROVED, "approved_at": now_iso()},
                      only_if_status=(odb.AWAITING_REVIEW, odb.DRAFT, odb.APPROVED))
     return get_draft(draft_id)
+
+
+def approve_many(draft_ids):
+    """Approve several drafts at once; drafts with problems are reported, not approved."""
+    approved, failed = [], []
+    for did in dict.fromkeys(int(i) for i in draft_ids):
+        try:
+            approve(did)
+            approved.append(did)
+        except (OutreachError, LookupError) as e:
+            failed.append({"draft_id": did, "reason": str(e).strip("'\"")})
+    return {"approved": approved, "failed": failed}
 
 
 def cancel(draft_id):
@@ -479,13 +653,26 @@ def send_drafts(draft_ids, dry: bool, progress: Callable = _noop, log: Callable 
         raise OutreachError(f"At most {max_run} emails per run (Settings > Max emails per run).")
 
     drafts = [odb.get_draft(i) for i in ids]
-    cid = base = campaign_id()
-    n = 2
-    while campaign_exists(cid):
-        cid = f"{base}-{n}"
-        n += 1
-    out["campaign_id"] = cid
-    log(f"{'Dry run' if dry else 'Campaign'} {cid}: {len(ids)} draft(s)")
+    # Drafts keep the campaign they were generated in. Drafts made before
+    # campaigns existed get one id for this run (the previous behaviour).
+    run_cid = None
+
+    def campaign_for(d):
+        nonlocal run_cid
+        if d.get("campaign_id"):
+            return d["campaign_id"]
+        if run_cid is None:
+            run_cid = base = campaign_id()
+            n = 2
+            while campaign_exists(run_cid) or odb.get_campaign(run_cid):
+                run_cid = f"{base}-{n}"
+                n += 1
+        return run_cid
+
+    cids = list(dict.fromkeys(campaign_for(d) for d in drafts if d))
+    out["campaign_id"] = cids[0] if cids else None
+    out["campaign_ids"] = cids
+    log(f"{'Dry run' if dry else 'Send'} of {len(ids)} draft(s), campaign(s): {', '.join(cids) or '-'}")
     footer = app_settings.compliance_footer()
     mailers, last_sent = {}, {}
 
@@ -514,6 +701,7 @@ def send_drafts(draft_ids, dry: bool, progress: Callable = _noop, log: Callable 
 
         to, subject, body = d["recipient_email"], d["subject"], d["body"] + footer
         acc_id = row["id"]
+        cid = campaign_for(d)
 
         if dry:
             log_email(cid, d["lead_id"], d["business_name"], to, subject, body, "DRY RUN", "", True,
@@ -550,7 +738,7 @@ def send_drafts(draft_ids, dry: bool, progress: Callable = _noop, log: Callable 
                                               unsubscribe_mailto=conn.get("from_email"))
         except Exception as e:  # noqa: BLE001
             kind, message, cooldown = accounts.record_send_error(acc_id, e)
-            odb.update_draft(did, {"status": odb.FAILED, "error": message})
+            odb.update_draft(did, {"status": odb.FAILED, "error": message, "campaign_id": cid})
             log_email(cid, d["lead_id"], d["business_name"], to, subject, body, f"FAILED: {message}",
                       traceback.format_exc(), False, draft_id=did, sender_account_id=acc_id,
                       sender_email=conn.get("from_email"))
@@ -583,7 +771,7 @@ def send_drafts(draft_ids, dry: bool, progress: Callable = _noop, log: Callable 
         "failed": sum(1 for x in r if x["status"].startswith("FAILED")),
         "skipped": len(out["skipped"]),
     }
-    out["message"] = (f"{'Dry run' if dry else 'Campaign'} {cid} finished: "
+    out["message"] = (f"{'Dry run' if dry else 'Send'} finished ({', '.join(cids) or 'no campaign'}): "
                       f"{out['summary']['sent']} sent, {out['summary']['dry_run']} dry run, "
                       f"{out['summary']['failed']} failed, {out['summary']['skipped']} skipped.")
     return out
