@@ -356,7 +356,7 @@ class T06Send(unittest.TestCase):
         self.assertEqual(SMTP.messages, [])
         body = r["results"][0]["body"]
         self.assertTrue(
-            body.endswith("Best regards,\n\nTest Sender,\nGrowth Lead | Cubix Test LLC\nWeb: www.cubix.test\nEmail: hello@cubix.test"),
+            body.endswith("Looking forward to your quick response\n\nBest Regards,\n\nTest Sender | Growth Lead\nCubix Test LLC"),
             body,
         )
         self.assertNotIn("Someone Else", body)
@@ -575,6 +575,21 @@ class T08Units(unittest.TestCase):
         self.assertTrue(body.startswith("Hi Jane,\n\nWe help builders."), body)
         _, body = generate_email(SenderGreeter(), {"business_name": "Acme"}, None, sender_name="David Sam")
         self.assertTrue(body.startswith("Hi Acme team,"), body)
+
+    def test_signature_and_single_closing_line(self):
+        from ai.email_generator import generate_email
+
+        class Closer:
+            def generate(self, prompt):
+                return json.dumps({"subject": "s", "body": "Hi x,\n\nWe draft permit sets.\n\nLooking forward to hearing from you!\n\nKind regards,\nBob"})
+
+        ident = {"name": "David Sam", "title": "Customer Success Specialist", "company": "US Archit LLC",
+                 "website": "www.usarchit.com/", "email": "contact@usarchit.com"}
+        _, body = generate_email(Closer(), {"business_name": "Acme"}, identity=ident)
+        self.assertTrue(body.endswith("We draft permit sets.\n\nLooking forward to your quick response\n\nBest Regards,\n\n"
+                                      "David Sam | Customer Success Specialist\nUS Archit LLC"), body)
+        self.assertEqual(body.lower().count("looking forward"), 1)
+        self.assertNotIn("usarchit.com", body)  # no web/email lines in the signature
 
     def test_settings_paths_absolute(self):
         self.assertTrue(Path(settings.database_path).is_absolute())

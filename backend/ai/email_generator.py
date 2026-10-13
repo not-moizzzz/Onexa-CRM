@@ -82,23 +82,28 @@ def _default_identity():
     }
 
 
+CLOSING_LINE = "Looking forward to your quick response"
+
+
 def build_signature(identity=None):
     """
-    Python-controlled signature built from the sender identity
-    (Settings page values, falling back to SENDER_* in .env).
+    Python-controlled closing and signature built from the sender identity
+    (Settings page values, falling back to SENDER_* in .env):
+
+        Looking forward to your quick response
+
+        Best Regards,
+
+        David Sam | Customer Success Specialist
+        US Archit LLC
+
+    No website or email lines (company decision: keeps cold emails short).
     """
     ident = identity or _default_identity()
-    lines = [f"{ident['name']},"]
-
-    title_line = " | ".join(x for x in [ident.get("title"), ident.get("company")] if x)
-    if title_line:
-        lines.append(title_line)
-    if ident.get("website"):
-        lines.append(f"Web: {ident['website']}")
-    if ident.get("email"):
-        lines.append(f"Email: {ident['email']}")
-
-    return "\n\nBest regards,\n\n" + "\n".join(lines)
+    lines = [" | ".join(x for x in [ident.get("name"), ident.get("title")] if x)]
+    if ident.get("company"):
+        lines.append(ident["company"])
+    return f"\n\n{CLOSING_LINE}\n\nBest Regards,\n\n" + "\n".join(lines)
 
 
 def recipient_name(lead):
@@ -152,13 +157,16 @@ def strip_signature(body):
     """Remove a sign-off the AI may have added (Python adds the real one)."""
     # A sign-off on its own line, followed by at most 4 short lines (name,
     # title...) up to the end of the text.
-    return re.sub(
+    body = re.sub(
         r"\n+[ \t]*(Best regards|Best|Kind regards|Warm regards|Regards|Sincerely|Thanks|Thank you|Cheers)"
         r"[ \t,!.]*(?:\n[^\n]{0,80}){0,4}\s*$",
         "",
         "\n" + body,
         flags=re.IGNORECASE,
     ).strip()
+    # The closing line is added by build_signature(); drop the AI's own.
+    return re.sub(r"\n+[ \t]*(I'm |I am |We're |We are |I )?(look|looking) forward[^\n]{0,80}\s*$", "",
+                  "\n" + body, flags=re.IGNORECASE).strip()
 
 
 def _ai_notes(lead):
@@ -254,7 +262,8 @@ RULES:
 - Plain text, no markdown, no emojis. Short paragraphs. At most one short list using "-".
 - At most {max_words} words in the body.
 - One clear call to action at the end.
-- Do NOT write a sign-off or signature (no "Best regards", no name). It is added automatically.
+- Do NOT write a closing line, sign-off or signature (no "Looking forward to...", no "Best regards", no name).
+  They are added automatically.
 """
     prompt += _style_block(tone, seed or lead.get("email") or lead.get("business_name"))
     return _tail(prompt, instructions, alternative_of, part, current)
@@ -353,7 +362,8 @@ def _common_rules(identity, max_words):
 - End with one clear, low-pressure call to action, for example inviting them to send project details,
   sketches, dimensions, PDFs or drawings so the team can review them and reply with an estimated cost
   and turnaround.
-- Do NOT write a sign-off or signature (no "Best regards", no name). It is added automatically.
+- Do NOT write a closing line, sign-off or signature (no "Looking forward to...", no "Best regards", no name).
+  They are added automatically.
 """
 
 
@@ -486,4 +496,5 @@ def template_email(lead, template, identity=None, proposal=None):
         .replace("{{sender_name}}", ident["name"])
         .replace("{{first_name}}", recipient_name(lead))
     )
-    return subject, body
+    # Same closing and signature as every other email.
+    return subject, strip_signature(body) + build_signature(ident)
