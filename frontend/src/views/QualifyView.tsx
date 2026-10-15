@@ -98,7 +98,7 @@ export default function QualifyView() {
                 </p>
                 <p className="mt-1 text-brand-700">Only these businesses are qualified. Earlier searches are left untouched.</p>
               </div>
-            ) : (
+            ) : lastSearch ? (
               <Alert tone="info">
                 No search yet. Run{" "}
                 <Link href="/search" className="font-semibold underline">
@@ -106,9 +106,15 @@ export default function QualifyView() {
                 </Link>{" "}
                 first — Qualify only processes the businesses from your latest search.
               </Alert>
-            )}
+            ) : null}
 
-            <Button className="w-full" onClick={start} loading={starting || running} disabled={!run} data-testid="qualify-button">
+            <Button
+              className="w-full"
+              onClick={start}
+              loading={starting || running}
+              disabled={lastSearch !== null && !run}
+              data-testid="qualify-button"
+            >
               {running ? "Enriching, analyzing proposals, and scoring leads..." : "🎯 QUALIFY LEADS"}
             </Button>
             {startError && <Alert tone="error">{startError}</Alert>}
