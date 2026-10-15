@@ -15,6 +15,7 @@ import type {
   GenerateResult,
   History,
   Job,
+  LastSearch,
   Lead,
   Proposal,
   ProviderPreset,
@@ -151,6 +152,7 @@ export const api = {
   lead: (id: number) => get<Lead>(`/api/leads/${id}`),
 
   searchBusinesses: (req: SearchRequest) => post<SearchResult>("/api/leads/search", req),
+  lastSearch: () => get<LastSearch>("/api/leads/last-search"),
   qualify: (req: { keyword: string; state: string; city: string }) =>
     post<Job<QualifyResult>>("/api/leads/qualify", req),
   send: (req: { dry_run: boolean; max_send: number; confirm_live_send: boolean; lead_ids?: number[] }) =>

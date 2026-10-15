@@ -8,9 +8,15 @@ only differences are:
 
 * `st.*` output calls became `log(...)` / `progress(...)` callbacks and a
   structured return value.
-* QUALIFY skips leads that were already emailed (email_sent = 1). In the
-  original, re-qualifying a sent lead re-inserted a duplicate row (because
-  upsert_leads() only deletes UNSENT rows) and overwrote its SENT status.
+* QUALIFY only processes the leads produced by the MOST RECENT FIND
+  BUSINESSES run (leads.search_batch = the latest search_runs.id) instead
+  of every row in the table. Each search starts its own batch, so the
+  pipeline stays Find -> Qualify -> Send -> CRM and already-processed
+  businesses are not scraped and re-scored again.
+* QUALIFY also skips leads that were already emailed (email_sent = 1). In
+  the original, re-qualifying a sent lead re-inserted a duplicate row
+  (because upsert_leads() only deletes UNSENT rows) and overwrote its
+  SENT status.
 * SEND passes the configured SENDER_NAME to generate_email() (the original
   did not, so the prompt said "BuildAxis Team"), and the no-AI template
   fallback fills {{first_name}} (the original left the literal placeholder
@@ -25,10 +31,14 @@ from typing import Callable, Optional
 from config.settings import settings
 from database.db import (
     campaign_exists,
+    finish_search_run,
     get_all,
     get_by_ids,
+    get_by_search_batch,
     get_sendable,
+    latest_search_run,
     log_email,
+    start_search_run,
     upsert_leads,
 )
 from scraper.website_scraper import WebsiteScraper
@@ -85,7 +95,15 @@ def find_businesses(keyword, country, state, county, city, zip_code, limit,
 
     leads = deduplicate(normalized)
 
+    # One id for this whole search. It is written to every lead so QUALIFY
+    # can process just this batch instead of the entire database.
+    run_id = start_search_run(keyword, country, state, county, city, zip_code, limit)
+    for lead in leads:
+        lead["search_batch"] = str(run_id)
+
     upsert_leads(leads)
+
+    finish_search_run(run_id, len(raw), len(leads))
 
     log(f"Found {len(leads)} unique businesses.")
 
@@ -93,6 +111,8 @@ def find_businesses(keyword, country, state, county, city, zip_code, limit,
         "raw_count": len(raw),
         "unique_count": len(leads),
         "leads": leads,
+        "batch": str(run_id),
+        "batch_size": len(leads),
     }
 
 
@@ -103,7 +123,13 @@ def find_businesses(keyword, country, state, county, city, zip_code, limit,
 def qualify_leads(keyword, state, city,
                   progress: Callable = _noop, log: Callable = _noop):
     """
-    Enrich, analyze proposals, score and AI-qualify every lead.
+    Enrich, analyze proposals, score and AI-qualify the leads of the MOST
+    RECENT search only.
+
+    Roadmap: Find businesses -> qualify those businesses -> approve/send ->
+    CRM. Everything already in the database from earlier searches (and
+    anything already sent) is left alone, so a run costs the handful of
+    websites from the last search instead of the whole table.
 
     `keyword`, `state` and `city` are the current search inputs, exactly as
     the Streamlit sidebar values were used by score() and qualify().
@@ -111,11 +137,24 @@ def qualify_leads(keyword, state, city,
 
     keyword = keyword or ""
 
-    all_leads = get_all()
+    run = latest_search_run()
+    if not run:
+        raise PipelineError(
+            "No recent search found. Run FIND BUSINESSES first — "
+            "Qualify only processes the businesses from your latest search."
+        )
+
+    batch = str(run["id"])
+    batch_leads = get_by_search_batch(batch)
+
+    log(
+        f"Qualifying search #{run['id']}: {run['keyword']} in "
+        f"{run['city'] or run['county']}, {run['state']} ({len(batch_leads)} businesses)."
+    )
 
     # Fix: never re-process already-sent leads (see module docstring).
-    leads = [l for l in all_leads if int(l.get("email_sent") or 0) != 1]
-    skipped_sent = len(all_leads) - len(leads)
+    leads = [l for l in batch_leads if int(l.get("email_sent") or 0) != 1]
+    skipped_sent = len(batch_leads) - len(leads)
 
     if skipped_sent:
         log(f"Skipping {skipped_sent} lead(s) that were already emailed.")
@@ -227,6 +266,9 @@ def qualify_leads(keyword, state, city,
         "ai_enabled": ai is not None,
         "status_counts": counts,
         "leads": leads,
+        "batch": batch,
+        "batch_total": len(batch_leads),
+        "batch_run": run,
     }
 
 

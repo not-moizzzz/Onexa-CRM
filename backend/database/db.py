@@ -29,7 +29,8 @@ FIELDS = (
 #   proposal_id / proposal_category / proposal_lines   matched proposal
 EXTRA_FIELDS = (
     "recipient_type recipient_type_source recipient_type_evidence "
-    "prospect_fit fit_reason proposal_id proposal_category proposal_lines"
+    "prospect_fit fit_reason proposal_id proposal_category proposal_lines "
+    "search_batch"
 ).split()
 
 FIELDS = FIELDS + EXTRA_FIELDS
@@ -238,14 +239,14 @@ def upsert(leads):
     return upsert_leads(leads)
 
 
-def rows(query):
+def rows(query, params=None):
     """Execute a SELECT query and return rows as dictionaries."""
 
     with con() as c:
 
         c.row_factory = sqlite3.Row
 
-        result = c.execute(query).fetchall()
+        result = c.execute(query, params or ()).fetchall()
 
         return [
             dict(row)
@@ -343,6 +344,84 @@ def get_by_ids(ids):
             ids,
         ).fetchall()
         return [dict(r) for r in result]
+
+
+def get_by_search_batch(batch):
+    """Return leads stamped with the given search batch, ordered like get_all()."""
+    init_db()
+    if batch is None or str(batch) == "":
+        return []
+    return rows(
+        "SELECT * FROM leads WHERE search_batch = ? ORDER BY lead_score DESC, id DESC",
+        (str(batch),),
+    )
+
+
+# -------------------------------------------------------------
+# Search runs: one row per FIND BUSINESSES action.
+#
+# Each run gets an auto-increment id, which is written to
+# leads.search_batch for every lead it produced. QUALIFY only touches the
+# most recent run's leads, so a new search starts a clean pipeline stage
+# instead of re-processing everything already in the database.
+# -------------------------------------------------------------
+
+
+def init_search_runs():
+    with con() as c:
+        c.execute(
+            """
+            CREATE TABLE IF NOT EXISTS search_runs (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                keyword TEXT,
+                country TEXT,
+                state TEXT,
+                county TEXT,
+                city TEXT,
+                zip_code TEXT,
+                limit_n INTEGER,
+                raw_count INTEGER DEFAULT 0,
+                unique_count INTEGER DEFAULT 0,
+                created_at TEXT
+            )
+            """
+        )
+        c.commit()
+
+
+def start_search_run(keyword, country, state, county, city, zip_code, limit):
+    """Insert a search-run row and return its id."""
+    init_search_runs()
+    with con() as c:
+        cur = c.execute(
+            """
+            INSERT INTO search_runs
+            (keyword, country, state, county, city, zip_code, limit_n, raw_count, unique_count, created_at)
+            VALUES (?,?,?,?,?,?,?,?,?,?)
+            """,
+            (str(keyword or ""), str(country or ""), str(state or ""), str(county or ""),
+             str(city or ""), str(zip_code or ""), int(limit or 0), 0, 0, now_iso()),
+        )
+        c.commit()
+        return int(cur.lastrowid)
+
+
+def finish_search_run(run_id, raw_count, unique_count):
+    """Record the counts a search produced."""
+    init_search_runs()
+    with con() as c:
+        c.execute(
+            "UPDATE search_runs SET raw_count = ?, unique_count = ? WHERE id = ?",
+            (int(raw_count), int(unique_count), int(run_id)),
+        )
+        c.commit()
+
+
+def latest_search_run():
+    """The most recent search run as a dict, or None."""
+    init_search_runs()
+    found = rows("SELECT * FROM search_runs ORDER BY id DESC LIMIT 1")
+    return found[0] if found else None
 
 
 # -------------------------------------------------------------

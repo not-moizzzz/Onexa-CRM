@@ -235,3 +235,33 @@ History views.
 bounce suppression, the global and per-campaign limits, campaign pause/resume, automatic pause after
 repeated bounces, the deliverability view and the backoff/auth-gate. Full suite: **70 tests, all pass**.
 
+## 9. Qualify is scoped to the latest search (October 2026)
+
+**Bug.** QUALIFY LEADS processed *every* lead in the database (only skipping ones already emailed). After
+several searches the table held hundreds of businesses, so a single qualify run re-scraped and re-scored
+all of them — slow, and it re-touched leads from earlier searches that had already been reviewed.
+
+**Fix.** Each FIND BUSINESSES run now gets its own id, and QUALIFY only processes that run's businesses.
+The intended roadmap is: **Find businesses → qualify those businesses → approve/send → CRM**, so a new
+search starts a clean pipeline stage instead of re-processing the whole table.
+
+* New `search_runs` table (one row per search: keyword, location, limit, raw/unique counts, timestamp).
+* New `leads.search_batch` column (added by the existing `ALTER TABLE` migration; existing rows keep
+  `NULL` and are simply not part of any batch).
+* `pipeline.find_businesses` opens a run, stamps `search_batch` on every lead it saves, and records the
+  counts. `pipeline.qualify_leads` reads the most recent run and processes only `get_by_search_batch(...)`,
+  still skipping anything already emailed. With no search yet it raises a clear "run FIND BUSINESSES
+  first" error (HTTP 400).
+* `GET /api/leads/last-search` returns the latest run and its leads, so the UI can show exactly what is
+  about to be qualified. The Qualify page shows "Next up: your latest search — N businesses", disables the
+  button until a search exists, and the Find Businesses success message links to "qualify these N leads".
+
+**Files:** `backend/database/db.py` (`search_runs`, `search_batch`, `get_by_search_batch`,
+`latest_search_run`), `backend/pipeline.py` (`find_businesses`, `qualify_leads`), `backend/api/main.py`
+(`GET /api/leads/last-search`, qualify guard), and the frontend `types.ts`, `api.ts`, `QualifyView.tsx`,
+`SearchView.tsx`.
+
+**Tests:** `T02Search.test_c`/`test_d` assert the batch is stamped and reported; `T03Qualify` asserts the
+run is scoped to the latest batch; `T06Send.test_f` asserts a seeded lead from an earlier batch is not
+re-qualified. Full suite: **71 tests, all pass**.
+

@@ -19,6 +19,8 @@ export interface Lead {
   zip_code: string;
   linkedin_url: string;
   source: string;
+  /** Which FIND BUSINESSES run produced this lead (search_runs.id). */
+  search_batch?: string;
   lead_score: number;
   lead_status: string;
   email_status: string;
@@ -159,6 +161,8 @@ export interface SearchResult {
   leads: Lead[];
   job_id: string;
   stats: Stats;
+  batch?: string;
+  batch_size?: number;
 }
 
 export interface QualifyResult {
@@ -166,6 +170,28 @@ export interface QualifyResult {
   skipped_sent: number;
   ai_enabled: boolean;
   status_counts: Record<string, number>;
+  leads: Lead[];
+  batch?: string;
+  batch_total?: number;
+  batch_run?: Record<string, unknown>;
+}
+
+export interface SearchRun {
+  id: number;
+  keyword: string;
+  country: string;
+  state: string;
+  county: string;
+  city: string;
+  zip_code: string;
+  limit_n: number;
+  raw_count: number;
+  unique_count: number;
+  created_at: string;
+}
+
+export interface LastSearch {
+  run: SearchRun | null;
   leads: Lead[];
 }
 

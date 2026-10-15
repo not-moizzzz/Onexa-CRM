@@ -196,6 +196,10 @@ class T02Search(unittest.TestCase):
         names = {l["business_name"] for l in b["leads"]}
         self.assertEqual(names, {"Acme Deck Design", "Bayside Deck Design Co", "Quiet Builders"})
         self.assertEqual(b["stats"]["businesses_found"], 3)
+        # Every lead is stamped with this search's batch id.
+        self.assertTrue(b["batch"])
+        self.assertEqual(b["batch_size"], 3)
+        self.assertTrue(all(l["search_batch"] == b["batch"] for l in b["leads"]))
         # Original Foursquare request shape
         p = FSQ_CALLS[-1]["params"]
         self.assertEqual(p["near"], "Savannah, Chatham County, Georgia, United States")
@@ -204,6 +208,15 @@ class T02Search(unittest.TestCase):
         _, all_leads, _ = call("GET", "/api/leads")
         self.assertEqual(len(all_leads["leads"]), 3)
         self.assertTrue(all(l["lead_status"] == "NEW" for l in all_leads["leads"]))
+
+    def test_d_last_search_reports_batch(self):
+        # The UI reads this to show exactly what QUALIFY will process.
+        s, b, _ = call("GET", "/api/leads/last-search")
+        self.assertEqual(s, 200, b)
+        self.assertIsNotNone(b["run"])
+        self.assertEqual(b["run"]["keyword"], "Deck Design")
+        self.assertEqual(len(b["leads"]), 3)
+        self.assertTrue(all(l["search_batch"] == str(b["run"]["id"]) for l in b["leads"]))
 
 
 class T03Qualify(unittest.TestCase):
@@ -216,6 +229,14 @@ class T03Qualify(unittest.TestCase):
         self.assertEqual(j["status"], "succeeded", j.get("error"))
         res = j["result"]
         by = {l["business_name"]: l for l in res["leads"]}
+
+        # Scoped to the latest search batch: only T02's 3 leads, all sharing
+        # the run id, and nothing else in the database is touched.
+        self.assertTrue(res["batch"])
+        self.assertEqual(res["batch_total"], 3)
+        self.assertEqual(res["batch_run"]["id"], int(res["batch"]))
+        self.assertEqual(len(res["leads"]), 3)
+        self.assertTrue(all(l["search_batch"] == res["batch"] for l in res["leads"]))
 
         acme = by["Acme Deck Design"]
         self.assertEqual(acme["email"], "hello@acmedecks.test")  # scraped from /contact
@@ -502,7 +523,11 @@ class T06Send(unittest.TestCase):
         s, job, _ = call("POST", "/api/leads/qualify", {"keyword": "Deck Design", "state": "Georgia", "city": "Savannah"})
         j = wait_job(job["id"])
         self.assertEqual(j["status"], "succeeded")
-        self.assertEqual(j["result"]["skipped_sent"], 3)  # 2 sent now + R5 seeded as sent
+        # Qualify is scoped to the latest search batch (T02's 3 leads). Acme and
+        # Bayside were sent, so they are skipped; R5 (an earlier, seeded batch)
+        # is not part of this batch and is left alone.
+        self.assertEqual(j["result"]["skipped_sent"], 2)
+        self.assertEqual(j["result"]["batch_total"], 3)
         _, st, _ = call("GET", "/api/stats")
         self.assertEqual(st["businesses_found"], 9)
         self.assertEqual(st["emails_sent"], 3)

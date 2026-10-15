@@ -215,7 +215,7 @@ export default function SearchView() {
                   {" "}
                   Next:{" "}
                   <Link href="/qualify" className="font-semibold underline">
-                    qualify leads
+                    qualify these {result.unique_count} lead{result.unique_count === 1 ? "" : "s"}
                   </Link>
                   .
                 </>

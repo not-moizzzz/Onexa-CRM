@@ -25,11 +25,14 @@ from database.db import (  # noqa: E402
     get_all,
     get_by_ids,
     get_by_status,
+    get_by_search_batch,
     get_email_log,
     get_sendable,
     get_sent_leads,
     init_db,
     init_email_log,
+    init_search_runs,
+    latest_search_run,
     stats,
 )
 from exports.excel_exporter import SCOPES, export_xlsx  # noqa: E402
@@ -48,6 +51,7 @@ from mailer import accounts  # noqa: E402
 async def lifespan(_app):
     init_db()
     init_email_log()
+    init_search_runs()
     init_outreach()
     accounts.ensure_env_account()
     yield
@@ -234,8 +238,32 @@ def search_leads(req: SearchRequest):
     return {**job["result"], "job_id": job["id"], "stats": stats()}
 
 
+@app.get("/api/leads/last-search")
+def last_search():
+    """
+    The most recent FIND BUSINESSES run and the leads it produced.
+
+    This is exactly the set QUALIFY will process, so the UI can say what is
+    about to be qualified before it starts. (Declared before
+    /api/leads/{lead_id} so the id matcher does not swallow it.)
+    """
+    run = latest_search_run()
+    if not run:
+        return {"run": None, "leads": []}
+    return {"run": run, "leads": get_by_search_batch(str(run["id"]))}
+
+
 @app.post("/api/leads/qualify", status_code=202)
 def qualify_leads(req: QualifyRequest):
+    # Scoped by design: qualify only the latest search's businesses.
+    run = latest_search_run()
+    if not run:
+        raise HTTPException(
+            400,
+            "No recent search found. Run FIND BUSINESSES first — "
+            "Qualify only processes the businesses from your latest search.",
+        )
+
     try:
         job = jobs.start_job(
             "qualify",
@@ -246,7 +274,7 @@ def qualify_leads(req: QualifyRequest):
         )
     except jobs.JobBusy as e:
         return _busy_response(e)
-    return job
+    return {**job, "batch": str(run["id"]), "batch_run": run}
 
 
 @app.get("/api/leads/export")

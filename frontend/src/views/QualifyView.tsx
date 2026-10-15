@@ -1,25 +1,38 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { DataTable } from "@/components/DataTable";
 import { LeadDrawer, leadColumns, proposalColumns } from "@/components/leads";
 import { JobPanel, StatsRow } from "@/components/shell";
 import { Alert, Badge, Button, Card, Field, inputCls, PageHeader } from "@/components/ui";
 import { useAppState, useJob } from "@/lib/app-state";
 import { api, ApiError } from "@/lib/api";
-import type { Job, Lead, QualifyResult } from "@/lib/types";
+import type { Job, LastSearch, Lead, QualifyResult } from "@/lib/types";
 
 export default function QualifyView() {
   const { criteria, setCriteria, refreshStats, bumpData, jobIds, setJobId, config } = useAppState();
   const [startError, setStartError] = useState<string | null>(null);
   const [starting, setStarting] = useState(false);
   const [detail, setDetail] = useState<Lead | null>(null);
+  const [lastSearch, setLastSearch] = useState<LastSearch | null>(null);
+
+  const loadLastSearch = useCallback(() => {
+    api
+      .lastSearch()
+      .then(setLastSearch)
+      .catch(() => setLastSearch(null));
+  }, []);
+
+  useEffect(() => {
+    loadLastSearch();
+  }, [loadLastSearch]);
 
   const { job, error: pollError, running } = useJob<QualifyResult>(jobIds.qualify, (j: Job<QualifyResult>) => {
     if (j.status === "succeeded") {
       refreshStats();
       bumpData();
+      loadLastSearch();
     }
   }, () => setJobId("qualify", undefined));
 
@@ -42,12 +55,14 @@ export default function QualifyView() {
   };
 
   const result = job?.status === "succeeded" ? job.result : null;
+  const run = lastSearch?.run || null;
+  const batchCount = lastSearch?.leads.length ?? 0;
 
   return (
     <>
       <PageHeader
         title="Qualify Leads"
-        description="For every lead in the database: website enrichment and email extraction, proposal-engine analysis, email validation and lead scoring, then Gemini qualification for leads scoring 40 or more."
+        description="Qualifies the businesses from your most recent FIND BUSINESSES search: website enrichment and email extraction, proposal-engine analysis, email validation and lead scoring, then Gemini qualification for leads scoring 40 or more."
       />
       <StatsRow />
 
@@ -74,7 +89,26 @@ export default function QualifyView() {
               <Alert tone="info">GEMINI_API_KEY is not set, so AI qualification will be skipped. Scoring still runs.</Alert>
             )}
 
-            <Button className="w-full" onClick={start} loading={starting || running} data-testid="qualify-button">
+            {run ? (
+              <div className="rounded-lg bg-brand-50 p-3 text-xs leading-relaxed text-brand-800 ring-1 ring-inset ring-brand-100" data-testid="qualify-batch">
+                <p className="font-semibold">Next up: your latest search</p>
+                <p className="mt-1">
+                  {run.keyword || "(no keyword)"} in {run.city || run.county}, {run.state} —{" "}
+                  <strong>{batchCount}</strong> business{batchCount === 1 ? "" : "es"}.
+                </p>
+                <p className="mt-1 text-brand-700">Only these businesses are qualified. Earlier searches are left untouched.</p>
+              </div>
+            ) : (
+              <Alert tone="info">
+                No search yet. Run{" "}
+                <Link href="/search" className="font-semibold underline">
+                  FIND BUSINESSES
+                </Link>{" "}
+                first — Qualify only processes the businesses from your latest search.
+              </Alert>
+            )}
+
+            <Button className="w-full" onClick={start} loading={starting || running} disabled={!run} data-testid="qualify-button">
               {running ? "Enriching, analyzing proposals, and scoring leads..." : "🎯 QUALIFY LEADS"}
             </Button>
             {startError && <Alert tone="error">{startError}</Alert>}
@@ -95,6 +129,7 @@ export default function QualifyView() {
             <>
               <Alert tone="success" title="Qualification complete.">
                 Processed {result.processed} lead{result.processed === 1 ? "" : "s"}
+                {typeof result.batch_total === "number" && ` of ${result.batch_total} in this search`}
                 {result.skipped_sent > 0 && ` (skipped ${result.skipped_sent} already emailed)`}.{" "}
                 {Object.entries(result.status_counts).map(([k, v]) => (
                   <span key={k} className="mr-2 inline-block">
@@ -129,8 +164,8 @@ export default function QualifyView() {
           {!job && !pollError && (
             <Card>
               <p className="text-sm text-slate-500">
-                Click <strong>QUALIFY LEADS</strong> to process every lead in the database. Websites are scraped (up to 5 pages each), so this can take
-                several minutes. You can leave this page; progress continues on the server.
+                Click <strong>QUALIFY LEADS</strong> to process the businesses from your latest search. Websites are scraped (up to 5 pages each), so this
+                can take several minutes. You can leave this page; progress continues on the server.
               </p>
             </Card>
           )}
