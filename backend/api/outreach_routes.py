@@ -9,6 +9,7 @@ No endpoint ever returns a password: sending accounts expose only
 from typing import List, Optional
 
 from fastapi import APIRouter, HTTPException, Query
+from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, Field
 
 import outreach
@@ -118,6 +119,96 @@ def suppression_remove(value: str = Query(...)):
 
 
 # ============================================================
+# ONE-CLICK UNSUBSCRIBE (RFC 8058)
+# ============================================================
+
+def _do_unsubscribe(email):
+    """Add to the central suppression list and cancel open drafts."""
+    odb.add_suppression(email, "Unsubscribed via one-click link")
+    for d in odb.list_drafts(odb.EDITABLE_STATES):
+        if str(d.get("recipient_email") or "").strip().lower() == email:
+            odb.update_draft(d["id"], {"status": odb.CANCELLED, "error": "Recipient unsubscribed."},
+                             only_if_status=odb.EDITABLE_STATES)
+
+
+_UNSUB_PAGE = """<!doctype html><html><head><meta charset="utf-8">
+<title>Unsubscribed</title></head><body style="font-family:sans-serif;max-width:520px;margin:80px auto;padding:0 16px">
+<h1>You have been unsubscribed</h1>
+<p>{email} has been added to our do-not-email list. You will not receive further
+marketing emails from us.</p></body></html>"""
+
+
+@router.get("/api/unsubscribe/{token}", response_class=HTMLResponse)
+def unsubscribe_get(token: str):
+    """Human-facing unsubscribe link (also performs the opt-out)."""
+    email = odb.token_email(token)
+    if not email:
+        return HTMLResponse(
+            "<h1>Link not valid</h1><p>This unsubscribe link is unknown or has expired.</p>",
+            status_code=404,
+        )
+    _do_unsubscribe(email)
+    return HTMLResponse(_UNSUB_PAGE.format(email=email))
+
+
+@router.post("/api/unsubscribe/{token}")
+def unsubscribe_post(token: str):
+    """One-click unsubscribe target used by mailbox providers (RFC 8058)."""
+    email = odb.token_email(token)
+    if not email:
+        raise HTTPException(404, "Unknown unsubscribe link.")
+    _do_unsubscribe(email)
+    return {"ok": True, "email": email}
+
+
+# ============================================================
+# DELIVERABILITY MONITORING
+# ============================================================
+
+@router.get("/api/deliverability")
+def deliverability():
+    from datetime import datetime, timezone
+
+    n = datetime.now(timezone.utc)
+    day_start = n.replace(hour=0, minute=0, second=0, microsecond=0).isoformat(timespec="seconds")
+    stats = odb.deliverability_stats(day_start)
+    sent = stats["sent"]
+    bounces = stats["permanent_bounces"]
+    stats["bounce_rate"] = round((bounces / sent) * 100, 3) if sent else 0.0
+    stats["thresholds"] = {
+        "spam_rate_warning": 0.10,
+        "spam_rate_critical": 0.30,
+        "note": ("Google asks senders to keep the reported spam rate below 0.10% and to avoid "
+                 "0.30% or higher. These are provider monitoring thresholds, not a guarantee of "
+                 "inbox placement. Open rates alone do not measure deliverability."),
+    }
+    return stats
+
+
+# ============================================================
+# CAMPAIGN PAUSE / RESUME
+# ============================================================
+
+class CampaignPauseIn(BaseModel):
+    reason: str = Field("", max_length=300)
+
+
+@router.post("/api/campaigns/{cid}/pause")
+def campaign_pause(cid: str, req: CampaignPauseIn):
+    if not odb.get_campaign(cid):
+        raise HTTPException(404, "Campaign not found.")
+    return odb.pause_campaign(cid, req.reason or "Paused by user.")
+
+
+@router.post("/api/campaigns/{cid}/resume")
+def campaign_resume(cid: str, req: CampaignPauseIn):
+    if not odb.get_campaign(cid):
+        raise HTTPException(404, "Campaign not found.")
+    odb.resume_campaign(cid)
+    return odb.get_campaign(cid)
+
+
+# ============================================================
 # SENDING ACCOUNTS
 # ============================================================
 
@@ -177,9 +268,13 @@ def accounts_default(account_id: int):
     return _call(accounts.set_default, account_id)
 
 
+class ClearCooldownIn(BaseModel):
+    reason: str = Field("", max_length=300)
+
+
 @router.post("/api/sender-accounts/{account_id}/clear-cooldown")
-def accounts_clear_cooldown(account_id: int):
-    return _call(accounts.clear_cooldown, account_id)
+def accounts_clear_cooldown(account_id: int, req: Optional[ClearCooldownIn] = None):
+    return _call(accounts.clear_cooldown, account_id, (req.reason if req else ""))
 
 
 @router.post("/api/sender-accounts/{account_id}/test")

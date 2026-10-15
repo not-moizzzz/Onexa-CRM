@@ -48,13 +48,17 @@ from config.settings import settings
 from database import outreach_db as odb
 from database.db import campaign_exists, get_by_ids, log_email, update_lead_fields
 from mailer import accounts
-from mailer.smtp_sender import SMTPMailer
+from mailer.smtp_sender import SMTPMailer, is_permanent_recipient_error
 from mailer.templates import load_template
 from proposal_engine import load_proposals
 from utils.helpers import campaign_id, now_iso
 
 PLACEHOLDER_DOMAINS = {"example.com", "example.org", "example.net", "domain.com", "email.com",
                        "yourdomain.com", "test.com", "sentry.io", "wixpress.com"}
+
+# Basic RFC-ish syntax check; not a deliverability proof (see the
+# email_status / verification distinction in the docs).
+_EMAIL_OK = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
 
 class OutreachError(ValueError):
@@ -482,7 +486,7 @@ def check(d):
     email = str(d.get("recipient_email") or "").strip().lower()
     if not d.get("subject") or not d.get("body"):
         problems.append("Subject and body must not be empty.")
-    if "@" not in email:
+    if not _EMAIL_OK.match(email or ""):
         problems.append("No valid recipient address.")
     elif email.split("@", 1)[1] in PLACEHOLDER_DOMAINS:
         problems.append(f"{email} looks like a placeholder address scraped from a website template.")
@@ -628,12 +632,16 @@ def preview(draft_id):
             acc = None
     from_name = (acc or {}).get("from_name") or app_settings.identity()["name"]
     from_email = (acc or {}).get("from_email") or ""
+    unsub = app_settings.unsubscribe_url(d["recipient_email"])
     return {
         "from": f"{from_name} <{from_email}>" if from_email else "(choose a sending account)",
         "to": d["recipient_email"],
         "subject": d["subject"],
-        "body": d["body"] + app_settings.compliance_footer(),
-        "list_unsubscribe": f"<mailto:{from_email}?subject=unsubscribe>" if from_email else "",
+        "body": d["body"] + app_settings.compliance_footer(unsub),
+        "list_unsubscribe": (f"<{unsub}>, <mailto:{from_email}?subject=unsubscribe>"
+                             if unsub and from_email else
+                             (f"<mailto:{from_email}?subject=unsubscribe>" if from_email else "")),
+        "unsubscribe_url": unsub,
     }
 
 
@@ -641,10 +649,37 @@ def preview(draft_id):
 # SEND
 # ============================================================
 
+# A campaign is paused automatically after this many permanent
+# recipient rejections in one day (a strong sign the list is bad).
+CAMPAIGN_BOUNCE_PAUSE_THRESHOLD = 3
+
+
+def _day_start_iso():
+    from datetime import datetime, timezone
+
+    n = datetime.now(timezone.utc)
+    return n.replace(hour=0, minute=0, second=0, microsecond=0).isoformat(timespec="seconds")
+
+
+def _maybe_pause_campaign(cid, log):
+    """Pause a campaign that is producing repeated permanent bounces."""
+    if not cid:
+        return
+    n = odb.count_permanent_bounces(cid, _day_start_iso())
+    if n >= CAMPAIGN_BOUNCE_PAUSE_THRESHOLD and not odb.campaign_pause_reason(cid):
+        reason = (f"Paused automatically after {n} permanent bounces today. "
+                  "Check the recipient list, then resume.")
+        odb.pause_campaign(cid, reason, by_failures=True)
+        log(f"Campaign {cid} paused: {reason}")
+
+
 def send_drafts(draft_ids, dry: bool, progress: Callable = _noop, log: Callable = _noop,
                 mailer_factory: Optional[Callable] = None, sleep: Callable = time.sleep):
     s = app_settings.get_all()
     max_run = int(s["max_emails_per_run"])
+    global_limit = int(s.get("global_daily_limit") or 0)
+    campaign_limit = int(s.get("campaign_daily_limit") or 0)
+    day_start = _day_start_iso()
     ids = list(dict.fromkeys(int(i) for i in draft_ids))
     out = {"dry_run": bool(dry), "campaign_id": None, "results": [], "skipped": [],
            "summary": {"sent": 0, "dry_run": 0, "failed": 0, "skipped": 0}, "message": ""}
@@ -673,8 +708,8 @@ def send_drafts(draft_ids, dry: bool, progress: Callable = _noop, log: Callable 
     out["campaign_id"] = cids[0] if cids else None
     out["campaign_ids"] = cids
     log(f"{'Dry run' if dry else 'Send'} of {len(ids)} draft(s), campaign(s): {', '.join(cids) or '-'}")
-    footer = app_settings.compliance_footer()
     mailers, last_sent = {}, {}
+    sent_global = odb.sent_total_since(day_start)
 
     def skip(d, did, reason):
         out["skipped"].append({"draft_id": did, "business": (d or {}).get("business_name", ""),
@@ -689,6 +724,11 @@ def send_drafts(draft_ids, dry: bool, progress: Callable = _noop, log: Callable 
         if d["status"] != odb.APPROVED:
             skip(d, did, f"Draft is {d['status']}, not APPROVED.")
             continue
+        cid = campaign_for(d)
+        paused = odb.campaign_pause_reason(cid)
+        if paused:
+            skip(d, did, f"Campaign is paused: {paused}")
+            continue
         problems, _ = check(d)
         if problems:
             skip(d, did, " ".join(problems))
@@ -698,16 +738,24 @@ def send_drafts(draft_ids, dry: bool, progress: Callable = _noop, log: Callable 
         if reason:
             skip(d, did, f"Sending account: {reason}")
             continue
+        if global_limit and sent_global >= global_limit:
+            skip(d, did, f"Global daily limit reached ({global_limit} today).")
+            continue
+        if campaign_limit and odb.campaign_sent_since(cid, day_start) >= campaign_limit:
+            skip(d, did, f"Campaign daily limit reached ({campaign_limit} today).")
+            continue
 
-        to, subject, body = d["recipient_email"], d["subject"], d["body"] + footer
+        to, subject = d["recipient_email"], d["subject"]
+        unsub = app_settings.unsubscribe_url(to)
+        body = d["body"] + app_settings.compliance_footer(unsub)
         acc_id = row["id"]
-        cid = campaign_for(d)
 
         if dry:
             log_email(cid, d["lead_id"], d["business_name"], to, subject, body, "DRY RUN", "", True,
                       draft_id=did, sender_account_id=acc_id)
             out["results"].append({"draft_id": did, "lead_id": d["lead_id"], "business": d["business_name"],
-                                   "email": to, "subject": subject, "body": body, "status": "DRY RUN"})
+                                   "email": to, "subject": subject, "body": body, "status": "DRY RUN",
+                                   "unsubscribe_url": unsub})
             continue
 
         # Respect the account's minimum delay between messages.
@@ -735,20 +783,34 @@ def send_drafts(draft_ids, dry: bool, progress: Callable = _noop, log: Callable 
         try:
             log(f"Sending to {to} from {conn['from_email']}...")
             message_id = mailers[acc_id].send(to, subject, body, sender_name=conn.get("from_name") or None,
-                                              unsubscribe_mailto=conn.get("from_email"))
+                                              unsubscribe_mailto=conn.get("from_email"),
+                                              unsubscribe_url=unsub or None)
         except Exception as e:  # noqa: BLE001
-            kind, message, cooldown = accounts.record_send_error(acc_id, e)
+            kind, message, cooldown = accounts.record_send_error(acc_id, e, password=conn.get("password"))
+            permanent = is_permanent_recipient_error(e)
+            if permanent:
+                # A permanent rejection must never be retried: suppress the
+                # address centrally and mark the lead as bounced.
+                odb.add_suppression(to, f"Permanent bounce / recipient rejected (SMTP {getattr(e, 'smtp_code', '') or '5xx'})")
+                update_lead_fields(d["lead_id"], {"email_status": "BOUNCED"})
+                odb.add_event(acc_id, "bounce", "permanent",
+                              f"Permanent rejection for {to} in campaign {cid}: {message}")
+                log(f"Permanent bounce: {to} added to the suppression list.")
+                _maybe_pause_campaign(cid, log)
             odb.update_draft(did, {"status": odb.FAILED, "error": message, "campaign_id": cid})
             log_email(cid, d["lead_id"], d["business_name"], to, subject, body, f"FAILED: {message}",
                       traceback.format_exc(), False, draft_id=did, sender_account_id=acc_id,
                       sender_email=conn.get("from_email"))
             out["results"].append({"draft_id": did, "lead_id": d["lead_id"], "business": d["business_name"],
-                                   "email": to, "subject": subject, "body": body, "status": f"FAILED: {message}"})
+                                   "email": to, "subject": subject, "body": body, "status": f"FAILED: {message}",
+                                   "error_kind": kind, "permanent": permanent})
             log(f"FAILED: {message}")
             continue
 
         sent_at = now_iso()
         last_sent[acc_id] = time.monotonic()
+        sent_global += 1
+        accounts.record_send_ok(acc_id)
         odb.update_draft(did, {"status": odb.SENT, "sent_at": sent_at, "message_id": message_id,
                                "campaign_id": cid, "error": ""})
         update_lead_fields(d["lead_id"], {"email_sent": 1, "lead_status": "SENT", "email_status": "SENT",
@@ -760,7 +822,7 @@ def send_drafts(draft_ids, dry: bool, progress: Callable = _noop, log: Callable 
         odb.add_event(acc_id, "send", "ok", f"Accepted by server for {to}")
         out["results"].append({"draft_id": did, "lead_id": d["lead_id"], "business": d["business_name"],
                                "email": to, "subject": subject, "body": body, "status": "SENT",
-                               "message_id": message_id})
+                               "message_id": message_id, "unsubscribe_url": unsub})
         log(f"Sent to {to}")
 
     progress(len(ids), len(ids), "Done")

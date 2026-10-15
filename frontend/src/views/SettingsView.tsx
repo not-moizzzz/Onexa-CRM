@@ -130,9 +130,17 @@ function GeneralSettings() {
             <Field label="Opt-out text" htmlFor="s-optout-text">
               <textarea id="s-optout-text" rows={2} className={inputCls} value={form.opt_out_text} onChange={(e) => set("opt_out_text", e.target.value)} />
             </Field>
+            <Field
+              label="Public URL for unsubscribe links"
+              htmlFor="s-unsub"
+              hint="The address this CRM is reachable at, e.g. https://crm.example.com. Used in the one-click unsubscribe link."
+            >
+              <input id="s-unsub" className={inputCls} value={form.unsubscribe_base_url} onChange={(e) => set("unsubscribe_base_url", e.target.value)} />
+            </Field>
             {!form.company_postal_address && <Alert tone="warning">No postal address set. US law (CAN-SPAM) expects one in commercial email.</Alert>}
             <p className="text-xs text-slate-500">
-              Every email also gets a <code>List-Unsubscribe</code> header. When someone replies “unsubscribe”, add them to the Do-not-email list.
+              Every email gets a <code>List-Unsubscribe</code> header and a one-click unsubscribe link (RFC 8058). Clicking it adds the address to the
+              Do-not-email list automatically. When someone replies “unsubscribe”, add them there too.
             </p>
           </div>
         </Card>
@@ -174,6 +182,17 @@ function GeneralSettings() {
             <Field label="Max emails per run" htmlFor="s-max" hint="1–10.">
               <input id="s-max" type="number" min={1} max={10} className={inputCls} value={form.max_emails_per_run} onChange={(e) => set("max_emails_per_run", Number(e.target.value))} />
             </Field>
+            <div className="grid grid-cols-2 gap-3">
+              <Field label="Global daily limit" htmlFor="s-glimit" hint="0 = off. Hard cap on real sends per day across every account.">
+                <input id="s-glimit" type="number" min={0} max={10000} className={inputCls} value={form.global_daily_limit} onChange={(e) => set("global_daily_limit", Number(e.target.value))} />
+              </Field>
+              <Field label="Per-campaign daily limit" htmlFor="s-climit" hint="0 = off. Hard cap on real sends per day for one campaign.">
+                <input id="s-climit" type="number" min={0} max={10000} className={inputCls} value={form.campaign_daily_limit} onChange={(e) => set("campaign_daily_limit", Number(e.target.value))} />
+              </Field>
+            </div>
+            <p className="text-xs text-slate-500">
+              These are safety stops on top of each account’s own daily limit. When a limit is reached, remaining emails are skipped (never sent from another account).
+            </p>
             <Toggle
               id="s-block"
               checked={form.block_previously_contacted}
@@ -310,6 +329,8 @@ function AccountCard({
   const [testTo, setTestTo] = useState(authorized[0] || "");
   const [events, setEvents] = useState<SenderAccount["events"] | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [clearOpen, setClearOpen] = useState(false);
+  const [clearReason, setClearReason] = useState("");
 
   const act = async (label: string, fn: () => Promise<unknown>, ok?: (r: unknown) => { tone: "success" | "error" | "info"; text: string }) => {
     setBusy(label);
@@ -401,7 +422,7 @@ function AccountCard({
             {a.is_active ? "Turn off" : "Turn on"}
           </Button>
           {a.cooldown_until && (
-            <Button variant="secondary" loading={busy === "cd"} onClick={() => act("cd", () => api.clearCooldown(a.id))}>
+            <Button variant="secondary" loading={busy === "cd"} onClick={() => setClearOpen(true)}>
               Clear pause
             </Button>
           )}
@@ -487,6 +508,57 @@ function AccountCard({
           </div>
         )}
       </div>
+
+      <Modal
+        open={clearOpen}
+        title="Clear this pause"
+        onClose={() => setClearOpen(false)}
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setClearOpen(false)}>
+              Cancel
+            </Button>
+            <Button
+              loading={busy === "cd"}
+              onClick={async () => {
+                setBusy("cd");
+                setMsg(null);
+                try {
+                  await api.clearCooldown(a.id, clearReason.trim());
+                  setMsg({ tone: "success", text: "Pause cleared." });
+                  setClearOpen(false);
+                  setClearReason("");
+                  onChanged();
+                } catch (e) {
+                  setMsg({ tone: "error", text: errMsg(e) });
+                } finally {
+                  setBusy(null);
+                }
+              }}
+            >
+              Clear pause
+            </Button>
+          </>
+        }
+      >
+        <div className="space-y-3">
+          {a.pause_kind === "auth" && (
+            <Alert tone="warning">
+              This account is paused because SMTP login failed. Fix the credentials and run a successful “Test connection” first — the pause cannot be
+              cleared until then.
+            </Alert>
+          )}
+          <Field label="Why are you clearing this pause?" htmlFor="cd-reason" hint="Recorded in the account history.">
+            <input
+              id="cd-reason"
+              className={inputCls}
+              value={clearReason}
+              onChange={(e) => setClearReason(e.target.value)}
+              placeholder="e.g. provider limit lifted"
+            />
+          </Field>
+        </div>
+      </Modal>
     </Card>
   );
 }
@@ -519,6 +591,12 @@ function DnsResult({ dns }: { dns: DnsCheck }) {
       {row("SPF", dns.spf)}
       {row("DKIM", dns.dkim)}
       {row("DMARC", dns.dmarc)}
+      {dns.tls && (
+        <div className="flex items-start gap-2">
+          <span className="w-14 shrink-0 font-medium">TLS</span>
+          <span className={dns.tls.used ? "text-emerald-700" : "text-rose-700"}>{dns.tls.note}</span>
+        </div>
+      )}
       <ul className="mt-1 list-disc space-y-1 pl-4 text-slate-500">
         {dns.notes.map((n) => (
           <li key={n}>{n}</li>

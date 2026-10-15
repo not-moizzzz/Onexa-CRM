@@ -23,8 +23,10 @@ build/
 *.sqlite
 *.sqlite3
 
-# Generated exports
-backend/exports/*
+# Generated exports (keep the exporter source module)
+backend/exports/*.xlsx
+backend/exports/*.csv
+backend/exports/*.xls
 !backend/exports/.gitkeep
 
 # Local operating system files

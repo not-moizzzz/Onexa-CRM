@@ -220,6 +220,11 @@ export interface CampaignSummary {
   source: "email_log" | "leads" | "campaigns";
   /** Number of drafts per status in this campaign. */
   drafts: Partial<Record<DraftStatus, number>>;
+  /** Safety stop: no draft in a paused campaign is sent until it is resumed. */
+  paused?: boolean;
+  pause_reason?: string;
+  paused_at?: string | null;
+  paused_by_failures?: boolean;
 }
 
 export interface History {
@@ -326,6 +331,7 @@ export interface DraftPreview {
   subject: string;
   body: string;
   list_unsubscribe: string;
+  unsubscribe_url?: string;
 }
 
 export interface GenerateResult {
@@ -395,6 +401,10 @@ export interface SenderAccount {
   last_test_ok: boolean | null;
   last_test_error: string;
   cooldown_until: string | null;
+  /** Why the account is paused: "" | "auth" | "quota" | "backoff". */
+  pause_kind?: "" | "auth" | "quota" | "backoff";
+  /** Consecutive connection/temporary failures (drives the backoff). */
+  consecutive_failures?: number;
   last_send_at: string | null;
   status: "ready" | "untested" | "error" | "cooldown" | "limit_reached" | "inactive";
   blocked_reason: string | null;
@@ -418,7 +428,26 @@ export interface DnsCheck {
   spf: { found: boolean; record: string } | null;
   dmarc: { found: boolean; record: string } | null;
   dkim: { found: boolean; selector: string; record: string } | null;
+  tls: { mode: string; used: boolean; note: string } | null;
   notes: string[];
+}
+
+export interface DeliverabilityStats {
+  sent: number;
+  dry_run: number;
+  failed: number;
+  attempted: number;
+  sent_today: number;
+  failed_today: number;
+  permanent_bounces: number;
+  permanent_bounces_today: number;
+  unsubscribes: number;
+  suppressed_addresses: number;
+  paused_accounts: number;
+  paused_campaigns: number;
+  provider_errors: number;
+  bounce_rate: number;
+  thresholds: { spam_rate_warning: number; spam_rate_critical: number; note: string };
 }
 
 export interface AppSettings {
@@ -435,6 +464,12 @@ export interface AppSettings {
   ai_max_words: number;
   default_dry_run: boolean;
   max_emails_per_run: number;
+  /** 0 = off. Hard cap on real sends per day across every account. */
+  global_daily_limit: number;
+  /** 0 = off. Hard cap on real sends per day for a single campaign. */
+  campaign_daily_limit: number;
+  /** Public base URL used in one-click unsubscribe links. */
+  unsubscribe_base_url: string;
   block_previously_contacted: boolean;
   auto_approve_drafts: boolean;
   warmup_test_recipients: string[];

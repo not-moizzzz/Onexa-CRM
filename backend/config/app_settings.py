@@ -95,6 +95,12 @@ SCHEMA = {
     "default_dry_run": (None, _bool),
     "max_emails_per_run": (None, _int(1, 10)),
     "block_previously_contacted": (True, _bool),
+    # Safety limits shared across accounts / per campaign (0 = limit off).
+    "global_daily_limit": (0, _int(0, 10000)),
+    "campaign_daily_limit": (0, _int(0, 10000)),
+    # Public base URL used in one-click unsubscribe links, e.g.
+    # https://crm.example.com (empty = http://127.0.0.1:8000).
+    "unsubscribe_base_url": ("http://127.0.0.1:8000", _str(300)),
     # Drafts that pass every check are created ready to send; you still
     # confirm each send. Off = every draft needs its own Approve click.
     "auto_approve_drafts": (True, _bool),
@@ -144,7 +150,18 @@ def identity():
     }
 
 
-def compliance_footer():
+def unsubscribe_url(email):
+    """One-click unsubscribe link for a recipient (stable per address)."""
+    from database import outreach_db
+
+    token = outreach_db.get_or_create_token(email)
+    if not token:
+        return ""
+    base = str(get_all()["unsubscribe_base_url"] or "http://127.0.0.1:8000").rstrip("/")
+    return f"{base}/api/unsubscribe/{token}"
+
+
+def compliance_footer(unsubscribe_url=""):
     """Opt-out line + postal address appended to every real email."""
     s = get_all()
     parts = []
@@ -152,4 +169,6 @@ def compliance_footer():
         parts.append(s["company_postal_address"])
     if s["include_opt_out_line"] and s["opt_out_text"]:
         parts.append(s["opt_out_text"])
+    if unsubscribe_url:
+        parts.append(f"One-click unsubscribe: {unsubscribe_url}")
     return ("\n\n--\n" + "\n".join(parts)) if parts else ""

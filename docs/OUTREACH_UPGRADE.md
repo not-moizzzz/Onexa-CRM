@@ -188,3 +188,50 @@ verified for content; the quality of real AI wording must be checked on a few re
   same moment could overwrite the same lead's analysis.
 * Redirects from a public site to a private address are not re-checked (the app is local-only).
 * `backend/.venv` in the upload is empty — create it with the README steps.
+
+## 8. Email safety, spam prevention & deliverability (October 2026)
+
+A second pass hardened the sending path. Nothing about the review workflow changed; these are safety
+stops around it.
+
+**Recipient suppression.** A permanent recipient rejection (SMTP 5xx on `RCPT`, e.g. "no such user") is
+never retried: the address is added to the central do-not-email list and the lead's `email_status` is set
+to `BOUNCED` (the AI qualification decision is left untouched). A campaign that produces
+`CAMPAIGN_BOUNCE_PAUSE_THRESHOLD` (3) permanent bounces in one day is paused automatically.
+
+**One-click unsubscribe (RFC 8058).** Every real email now carries a `List-Unsubscribe` header with both a
+`mailto:` and an `https://…/api/unsubscribe/<token>` URL, plus `List-Unsubscribe-Post: List-Unsubscribe=One-Click`.
+`GET /api/unsubscribe/<token>` shows a human page and performs the opt-out; `POST` is the one-click target
+used by mailbox providers. Both add the address to the do-not-email list and cancel any open draft to it.
+Tokens are stable per address (`unsubscribe_tokens` table). The public base URL is the
+`unsubscribe_base_url` setting (default `http://127.0.0.1:8000`).
+
+**Sending limits.** Two new settings, both `0 = off`: `global_daily_limit` (all accounts) and
+`campaign_daily_limit` (one campaign). When a limit is reached the remaining drafts are skipped — never
+sent from another account. Each account keeps its own daily limit, warm-up and minimum delay.
+
+**Campaign pause / resume.** `POST /api/campaigns/{id}/pause` and `/resume`. A paused campaign sends
+nothing until resumed; the reason is shown in Campaigns and Campaign History.
+
+**Account backoff & pauses.** Repeated connection/temporary failures now escalate a per-account backoff
+(15 min, 30 min, 1 h … capped at 24 h) tracked by `consecutive_failures`. An authentication failure pauses
+the account until a successful connection test; a provider quota pauses it for 24 h. Clearing a pause
+records a reason, and an auth pause cannot be cleared until the login is re-tested. Passwords are redacted
+from every stored error message.
+
+**Deliverability view.** `GET /api/deliverability` (shown on Campaign History) reports accepted sends,
+failures, permanent bounces, unsubscribes, suppressed addresses and paused accounts/campaigns for today,
+with the provider spam-rate thresholds as guidance. SMTP cannot see spam complaints, so none are invented.
+
+**Files:** `backend/mailer/smtp_sender.py` (headers, error classification, redaction),
+`backend/mailer/accounts.py` (backoff, pause kinds, clear-cooldown gate, TLS in `dns_check`),
+`backend/database/outreach_db.py` (`unsubscribe_tokens`, campaign pause columns, deliverability aggregates),
+`backend/config/app_settings.py` (limits, unsubscribe URL, footer), `backend/outreach.py` (limits,
+suppression, unsubscribe, `record_send_ok`), `backend/api/outreach_routes.py` (unsubscribe, deliverability,
+pause/resume, clear-cooldown reason), and the matching frontend types, API client, Settings, Campaigns and
+History views.
+
+**Tests:** `T12EmailSafety` (8 cases) covers the malformed-address block, one-click unsubscribe, permanent
+bounce suppression, the global and per-campaign limits, campaign pause/resume, automatic pause after
+repeated bounces, the deliverability view and the backoff/auth-gate. Full suite: **70 tests, all pass**.
+

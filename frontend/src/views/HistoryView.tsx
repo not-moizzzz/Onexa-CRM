@@ -6,7 +6,7 @@ import { DataTable } from "@/components/DataTable";
 import { Badge, Button, Card, Modal, PageHeader } from "@/components/ui";
 import { useAppState } from "@/lib/app-state";
 import { api, ApiError } from "@/lib/api";
-import type { CampaignSummary, EmailLogRow, History } from "@/lib/types";
+import type { CampaignSummary, DeliverabilityStats, EmailLogRow, History } from "@/lib/types";
 import { formatDate } from "@/lib/format";
 
 const KIND_LABELS: Record<string, string> = {
@@ -22,6 +22,7 @@ function n(c: CampaignSummary, ...statuses: string[]) {
 export default function HistoryView() {
   const { dataVersion } = useAppState();
   const [data, setData] = useState<History | null>(null);
+  const [deliv, setDeliv] = useState<DeliverabilityStats | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [campaign, setCampaign] = useState<string>("");
@@ -30,7 +31,9 @@ export default function HistoryView() {
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      setData(await api.history());
+      const [h, d] = await Promise.all([api.history(), api.deliverability()]);
+      setData(h);
+      setDeliv(d);
       setError(null);
     } catch (e) {
       setError(e instanceof ApiError ? e.message : String(e));
@@ -79,6 +82,16 @@ export default function HistoryView() {
             { key: "attention", header: "Needs attention", value: (c) => n(c, "AWAITING_REVIEW", "DRAFT"), render: (c) => n(c, "AWAITING_REVIEW", "DRAFT") || "—" },
             { key: "sent", header: "Sent", render: (c) => (c.sent ? <Badge value={`${c.sent} Sent`} /> : "—") },
             { key: "failed", header: "Failed", render: (c) => (c.failed ? <Badge value={`FAILED ${c.failed}`} /> : "—") },
+            {
+              key: "paused",
+              header: "Safety",
+              render: (c) =>
+                c.paused ? (
+                  <Badge value="PAUSED" title={c.pause_reason || "Paused"} />
+                ) : (
+                  <span className="text-slate-400">—</span>
+                ),
+            },
             { key: "dry_run", header: "Dry runs", render: (c) => c.dry_run || "—" },
           ]}
           rows={data?.campaigns || []}
@@ -90,6 +103,8 @@ export default function HistoryView() {
           searchable={false}
         />
       </Card>
+
+      {deliv && <DeliverabilityCard d={deliv} />}
 
       <Card
         className="mt-6"
@@ -136,5 +151,34 @@ export default function HistoryView() {
         <pre className="max-h-[55vh] overflow-auto whitespace-pre-wrap font-sans">{openRow?.body || openRow?.error}</pre>
       </Modal>
     </>
+  );
+}
+
+function DeliverabilityCard({ d }: { d: DeliverabilityStats }) {
+  const stat = (label: string, value: string | number, hint?: string) => (
+    <div className="rounded-lg border border-slate-200 px-3 py-2">
+      <p className="text-[11px] font-medium uppercase tracking-wide text-slate-500">{label}</p>
+      <p className="mt-0.5 font-semibold text-slate-800">{value}</p>
+      {hint && <p className="text-[11px] text-slate-500">{hint}</p>}
+    </div>
+  );
+  return (
+    <Card
+      className="mt-6"
+      title="Deliverability"
+      description="What the mail server actually accepted today, and the safety signals around it. SMTP cannot see spam complaints, so none are invented here."
+    >
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
+        {stat("Sent today", d.sent_today)}
+        {stat("Failed today", d.failed_today)}
+        {stat("Permanent bounces", d.permanent_bounces_today, `${d.permanent_bounces} all time`)}
+        {stat("Bounce rate", `${d.bounce_rate}%`, "of accepted sends")}
+        {stat("Unsubscribes", d.unsubscribes)}
+        {stat("Suppressed addresses", d.suppressed_addresses)}
+        {stat("Paused accounts", d.paused_accounts)}
+        {stat("Paused campaigns", d.paused_campaigns)}
+      </div>
+      <p className="mt-3 text-xs text-slate-500">{d.thresholds.note}</p>
+    </Card>
   );
 }

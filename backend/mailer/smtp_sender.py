@@ -65,7 +65,8 @@ class SMTPMailer:
             except smtplib.SMTPException:
                 pass
 
-    def send(self, to_email, subject, body, sender_name=None, unsubscribe_mailto=None):
+    def send(self, to_email, subject, body, sender_name=None, unsubscribe_mailto=None,
+             unsubscribe_url=None):
         a = self.account
         from_email = a.get("from_email") or a["username"]
         m = EmailMessage()
@@ -74,8 +75,16 @@ class SMTPMailer:
         m["Subject"] = subject
         domain = from_email.split("@", 1)[1] if "@" in from_email else None
         m["Message-ID"] = make_msgid(domain=domain)
+        targets = []
+        if unsubscribe_url:
+            targets.append(f"<{unsubscribe_url}>")
         if unsubscribe_mailto:
-            m["List-Unsubscribe"] = f"<mailto:{unsubscribe_mailto}?subject=unsubscribe>"
+            targets.append(f"<mailto:{unsubscribe_mailto}?subject=unsubscribe>")
+        if targets:
+            m["List-Unsubscribe"] = ", ".join(targets)
+            if unsubscribe_url:
+                # RFC 8058 one-click unsubscribe (Gmail, Outlook...).
+                m["List-Unsubscribe-Post"] = "List-Unsubscribe=One-Click"
         m.set_content(body)
 
         with self._connect() as s:
@@ -86,12 +95,47 @@ class SMTPMailer:
         return m["Message-ID"]
 
 
+def redact(text, *secrets_):
+    """Remove known secrets (passwords) from text before it is logged or shown."""
+    out = str(text or "")
+    for s in secrets_:
+        if s and str(s) in out:
+            out = out.replace(str(s), "***")
+    return out
+
+
+def _smtp_codes(exc):
+    """Every SMTP status code an exception carries."""
+    codes = []
+    code = getattr(exc, "smtp_code", None)
+    if isinstance(code, int):
+        codes.append(code)
+    errors = getattr(exc, "smtp_errors", None)
+    if isinstance(errors, dict):
+        for v in errors.values():
+            if isinstance(v, tuple) and isinstance(v[0], int):
+                codes.append(v[0])
+    return codes
+
+
+def is_permanent_recipient_error(exc):
+    """
+    True when the server permanently rejected the recipient address
+    (5xx on RCPT). Those addresses must never be retried.
+    """
+    if isinstance(exc, smtplib.SMTPRecipientsRefused):
+        return True
+    return any(c >= 500 for c in _smtp_codes(exc)) and isinstance(exc, smtplib.SMTPException)
+
+
 def classify_error(exc):
     """
     Turn an SMTP exception into (kind, user_message, cooldown_seconds).
 
     kind: auth | quota | temporary | recipient | connection | other
-    Secrets are never included in the message.
+    Secrets are never included in the message. Cooldowns here are the
+    fixed provider-driven ones; escalating backoff for repeated
+    connection/temporary failures is applied in mailer/accounts.py.
     """
     text = str(exc)
     code = getattr(exc, "smtp_code", None)
@@ -114,7 +158,7 @@ def classify_error(exc):
 
     if code in (421, 450, 451, 452) or isinstance(exc, smtplib.SMTPServerDisconnected):
         return "temporary", (f"Temporary server error ({code or 'disconnected'}). "
-                             "Sending from this account is paused for 1 hour."), 3600
+                             "Sending from this account pauses with a backoff."), 0
 
     # smtplib.SMTPException subclasses OSError, so check it isn't one first.
     if isinstance(exc, smtplib.SMTPConnectError) or (

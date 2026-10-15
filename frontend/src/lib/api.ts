@@ -2,6 +2,8 @@
 
 import type {
   AppSettings,
+  CampaignSummary,
+  DeliverabilityStats,
   DnsCheck,
   Draft,
   DraftPreview,
@@ -207,7 +209,8 @@ export const api = {
   updateAccount: (id: number, body: AccountInput) => patch<SenderAccount>(`/api/sender-accounts/${id}`, body),
   deleteAccount: (id: number) => del<{ ok: boolean }>(`/api/sender-accounts/${id}`),
   defaultAccount: (id: number) => post<SenderAccount>(`/api/sender-accounts/${id}/default`, {}),
-  clearCooldown: (id: number) => post<SenderAccount>(`/api/sender-accounts/${id}/clear-cooldown`, {}),
+  clearCooldown: (id: number, reason = "") =>
+    post<SenderAccount>(`/api/sender-accounts/${id}/clear-cooldown`, { reason }),
   testAccount: (id: number) =>
     post<{ ok: boolean; message: string; account: SenderAccount }>(`/api/sender-accounts/${id}/test`, {}),
   testEmail: (id: number, to: string) =>
@@ -215,6 +218,11 @@ export const api = {
   dnsCheck: (id: number) => get<DnsCheck>(`/api/sender-accounts/${id}/dns`),
 
   history: () => get<History>("/api/campaigns/history"),
+  deliverability: () => get<DeliverabilityStats>("/api/deliverability"),
+  pauseCampaign: (cid: string, reason = "") =>
+    post<CampaignSummary>(`/api/campaigns/${encodeURIComponent(cid)}/pause`, { reason }),
+  resumeCampaign: (cid: string) =>
+    post<CampaignSummary>(`/api/campaigns/${encodeURIComponent(cid)}/resume`, {}),
 
   // --- Website-Based Smart Outreach / Manual Email Generator ---
   emailOptions: () => get<EmailOptions>("/api/email-options"),

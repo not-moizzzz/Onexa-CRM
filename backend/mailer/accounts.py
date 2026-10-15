@@ -19,7 +19,7 @@ import requests
 
 from config.settings import settings
 from database import outreach_db as odb
-from mailer.smtp_sender import SMTPMailer, classify_error, env_account
+from mailer.smtp_sender import SMTPMailer, classify_error, env_account, redact
 from utils.helpers import now_iso
 from utils.secret_box import SecretError, decrypt, encrypt
 
@@ -166,7 +166,17 @@ def blocked_reason(row):
         return "No password saved for this account."
     cd = row.get("cooldown_until")
     if cd and cd > now_iso():
-        return f"Paused until {cd} (provider limit or temporary error)."
+        kind = row.get("pause_kind") or ""
+        base = f"Paused until {cd} (provider limit or temporary error)."
+        if kind == "auth":
+            return (f"Paused until {cd}: SMTP login failed. Fix the credentials (for Gmail: App "
+                    f"Password), run a successful connection test, then clear the pause.")
+        if kind == "quota":
+            base = f"Paused until {cd}: the provider reported a sending limit."
+        if kind == "backoff":
+            n = int(row.get("consecutive_failures") or 1)
+            base = f"Paused until {cd} after {n} consecutive connection/temporary failures (backoff)."
+        return base
     if sent_today(row) >= effective_daily_limit(row):
         return f"Daily limit reached ({effective_daily_limit(row)} today)."
     return None
@@ -220,6 +230,8 @@ def public(row, with_events=False):
         "last_test_ok": None if row.get("last_test_ok") is None else bool(row.get("last_test_ok")),
         "last_test_error": row.get("last_test_error") or "",
         "cooldown_until": row.get("cooldown_until"),
+        "pause_kind": row.get("pause_kind") or "",
+        "consecutive_failures": int(row.get("consecutive_failures") or 0),
         "last_send_at": odb.last_send_at(row["id"], include_legacy=row.get("source") == "env"),
         "status": status,
         "blocked_reason": reason,
@@ -411,9 +423,28 @@ def delete_account(account_id):
             odb.update_account_row(nxt, {"is_default": 1})
 
 
-def clear_cooldown(account_id):
-    odb.update_account_row(account_id, {"cooldown_until": None})
-    odb.add_event(account_id, "config", "ok", "Pause cleared by user.")
+def clear_cooldown(account_id, reason=""):
+    """
+    Lift a safety pause. The reason is recorded in the account's event
+    history. An authentication pause can only be cleared after a
+    successful connection test (the underlying issue must be resolved).
+    """
+    row = odb.account_row(account_id)
+    if not row:
+        raise AccountError("Sending account not found.")
+    if row.get("pause_kind") == "auth":
+        tested_ok = row.get("last_test_ok") and row.get("last_test_at") and row.get("paused_at") \
+            and row["last_test_at"] >= row["paused_at"]
+        if not tested_ok:
+            raise AccountError(
+                "This account is paused because SMTP login failed. Fix the credentials, run a "
+                "successful 'Test connection', then clear the pause."
+            )
+    text = str(reason or "").strip()[:300]
+    odb.update_account_row(account_id, {"cooldown_until": None, "pause_kind": None, "paused_at": None,
+                                        "consecutive_failures": 0})
+    odb.add_event(account_id, "config", "ok",
+                  "Pause cleared by user" + (f": {text}" if text else " (no reason given)."))
     return get_account(account_id)
 
 
@@ -421,14 +452,56 @@ def clear_cooldown(account_id):
 # Test / errors
 # ------------------------------------------------------------
 
-def record_send_error(account_id, exc):
-    """Log an SMTP error and pause the account when the provider asks for it."""
+# Backoff schedule for repeated connection / temporary provider failures.
+_BACKOFF_BASE_SECONDS = 15 * 60   # first failure pauses 15 minutes
+_BACKOFF_MAX_SECONDS = 24 * 3600  # never longer than a day
+
+
+def record_send_error(account_id, exc, password=None):
+    """
+    Log an SMTP error and pause the account when needed.
+
+    * auth            -> paused until a successful connection test + clear
+    * quota           -> paused 24 h (provider sending limit)
+    * temporary / connection -> escalating backoff (15m, 30m, 1h, ... up to 24h)
+    * recipient       -> no account pause; the address is handled by the caller
+    """
     kind, message, cooldown = classify_error(exc)
+    message = redact(message, password)
+    row = odb.account_row(account_id) or {}
+    failures = int(row.get("consecutive_failures") or 0)
+    # Only account-level problems count towards the backoff; a bad
+    # recipient address says nothing about this sending account.
+    if kind in ("auth", "quota", "temporary", "connection"):
+        failures += 1
+    fields = {"consecutive_failures": failures}
+    pause_kind = None
+
+    if kind == "auth":
+        pause_kind = "auth"
+        cooldown = 24 * 3600
+    elif kind == "quota":
+        pause_kind = "quota"
+        cooldown = cooldown or 24 * 3600
+    elif kind in ("temporary", "connection"):
+        pause_kind = "backoff"
+        cooldown = min(_BACKOFF_BASE_SECONDS * (2 ** (failures - 1)), _BACKOFF_MAX_SECONDS)
+        message = (f"{message} Paused for {cooldown // 60} minute(s) "
+                   f"(failure #{failures}; retry {(_utcnow() + timedelta(seconds=cooldown)).isoformat(timespec='seconds')}).")
+    else:
+        cooldown = cooldown or 0
+
     odb.add_event(account_id, "send", "error", message)
-    if cooldown:
+    if pause_kind and cooldown:
         until = (_utcnow() + timedelta(seconds=cooldown)).isoformat(timespec="seconds")
-        odb.update_account_row(account_id, {"cooldown_until": until})
+        fields.update(cooldown_until=until, pause_kind=pause_kind, paused_at=now_iso())
+    odb.update_account_row(account_id, fields)
     return kind, message, cooldown
+
+
+def record_send_ok(account_id):
+    """A message was accepted: clear the consecutive-failure counter."""
+    odb.update_account_row(account_id, {"consecutive_failures": 0})
 
 
 def test_connection(account_id, mailer_factory=None):
@@ -493,7 +566,15 @@ def dns_check(account_id):
     email = acc["from_email"]
     domain = email.split("@", 1)[1].lower() if "@" in email else ""
     out = {"domain": domain, "checked_at": now_iso(), "free_provider": domain in FREE_MAIL_DOMAINS,
-           "spf": None, "dmarc": None, "dkim": None, "notes": []}
+           "spf": None, "dmarc": None, "dkim": None, "tls": None, "notes": []}
+    # TLS in use for the SMTP connection itself (not a DNS record).
+    out["tls"] = {
+        "mode": acc.get("security") or "starttls",
+        "used": (acc.get("security") or "starttls") != "none",
+        "note": ("Connection is encrypted (SSL/TLS)."
+                 if (acc.get("security") or "starttls") != "none" else
+                 "WARNING: this account sends without transport encryption; use starttls or ssl."),
+    }
     if not domain:
         out["notes"].append("The account has no valid From address.")
         return out

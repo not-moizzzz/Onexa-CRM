@@ -456,7 +456,10 @@ class T06Send(unittest.TestCase):
         data = SMTP.messages[0]["data"]
         self.assertIn("From: Test Sender <sender@cubix.test>", data)
         self.assertIn("Message-ID:", data)
-        self.assertIn("List-Unsubscribe: <mailto:sender@cubix.test?subject=unsubscribe>", data)
+        self.assertIn("List-Unsubscribe:", data)
+        self.assertIn("<mailto:sender@cubix.test?subject=unsubscribe>", data)
+        self.assertIn("List-Unsubscribe-Post: List-Unsubscribe=One-Click", data)
+        self.assertIn("/api/unsubscribe/", data)
         self.assertIn("Subject: Edited subject", "\n".join(m["data"] for m in SMTP.messages))
 
         _, d, _ = call("GET", f"/api/drafts/{acme['id']}")
@@ -1212,3 +1215,231 @@ class T11Robustness(unittest.TestCase):
         site = {"reachable": True, "text_chars": 1000, "pages": [{"url": "u", "text": "x" * 1000}], "site_name": "X"}
         a = assess(Down(), site)
         self.assertEqual((a["decision"], a["decision_source"]), ("insufficient_information", "ai_unavailable"))
+
+
+# ======================================================================
+# Email safety, spam prevention and deliverability
+# ======================================================================
+
+def day_start():
+    from datetime import datetime, timezone
+
+    return datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0).isoformat(timespec="seconds")
+
+
+class T12EmailSafety(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        call("PUT", "/api/settings", {"auto_approve_drafts": True})
+
+    @classmethod
+    def tearDownClass(cls):
+        call("PUT", "/api/settings", {"auto_approve_drafts": True,
+                                      "global_daily_limit": 0, "campaign_daily_limit": 0})
+
+    def approved(self, email, **extra):
+        """A ready-to-send draft for a fresh address."""
+        s, r, _ = call("POST", "/api/manual-email/draft", {"email": email, **extra})
+        self.assertEqual(s, 200, r)
+        d = r["draft"]
+        if d["status"] != "APPROVED":
+            s, d, _ = call("POST", f"/api/drafts/{d['id']}/approve", {})
+            self.assertEqual(s, 200, d)
+        return d
+
+    def send(self, ids):
+        s, job, _ = call("POST", "/api/drafts/send",
+                         {"draft_ids": ids, "dry_run": False, "confirm_live_send": True})
+        self.assertEqual(s, 202, (s, job))
+        j = wait_job(job["id"])
+        self.assertEqual(j["status"], "succeeded", j.get("error"))
+        return j["result"]
+
+    def suppressed(self, email):
+        _, sup, _ = call("GET", "/api/suppression")
+        return email in [x["value"] for x in sup["items"]]
+
+    def test_01_malformed_recipient_is_a_blocking_problem(self):
+        import outreach
+
+        problems, _ = outreach.check({"recipient_email": "not-an-email", "subject": "s", "body": "b"})
+        self.assertTrue(any("valid recipient" in p for p in problems), problems)
+        problems, _ = outreach.check({"recipient_email": "a.name+tag@sub.company.test",
+                                      "subject": "s", "body": "b"})
+        self.assertFalse(any("valid recipient" in p for p in problems), problems)
+        # a syntactically broken address never even creates a draft
+        s, b, _ = call("POST", "/api/manual-email/draft", {"email": "plainaddress"})
+        self.assertEqual(s, 400, b)
+
+    def test_02_one_click_unsubscribe(self):
+        email = "oneclick-leave@optout.test"
+        d = self.approved(email)
+        _, pv, _ = call("GET", f"/api/drafts/{d['id']}/preview")
+        self.assertIn("/api/unsubscribe/", pv["unsubscribe_url"])
+        self.assertIn("/api/unsubscribe/", pv["list_unsubscribe"])
+        token = pv["unsubscribe_url"].rsplit("/", 1)[-1]
+        # the same address always gets the same link
+        _, pv2, _ = call("GET", f"/api/drafts/{d['id']}/preview")
+        self.assertEqual(pv["unsubscribe_url"], pv2["unsubscribe_url"])
+
+        # GET shows a page to a human and performs the opt-out
+        s, page, _ = call("GET", f"/api/unsubscribe/{token}")
+        self.assertEqual(s, 200)
+        self.assertIn(b"unsubscribed", bytes(page).lower())
+        # POST is the RFC 8058 one-click target and is idempotent
+        s, r, _ = call("POST", f"/api/unsubscribe/{token}")
+        self.assertEqual(s, 200, r)
+        self.assertEqual(r["email"], email)
+
+        self.assertTrue(self.suppressed(email))
+        _, d2, _ = call("GET", f"/api/drafts/{d['id']}")
+        self.assertEqual(d2["status"], "CANCELLED")  # no open draft left to send
+        # unknown links are refused
+        s, _, _ = call("GET", "/api/unsubscribe/nope-nope")
+        self.assertEqual(s, 404)
+        s, _, _ = call("POST", "/api/unsubscribe/nope-nope")
+        self.assertEqual(s, 404)
+        # a suppressed address cannot be drafted again
+        s, b, _ = call("POST", "/api/manual-email/draft", {"email": email})
+        self.assertEqual(s, 400, b)
+        self.assertIn("do-not-email", b["detail"])
+
+    def test_03_permanent_bounce_is_suppressed(self):
+        email = "bounce-hard@nowhere.test"
+        d = self.approved(email)
+        res = self.send([d["id"]])
+        self.assertEqual(res["summary"]["sent"], 0)
+        self.assertEqual(res["summary"]["failed"], 1)
+        _, d2, _ = call("GET", f"/api/drafts/{d['id']}")
+        self.assertEqual(d2["status"], "FAILED")
+        # a permanent rejection is never retried: suppressed + lead marked
+        self.assertTrue(self.suppressed(email))
+        lead = db.find_lead_by_email(email)
+        self.assertEqual(lead["email_status"], "BOUNCED")
+        self.assertEqual(int(lead["email_sent"] or 0), 0)
+        s, b, _ = call("POST", "/api/manual-email/draft", {"email": email})
+        self.assertEqual(s, 400, b)
+
+    def test_04_global_daily_limit(self):
+        from database import outreach_db as odb
+
+        call("PUT", "/api/settings", {"global_daily_limit": odb.sent_total_since(day_start()) + 1})
+        try:
+            a = self.approved("gcap-one@limit.test")
+            b = self.approved("gcap-two@limit.test")
+            res = self.send([a["id"], b["id"]])
+            self.assertEqual(res["summary"]["sent"], 1, res)
+            self.assertEqual(res["summary"]["skipped"], 1, res)
+            self.assertTrue(any("Global daily limit" in x["reason"] for x in res["skipped"]),
+                            res["skipped"])
+        finally:
+            call("PUT", "/api/settings", {"global_daily_limit": 0})
+
+    def test_05_campaign_daily_limit_and_pause_resume(self):
+        from database import outreach_db as odb
+
+        cur = odb.campaign_sent_since("MANUAL-EMAILS", day_start())
+        call("PUT", "/api/settings", {"campaign_daily_limit": cur + 1})
+        try:
+            a = self.approved("ccap-one@limit.test")
+            b = self.approved("ccap-two@limit.test")
+            res = self.send([a["id"], b["id"]])
+            self.assertEqual(res["summary"]["sent"], 1, res)
+            self.assertTrue(any("Campaign daily limit" in x["reason"] for x in res["skipped"]),
+                            res["skipped"])
+        finally:
+            call("PUT", "/api/settings", {"campaign_daily_limit": 0})
+
+        # a paused campaign blocks every draft in it until it is resumed
+        s, p, _ = call("POST", "/api/campaigns/MANUAL-EMAILS/pause", {"reason": "list needs review"})
+        self.assertEqual(s, 200, p)
+        self.assertTrue(p["paused"])
+        c = self.approved("cpause@blocked.test")
+        res = self.send([c["id"]])
+        self.assertEqual(res["summary"]["sent"], 0, res)
+        self.assertTrue(any("paused" in x["reason"] for x in res["skipped"]), res["skipped"])
+        s, p, _ = call("POST", "/api/campaigns/MANUAL-EMAILS/resume", {})
+        self.assertEqual(s, 200, p)
+        self.assertFalse(p["paused"])
+        res = self.send([c["id"]])
+        self.assertEqual(res["summary"]["sent"], 1, res)
+
+    def test_06_repeated_bounces_pause_the_campaign(self):
+        call("POST", "/api/campaigns/MANUAL-EMAILS/resume", {})
+        ids = [self.approved(f"cbounce{i}@bouncenow.test")["id"] for i in range(3)]
+        res = self.send(ids)
+        self.assertEqual(res["summary"]["sent"], 0, res)
+        self.assertGreaterEqual(res["summary"]["failed"], 1, res)
+        _, h, _ = call("GET", "/api/campaigns/history")
+        c = [x for x in h["campaigns"] if x["campaign_id"] == "MANUAL-EMAILS"][0]
+        self.assertTrue(c["paused"], c)
+        self.assertTrue(c["paused_by_failures"], c)
+        self.assertIn("bounce", c["pause_reason"].lower())
+        # drafts queued behind the pause are skipped, not sent
+        d = self.approved("afterbouncepause@blocked.test")
+        res = self.send([d["id"]])
+        self.assertEqual(res["summary"]["sent"], 0, res)
+        call("POST", "/api/campaigns/MANUAL-EMAILS/resume", {})
+
+    def test_07_deliverability_view(self):
+        s, dv, _ = call("GET", "/api/deliverability")
+        self.assertEqual(s, 200, dv)
+        for key in ("sent", "sent_today", "failed", "failed_today", "attempted",
+                    "permanent_bounces", "permanent_bounces_today", "unsubscribes",
+                    "suppressed_addresses", "paused_accounts", "paused_campaigns",
+                    "provider_errors", "bounce_rate", "thresholds"):
+            self.assertIn(key, dv)
+        self.assertGreater(dv["sent"], 0)
+        self.assertGreaterEqual(dv["permanent_bounces"], 3)  # test_03 + test_06 + earlier
+        self.assertGreaterEqual(dv["unsubscribes"], 1)       # test_02
+        self.assertGreaterEqual(dv["suppressed_addresses"], 1)
+        self.assertLess(dv["bounce_rate"], 100.0)
+        self.assertLess(dv["thresholds"]["spam_rate_warning"], dv["thresholds"]["spam_rate_critical"])
+
+    def test_08_backoff_escalation_and_auth_gate(self):
+        import smtplib
+        from mailer import accounts
+        from database import outreach_db as odb
+
+        _, accs, _ = call("GET", "/api/sender-accounts")
+        aid = [a for a in accs["accounts"] if a["source"] == "env"][0]["id"]
+        odb.update_account_row(aid, {"consecutive_failures": 0, "cooldown_until": None,
+                                     "pause_kind": None, "paused_at": None})
+
+        class TempErr(Exception):
+            smtp_code = 451
+            smtp_error = b"4.7.1 try again later"
+
+        # temporary failure -> escalating backoff, secrets redacted
+        kind, msg, cd = accounts.record_send_error(aid, TempErr(), password="secret-password")
+        self.assertEqual(kind, "temporary")
+        self.assertNotIn("secret-password", msg)
+        self.assertEqual(cd, 15 * 60)
+        _, a, _ = call("GET", f"/api/sender-accounts/{aid}")
+        self.assertEqual(a["consecutive_failures"], 1)
+        self.assertEqual(a["pause_kind"], "backoff")
+        self.assertEqual(a["status"], "cooldown")
+        self.assertIn("backoff", a.get("reason", "") or accounts.blocked_reason(odb.account_row(aid)))
+
+        _, msg2, cd2 = accounts.record_send_error(aid, TempErr(), password="secret-password")
+        self.assertEqual(cd2, cd * 2)  # 15 min -> 30 min
+        _, a2, _ = call("GET", f"/api/sender-accounts/{aid}")
+        self.assertEqual(a2["consecutive_failures"], 2)
+
+        # an auth failure pauses until a successful connection test
+        kind, _, _ = accounts.record_send_error(
+            aid, smtplib.SMTPAuthenticationError(535, b"5.7.8 not accepted"), password="secret-password")
+        self.assertEqual(kind, "auth")
+        s, b, _ = call("POST", f"/api/sender-accounts/{aid}/clear-cooldown", {"reason": "trying anyway"})
+        self.assertEqual(s, 400, b)  # refused: the login was never re-tested
+        # after a successful test the pause can be cleared, and the reason is kept
+        odb.update_account_row(aid, {"last_test_ok": 1, "last_test_at": odb.now_iso()})
+        s, a3, _ = call("POST", f"/api/sender-accounts/{aid}/clear-cooldown", {"reason": "credentials fixed"})
+        self.assertEqual(s, 200, a3)
+        self.assertFalse(a3["cooldown_until"])
+        self.assertEqual(a3["consecutive_failures"], 0)
+        _, a4, _ = call("GET", f"/api/sender-accounts/{aid}")
+        self.assertTrue(any("credentials fixed" in e["detail"] for e in a4["events"]), a4["events"])
+        odb.update_account_row(aid, {"consecutive_failures": 0, "cooldown_until": None,
+                                     "pause_kind": None, "paused_at": None})
+

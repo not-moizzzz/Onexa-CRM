@@ -81,6 +81,14 @@ def init_outreach():
                 created_at TEXT
             );
 
+            -- Stable per-recipient token used in one-click unsubscribe links
+            -- (List-Unsubscribe header and the email footer).
+            CREATE TABLE IF NOT EXISTS unsubscribe_tokens (
+                email TEXT PRIMARY KEY,
+                token TEXT UNIQUE,
+                created_at TEXT
+            );
+
             CREATE TABLE IF NOT EXISTS sender_accounts (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 label TEXT,
@@ -140,6 +148,19 @@ def init_outreach():
             CREATE INDEX IF NOT EXISTS ix_drafts_campaign ON email_drafts(campaign_id);
             """
         )
+        # Columns added by later versions; existing databases get them
+        # without any data being changed.
+        for table, cols in (
+            ("campaigns", (("paused", "INTEGER DEFAULT 0"), ("pause_reason", "TEXT"),
+                           ("paused_at", "TEXT"), ("paused_by_failures", "INTEGER DEFAULT 0"))),
+            ("sender_accounts", (("consecutive_failures", "INTEGER DEFAULT 0"),
+                                 ("pause_kind", "TEXT"), ("paused_at", "TEXT"))),
+        ):
+            existing = {r[1] for r in c.execute(f"PRAGMA table_info({table})")}
+            for col, typ in cols:
+                if col not in existing:
+                    c.execute(f"ALTER TABLE {table} ADD COLUMN {col} {typ}")
+
         # A send job that died mid-send leaves drafts in SENDING. We cannot
         # know whether the SMTP server accepted them, so never auto-retry.
         c.execute(
@@ -304,7 +325,9 @@ def campaign_overview():
         row = out.setdefault(c["id"], {"campaign_id": c["id"], "started_at": c["created_at"], "sent": 0,
                                        "dry_run": 0, "failed": 0, "total": 0, "source": "campaigns"})
         row.update(name=c["name"], kind=c["kind"], proposal_id=c["proposal_id"],
-                   proposal_category=c["proposal_category"], created_at=c["created_at"])
+                   proposal_category=c["proposal_category"], created_at=c["created_at"],
+                   paused=bool(c["paused"]), pause_reason=c["pause_reason"] or "",
+                   paused_at=c["paused_at"], paused_by_failures=bool(c["paused_by_failures"]))
         if c["created_at"] and (not row.get("started_at") or c["created_at"] < row["started_at"]):
             row["started_at"] = c["created_at"]
     counts = _rows(
@@ -320,6 +343,10 @@ def campaign_overview():
         row.setdefault("kind", "bulk")
         row.setdefault("proposal_category", "")
         row.setdefault("drafts", {})
+        row.setdefault("paused", False)
+        row.setdefault("pause_reason", "")
+        row.setdefault("paused_at", None)
+        row.setdefault("paused_by_failures", False)
     return sorted(out.values(), key=lambda x: str(x.get("started_at") or ""), reverse=True)
 
 
@@ -404,6 +431,76 @@ def is_suppressed(email):
         (e, "@" + e.split("@", 1)[1]),
     )
     return r[0] if r else None
+
+
+# ============================================================
+# UNSUBSCRIBE TOKENS (one-click unsubscribe links)
+# ============================================================
+
+def get_or_create_token(email):
+    """Stable unsubscribe token for an address (same link every time)."""
+    import secrets
+
+    e = str(email or "").strip().lower()
+    if "@" not in e:
+        return None
+    r = _rows("SELECT token FROM unsubscribe_tokens WHERE email = ?", (e,))
+    if r:
+        return r[0]["token"]
+    token = secrets.token_urlsafe(16)
+    _exec(
+        "INSERT OR IGNORE INTO unsubscribe_tokens (email, token, created_at) VALUES (?,?,?)",
+        (e, token, now_iso()),
+    )
+    r = _rows("SELECT token FROM unsubscribe_tokens WHERE email = ?", (e,))
+    return r[0]["token"] if r else token
+
+
+def token_email(token):
+    """The address a one-click unsubscribe token belongs to, or None."""
+    t = str(token or "").strip()
+    if not t:
+        return None
+    r = _rows("SELECT email FROM unsubscribe_tokens WHERE token = ?", (t,))
+    return r[0]["email"] if r else None
+
+
+# ============================================================
+# CAMPAIGN PAUSE (safety stop per campaign)
+# ============================================================
+
+def pause_campaign(cid, reason="", by_failures=False):
+    _exec(
+        "UPDATE campaigns SET paused = 1, pause_reason = ?, paused_at = ?, paused_by_failures = ? WHERE id = ?",
+        (str(reason or "")[:300], now_iso(), 1 if by_failures else 0, str(cid)),
+    )
+    return get_campaign(cid)
+
+
+def resume_campaign(cid):
+    _exec(
+        "UPDATE campaigns SET paused = 0, pause_reason = NULL, paused_at = NULL, paused_by_failures = 0 WHERE id = ?",
+        (str(cid),),
+    )
+    return get_campaign(cid)
+
+
+def campaign_pause_reason(cid):
+    """Why this campaign is paused, or None when it is not paused."""
+    c = get_campaign(cid)
+    if not c or not c.get("paused"):
+        return None
+    return c.get("pause_reason") or "Campaign is paused."
+
+
+def count_permanent_bounces(cid, since_iso):
+    """Permanent recipient rejections in this campaign since a timestamp."""
+    r = _rows(
+        "SELECT COUNT(*) AS n FROM sender_events WHERE kind = 'bounce' AND status = 'permanent' "
+        "AND created_at >= ? AND detail LIKE ?",
+        (since_iso, f"%campaign {cid}:%"),
+    )
+    return int(r[0]["n"])
 
 
 # ============================================================
@@ -517,3 +614,82 @@ def last_send_at(account_id, include_legacy=False):
         (int(account_id),),
     )
     return r[0]["t"] if r else None
+
+
+# ============================================================
+# LIMITS & DELIVERABILITY AGGREGATES
+# ============================================================
+
+def sent_total_since(since_iso):
+    """Real messages accepted by any account since a timestamp."""
+    r = _rows("SELECT COUNT(*) AS n FROM email_log WHERE status = 'SENT' AND created_at >= ?", (since_iso,))
+    return int(r[0]["n"])
+
+
+def campaign_sent_since(cid, since_iso):
+    r = _rows(
+        "SELECT COUNT(*) AS n FROM email_log WHERE status = 'SENT' AND campaign_id = ? AND created_at >= ?",
+        (str(cid), since_iso),
+    )
+    return int(r[0]["n"])
+
+
+def deliverability_stats(day_start_iso):
+    """
+    Counts behind the Deliverability view: attempts, accepted, failures,
+    bounces, unsubscribes, suppressed, pauses. "Spam complaints" is only
+    reported when a signal exists (SMTP cannot see them).
+    """
+    log = _rows(
+        """
+        SELECT
+            SUM(CASE WHEN status = 'SENT' THEN 1 ELSE 0 END) AS sent,
+            SUM(CASE WHEN status = 'DRY RUN' THEN 1 ELSE 0 END) AS dry_run,
+            SUM(CASE WHEN status LIKE 'FAILED%' THEN 1 ELSE 0 END) AS failed,
+            COUNT(*) AS total
+        FROM email_log WHERE COALESCE(dry_run, 0) = 0
+        """
+    )[0]
+    today = _rows(
+        """
+        SELECT
+            SUM(CASE WHEN status = 'SENT' THEN 1 ELSE 0 END) AS sent,
+            SUM(CASE WHEN status LIKE 'FAILED%' THEN 1 ELSE 0 END) AS failed
+        FROM email_log WHERE COALESCE(dry_run, 0) = 0 AND created_at >= ?
+        """,
+        (day_start_iso,),
+    )[0]
+    bounces = _rows(
+        "SELECT COUNT(*) AS n FROM sender_events WHERE kind = 'bounce' AND status = 'permanent'"
+    )[0]
+    bounces_today = _rows(
+        "SELECT COUNT(*) AS n FROM sender_events WHERE kind = 'bounce' AND status = 'permanent' AND created_at >= ?",
+        (day_start_iso,),
+    )[0]
+    unsub = _rows(
+        "SELECT COUNT(*) AS n FROM suppression WHERE lower(reason) LIKE 'unsubscribed%'"
+    )[0]
+    suppressed = _rows("SELECT COUNT(*) AS n FROM suppression")[0]
+    pauses = _rows(
+        "SELECT COUNT(*) AS n FROM sender_accounts WHERE cooldown_until IS NOT NULL AND cooldown_until > ?",
+        (now_iso(),),
+    )[0]
+    campaign_pauses = _rows("SELECT COUNT(*) AS n FROM campaigns WHERE paused = 1")[0]
+    provider_errors = _rows(
+        "SELECT COUNT(*) AS n FROM sender_events WHERE kind = 'send' AND status = 'error'"
+    )[0]
+    return {
+        "sent": int(log["sent"] or 0),
+        "dry_run": int(log["dry_run"] or 0),
+        "failed": int(log["failed"] or 0),
+        "attempted": int(log["total"] or 0),
+        "sent_today": int(today["sent"] or 0),
+        "failed_today": int(today["failed"] or 0),
+        "permanent_bounces": int(bounces["n"] or 0),
+        "permanent_bounces_today": int(bounces_today["n"] or 0),
+        "unsubscribes": int(unsub["n"] or 0),
+        "suppressed_addresses": int(suppressed["n"] or 0),
+        "paused_accounts": int(pauses["n"] or 0),
+        "paused_campaigns": int(campaign_pauses["n"] or 0),
+        "provider_errors": int(provider_errors["n"] or 0),
+    }

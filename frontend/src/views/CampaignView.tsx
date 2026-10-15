@@ -66,6 +66,8 @@ export default function CampaignView() {
   const [editorId, setEditorId] = useState<number | null>(null);
   const [bulkMsg, setBulkMsg] = useState<{ tone: "success" | "warning"; text: string } | null>(null);
   const [approving, setApproving] = useState(false);
+  const [campaignBusy, setCampaignBusy] = useState(false);
+  const [campaignMsg, setCampaignMsg] = useState<string | null>(null);
 
   // Step 3: send
   const [selectedReady, setSelectedReady] = useState<Set<string | number>>(new Set());
@@ -114,6 +116,26 @@ export default function CampaignView() {
     loadDrafts();
     loadRefs();
   }, [loadSendable, loadDrafts, loadRefs]);
+
+  const selectedCampaign = useMemo(
+    () => campaigns.find((c) => c.campaign_id === campaignFilter),
+    [campaigns, campaignFilter],
+  );
+
+  const toggleCampaignPause = async () => {
+    if (!selectedCampaign) return;
+    setCampaignBusy(true);
+    setCampaignMsg(null);
+    try {
+      if (selectedCampaign.paused) await api.resumeCampaign(selectedCampaign.campaign_id);
+      else await api.pauseCampaign(selectedCampaign.campaign_id, "Paused by user.");
+      await loadRefs();
+    } catch (e) {
+      setCampaignMsg(errMsg(e));
+    } finally {
+      setCampaignBusy(false);
+    }
+  };
 
   useEffect(() => {
     reloadAll();
@@ -380,20 +402,40 @@ export default function CampaignView() {
             description={currentTab.hint}
             actions={
               <>
-                <select aria-label="Campaign" className={cx(inputCls, "w-64")} value={campaignFilter} onChange={(e) => setCampaignFilter(e.target.value)}>
-                  <option value="">All campaigns</option>
-                  {campaigns.map((c) => (
-                    <option key={c.campaign_id} value={c.campaign_id}>
-                      {c.name || c.campaign_id}
-                    </option>
-                  ))}
-                </select>
-                <Button variant="secondary" onClick={loadDrafts} loading={draftsLoading}>
-                  Refresh
-                </Button>
-              </>
-            }
-          >
+                  <select aria-label="Campaign" className={cx(inputCls, "w-64")} value={campaignFilter} onChange={(e) => setCampaignFilter(e.target.value)}>
+                    <option value="">All campaigns</option>
+                    {campaigns.map((c) => (
+                      <option key={c.campaign_id} value={c.campaign_id}>
+                        {c.name || c.campaign_id}
+                        {c.paused ? " (paused)" : ""}
+                      </option>
+                    ))}
+                  </select>
+                  {selectedCampaign && (
+                    <Button variant="secondary" loading={campaignBusy} onClick={toggleCampaignPause}>
+                      {selectedCampaign.paused ? "Resume campaign" : "Pause campaign"}
+                    </Button>
+                  )}
+                  <Button variant="secondary" onClick={loadDrafts} loading={draftsLoading}>
+                    Refresh
+                  </Button>
+                </>
+              }
+            >
+              {selectedCampaign?.paused && (
+                <div className="mb-4">
+                  <Alert tone="warning" title="This campaign is paused">
+                    {selectedCampaign.pause_reason || "No emails in this campaign will be sent until you resume it."}
+                  </Alert>
+                </div>
+              )}
+              {campaignMsg && (
+                <div className="mb-4">
+                  <Alert tone="error" onClose={() => setCampaignMsg(null)}>
+                    {campaignMsg}
+                  </Alert>
+                </div>
+              )}
             <div className="mb-4 flex flex-wrap gap-1 border-b border-slate-200" role="tablist">
               {TABS.map((t) => (
                 <button
