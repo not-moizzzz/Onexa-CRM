@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { DataTable } from "./DataTable";
 import { Alert, Badge, Button, Card, cx, Field, inputCls, Metric, Modal } from "./ui";
+import { useToast } from "./toast";
 import { useAppState, useJob } from "@/lib/app-state";
 import { api, ApiError } from "@/lib/api";
 import type { DraftPatch } from "@/lib/api";
@@ -729,14 +730,25 @@ export function SendConfirmModal({
 /** Starts a send job (dry run or live) and follows it; shared by every page that sends. */
 export function useDraftSender(onDone?: () => void) {
   const { dryRun, jobIds, setJobId, refreshStats, bumpData } = useAppState();
+  const toast = useToast();
   const [error, setError] = useState<string | null>(null);
   const [starting, setStarting] = useState(false);
   const job = useJob<DraftSendResult>(
     jobIds.send,
-    () => {
+    (j) => {
       refreshStats();
       bumpData();
       onDone?.();
+      const r = j.result;
+      if (r) {
+        const s = r.summary;
+        const detail = r.dry_run
+          ? `${s.dry_run} would be sent · ${s.failed} failed · ${s.skipped} skipped.`
+          : `${s.sent} sent · ${s.failed} failed · ${s.skipped} skipped.`;
+        if (r.dry_run) toast.info(detail, "Dry run complete");
+        else if (s.failed > 0) toast.warning(detail, "Send finished with failures");
+        else toast.success(detail, "Send complete");
+      }
     },
     () => setJobId("send", undefined),
   );

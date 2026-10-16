@@ -9,6 +9,7 @@ import { useCallback, useEffect, useState } from "react";
 import { CampaignBarChart, CHART_COLORS, RateTrendChart, SentTrendChart, StatusDonut } from "@/components/charts";
 import { DateRange, type DateRangeValue } from "@/components/DateRange";
 import { KpiCard, MiniStat, RatePill, StatusPill, toneFor } from "@/components/crm";
+import { Reveal } from "@/components/motion";
 import { Alert, Badge, Button, Card, PageHeader, Tooltip } from "@/components/ui";
 import { useAppState } from "@/lib/app-state";
 import { api, ApiError } from "@/lib/api";
@@ -94,7 +95,7 @@ export default function CrmOverviewView() {
               </span>
             </Tooltip>
           </div>
-          <div className="grid grid-cols-2 gap-3 lg:grid-cols-3 xl:grid-cols-6">
+          <Reveal className="grid grid-cols-2 gap-3 lg:grid-cols-3 xl:grid-cols-6">
             <KpiCard label="Total campaigns" value={ov.totals.campaigns_total} hint={`${ov.totals.campaigns_active} active in 24h`} />
             <KpiCard label="Total leads" value={ov.totals.leads_total} hint={`${ov.totals.leads_emailed} emailed`} />
             <KpiCard
@@ -112,18 +113,18 @@ export default function CrmOverviewView() {
             />
             <KpiCard label="Bounce rate" value={`${ov.rates.bounce_rate}%`} hint={`${ov.period_metrics.bounces} hard bounces`} tone={bounceTone} />
             <KpiCard label="Deliverability" value={`${ov.rates.deliverability}%`} hint="accepted minus hard bounces" tone={delivTone} />
-          </div>
+          </Reveal>
 
-          <div className="mt-6 grid gap-6 xl:grid-cols-3">
+          <Reveal className="mt-6 grid gap-6 xl:grid-cols-3" delay={60}>
             <Card className="xl:col-span-2" title="Send volume" description="Emails accepted vs failed per day.">
               <SentTrendChart data={trend?.days || []} />
             </Card>
             <Card title="Campaign health" description="How each campaign is performing.">
               <StatusDonut data={statusSlices} />
             </Card>
-          </div>
+          </Reveal>
 
-          <div className="mt-6 grid gap-6 xl:grid-cols-3">
+          <Reveal className="mt-6 grid gap-6 xl:grid-cols-3" delay={90}>
             <Card className="xl:col-span-2" title="Email health trend" description="Bounce rate and spam rate over the period.">
               <RateTrendChart data={trend?.days || []} />
             </Card>
@@ -139,9 +140,9 @@ export default function CrmOverviewView() {
               </div>
               <p className="mt-3 text-xs text-slate-500">{ov.thresholds.note}</p>
             </Card>
-          </div>
+          </Reveal>
 
-          <div className="mt-6 grid gap-6 xl:grid-cols-2">
+          <Reveal className="mt-6 grid gap-6 xl:grid-cols-2" delay={120}>
             <Card title="Campaign comparison" description="Sent, bounces and spam per campaign.">
               <CampaignBarChart data={campaigns} />
             </Card>
@@ -176,7 +177,7 @@ export default function CrmOverviewView() {
                 </ul>
               )}
             </Card>
-          </div>
+          </Reveal>
 
           <p className="mt-4 text-xs text-slate-400">
             Generated {formatDate(ov.generated_at)} · period {ov.period.label}

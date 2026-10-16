@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 import { StatsRow } from "@/components/shell";
 import { TriBar } from "@/components/brand";
 import { Alert, Badge, Card, Tabs } from "@/components/ui";
+import { Reveal } from "@/components/motion";
 import { ExportControls } from "@/components/ExportControls";
 import { ActiveSnapshotCard, QualifiedLeadsCard } from "@/components/qualified";
 import { useAppState } from "@/lib/app-state";
@@ -113,17 +114,17 @@ export default function DashboardView() {
       )}
 
       {/* Top priority: the output of the qualification process, first in the action area. */}
-      <div className="mt-6">
+      <Reveal className="mt-6">
         <QualifiedLeadsCard leads={leads || []} loading={leads === null && !error} error={error} />
-      </div>
+      </Reveal>
 
       {/* Priority 2: what is active right now. */}
-      <div className="mt-6">
+      <Reveal className="mt-6" delay={60}>
         <ActiveSnapshotCard active={active} loading={active === null && !error} />
-      </div>
+      </Reveal>
 
       <p className="mt-6 text-xs font-semibold uppercase tracking-wider text-slate-500">Bulk campaigns</p>
-      <div className="mt-2 grid gap-4 md:grid-cols-2 xl:grid-cols-4">
+      <Reveal className="mt-2 grid gap-4 md:grid-cols-2 xl:grid-cols-4">
         {STEPS.map((s) => (
           <Link
             key={s.n}
@@ -140,10 +141,10 @@ export default function DashboardView() {
             </span>
           </Link>
         ))}
-      </div>
+      </Reveal>
 
       <p className="mt-6 text-xs font-semibold uppercase tracking-wider text-slate-500">One email at a time</p>
-      <div className="mt-2 grid gap-4 md:grid-cols-2">
+      <Reveal className="mt-2 grid gap-4 md:grid-cols-2">
         {ONE_OFF.map((s) => (
           <Link
             key={s.href}
@@ -157,10 +158,10 @@ export default function DashboardView() {
             <span className="mt-0.5 block text-sm text-slate-500">{s.text}</span>
           </Link>
         ))}
-      </div>
+      </Reveal>
 
       {/* Secondary panels live in their own tabs so the primary view stays clean. */}
-      <div className="mt-8">
+      <Reveal className="mt-8">
         <Tabs
           tabs={[
             { id: "status", label: "Lead status", badge: total || undefined },
@@ -225,7 +226,7 @@ export default function DashboardView() {
             </Card>
           )}
         </div>
-      </div>
+      </Reveal>
     </>
   );
 }

@@ -4,6 +4,12 @@
 
 :root {
   color-scheme: light;
+  --ease-standard: cubic-bezier(0.2, 0, 0, 1);
+  --ease-entrance: cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+html {
+  scroll-behavior: smooth;
 }
 
 /* Plain CSS (not @apply) so this file never depends on the Tailwind theme. */
@@ -23,4 +29,80 @@ body {
 * {
   scrollbar-width: thin;
   scrollbar-color: #c4cfdd transparent;
+}
+
+/* Skeleton shimmer used by loading placeholders. */
+.skeleton {
+  position: relative;
+  overflow: hidden;
+  background-color: #eef2f7;
+}
+.skeleton::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  transform: translateX(-100%);
+  background-image: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.65), transparent);
+  animation: shimmer 1.4s infinite;
+}
+
+/* The intro overlay locks scrolling while it plays. */
+body.intro-active {
+  overflow: hidden;
+}
+
+/*
+ * Intro lifecycle. An inline script in layout.tsx sets data-intro on <html>
+ * before first paint, so the app is hidden (and the page is dark) from the
+ * very first frame for first-time visitors — no flash of the dashboard.
+ * Returning visitors get data-intro="skip" and see the app immediately.
+ */
+.app-root {
+  transition: opacity 480ms var(--ease-entrance);
+}
+html[data-intro="play"] .app-root {
+  opacity: 0;
+  pointer-events: none;
+}
+html[data-intro="play"] body {
+  background-color: #081931;
+}
+
+/*
+ * Sidebar. On desktop it is always visible and animates its width when the
+ * user collapses it. On mobile it slides in from the left and is hidden from
+ * the tab order (visibility) until opened, so off-screen links are not
+ * focusable.
+ */
+.app-sidebar {
+  transition: transform 320ms var(--ease-entrance), width 320ms var(--ease-standard);
+}
+
+@media (max-width: 1023px) {
+  .app-sidebar {
+    transform: translateX(-100%);
+    visibility: hidden;
+  }
+  .app-sidebar[data-open="true"] {
+    transform: translateX(0);
+    visibility: visible;
+  }
+}
+
+/*
+ * Accessibility: honour the operating-system reduced-motion preference.
+ * Animations collapse to a near-instant state so content still appears,
+ * and smooth scrolling is disabled.
+ */
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+  }
 }

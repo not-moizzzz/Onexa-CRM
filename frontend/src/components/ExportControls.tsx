@@ -4,6 +4,7 @@ import { useState } from "react";
 import { api, ApiError } from "@/lib/api";
 import type { ExportScope } from "@/lib/types";
 import { Alert, Button, cx, inputCls } from "./ui";
+import { useToast } from "./toast";
 
 const SCOPE_LABELS: Record<ExportScope, string> = {
   qualified: "Qualified leads (QUALIFIED / READY)",
@@ -31,6 +32,7 @@ export function ExportControls({
   const [scope, setScope] = useState<ExportScope>(defaultScope);
   const [busy, setBusy] = useState<"scope" | "selected" | null>(null);
   const [msg, setMsg] = useState<{ tone: "success" | "error"; text: string } | null>(null);
+  const toast = useToast();
 
   const run = async (kind: "scope" | "selected") => {
     setBusy(kind);
@@ -38,12 +40,13 @@ export function ExportControls({
     try {
       const { filename, rows } =
         kind === "selected" ? await api.exportLeads(scope, selectedIds) : await api.exportLeads(scope);
-      setMsg({
-        tone: "success",
-        text: `Excel exported: ${filename} (${rows} lead${rows === 1 ? "" : "s"})${rows === 0 ? " — the file contains only the header row." : ""}`,
-      });
+      const text = `Excel exported: ${filename} (${rows} lead${rows === 1 ? "" : "s"})${rows === 0 ? " — the file contains only the header row." : ""}`;
+      setMsg({ tone: "success", text });
+      toast.success(text, "Export ready");
     } catch (e) {
-      setMsg({ tone: "error", text: `Excel export failed: ${e instanceof ApiError ? e.message : String(e)}` });
+      const text = `Excel export failed: ${e instanceof ApiError ? e.message : String(e)}`;
+      setMsg({ tone: "error", text });
+      toast.error(text, "Export failed");
     } finally {
       setBusy(null);
     }

@@ -19,6 +19,7 @@ import { JobPanel } from "@/components/shell";
 import { Alert, Badge, Button, Card, cx, Field, inputCls, PageHeader, Toggle } from "@/components/ui";
 import { useAppState, useJob } from "@/lib/app-state";
 import { api, ApiError } from "@/lib/api";
+import { useToast } from "@/components/toast";
 import type { CampaignSummary, Draft, DraftStatus, GenerateResult, Lead, Proposal, RecipientType, SenderAccount } from "@/lib/types";
 
 const TABS: { key: DraftStatus; label: string; hint: string }[] = [
@@ -35,6 +36,7 @@ const errMsg = (e: unknown) => (e instanceof ApiError ? e.message : String(e));
 
 export default function CampaignView() {
   const { dryRun, setDryRun, config, jobIds, setJobId, dataVersion } = useAppState();
+  const toast = useToast();
   const maxRun = config?.max_emails_per_run ?? 10;
 
   // Reference data
@@ -151,6 +153,12 @@ export default function CampaignView() {
       if (j.result?.campaign_id) setCampaignFilter(j.result.campaign_id);
       setTab(j.result && j.result.ready_count === 0 && j.result.created_count > 0 ? "AWAITING_REVIEW" : "APPROVED");
       reloadAll();
+      const created = j.result?.created_count ?? 0;
+      const readyCount = j.result?.ready_count ?? 0;
+      toast.success(
+        `${created} email${created === 1 ? "" : "s"} written · ${readyCount} ready to send.`,
+        "Drafts generated",
+      );
     },
     () => setJobId("drafts", undefined),
   );

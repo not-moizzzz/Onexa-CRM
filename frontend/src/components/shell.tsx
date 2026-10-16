@@ -3,11 +3,12 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import type { ReactNode } from "react";
-import { Fragment, useState } from "react";
+import { Fragment, useEffect, useState } from "react";
 import { useAppState } from "@/lib/app-state";
 import { API_BASE_URL } from "@/lib/api";
 import { CuibexMark, CuibexWordmark, TriBar } from "./brand";
 import { Badge, cx, Metric, ProgressBar } from "./ui";
+import { AnimatedNumber } from "./motion";
 import type { Job } from "@/lib/types";
 
 const NAV: { href: string; label: string; icon: string; section?: string }[] = [
@@ -25,16 +26,58 @@ const NAV: { href: string; label: string; icon: string; section?: string }[] = [
   { href: "/settings", label: "Settings", icon: "⚙" },
 ];
 
+const COLLAPSE_KEY = "cubix.sidebar.collapsed";
+
 /** Exact match for index routes, prefix match for the rest. */
 function isActive(pathname: string, href: string) {
   if (href === "/" || href === "/crm") return pathname === href;
   return pathname.startsWith(href);
 }
 
+/** The most specific nav entry for the current path, used by the breadcrumb. */
+function currentNav(pathname: string) {
+  let best: (typeof NAV)[number] | null = null;
+  for (const n of NAV) {
+    if (isActive(pathname, n.href) && (!best || n.href.length > best.href.length)) best = n;
+  }
+  return best;
+}
+
 export function AppShell({ children }: { children: ReactNode }) {
   const pathname = usePathname() || "/";
   const { config, configError, dryRun } = useAppState();
   const [open, setOpen] = useState(false);
+  const [collapsed, setCollapsed] = useState(false);
+
+  // Restore the desktop collapse preference after mount so the server and the
+  // first client render agree (no hydration mismatch).
+  useEffect(() => {
+    try {
+      if (localStorage.getItem(COLLAPSE_KEY) === "1") setCollapsed(true);
+    } catch {
+      /* storage unavailable — keep the default */
+    }
+  }, []);
+
+  // Always close the mobile drawer when the route changes.
+  useEffect(() => {
+    setOpen(false);
+  }, [pathname]);
+
+  const toggleCollapsed = () => {
+    setCollapsed((v) => {
+      const next = !v;
+      try {
+        localStorage.setItem(COLLAPSE_KEY, next ? "1" : "0");
+      } catch {
+        /* ignore */
+      }
+      return next;
+    });
+  };
+
+  const crumb = currentNav(pathname);
+  const crumbLabel = crumb?.label ?? "Dashboard";
 
   return (
     <div className="min-h-screen">
@@ -48,27 +91,40 @@ export function AppShell({ children }: { children: ReactNode }) {
           onClick={() => setOpen((v) => !v)}
           aria-label="Toggle navigation"
           aria-expanded={open}
-          className="rounded-lg px-2.5 py-1.5 ring-1 ring-white/25 hover:bg-white/10"
+          className="rounded-lg px-2.5 py-1.5 ring-1 ring-white/25 transition duration-fast ease-standard hover:bg-white/10"
         >
           ☰
         </button>
       </div>
       <TriBar className="rounded-none lg:hidden" />
 
-      {open && <div className="fixed inset-0 z-20 bg-brand-950/40 lg:hidden" onClick={() => setOpen(false)} aria-hidden="true" />}
+      {open && (
+        <div
+          className="fixed inset-0 z-20 animate-fade-in bg-brand-950/40 lg:hidden"
+          onClick={() => setOpen(false)}
+          aria-hidden="true"
+        />
+      )}
 
       <aside
+        data-open={open ? "true" : "false"}
         className={cx(
-          "fixed inset-y-0 left-0 z-30 w-64 flex-col bg-gradient-to-b from-brand-950 via-brand-900 to-brand-950 text-brand-100 lg:flex",
-          open ? "flex" : "hidden",
+          "app-sidebar fixed inset-y-0 left-0 z-30 flex w-64 flex-col bg-gradient-to-b from-brand-950 via-brand-900 to-brand-950 text-brand-100",
+          collapsed ? "lg:w-[4.75rem]" : "lg:w-64",
         )}
       >
         <TriBar className="rounded-none" />
-        <Link href="/" className="flex items-center gap-3 px-5 pb-5 pt-6" onClick={() => setOpen(false)}>
-          <CuibexMark className="h-11 w-11 shrink-0 drop-shadow" />
-          <CuibexWordmark dark />
-        </Link>
-        <p className="px-6 pb-2 text-[10px] font-semibold uppercase tracking-[0.16em] text-brand-300/70">Lead CRM</p>
+        <div className={cx("flex items-center gap-3 px-5 pb-5 pt-6", collapsed && "lg:justify-center lg:px-0")}>
+          <Link href="/" className="flex min-w-0 items-center gap-3" onClick={() => setOpen(false)}>
+            <CuibexMark className="h-11 w-11 shrink-0 drop-shadow" />
+            <span className={cx(collapsed && "lg:hidden")}>
+              <CuibexWordmark dark />
+            </span>
+          </Link>
+        </div>
+        <p className={cx("px-6 pb-2 text-[10px] font-semibold uppercase tracking-[0.16em] text-brand-300/70", collapsed && "lg:hidden")}>
+          Lead CRM
+        </p>
         <nav className="flex-1 space-y-0.5 overflow-y-auto px-3">
           {NAV.map((n, i) => {
             const active = isActive(pathname, n.href);
@@ -76,7 +132,12 @@ export function AppShell({ children }: { children: ReactNode }) {
             return (
               <Fragment key={n.href}>
                 {showSection && (
-                  <p className="px-3 pb-1 pt-4 text-[10px] font-semibold uppercase tracking-[0.16em] text-brand-300/70">
+                  <p
+                    className={cx(
+                      "px-3 pb-1 pt-4 text-[10px] font-semibold uppercase tracking-[0.16em] text-brand-300/70",
+                      collapsed && "lg:hidden",
+                    )}
+                  >
                     {n.section}
                   </p>
                 )}
@@ -84,33 +145,56 @@ export function AppShell({ children }: { children: ReactNode }) {
                   href={n.href}
                   onClick={() => setOpen(false)}
                   aria-current={active ? "page" : undefined}
+                  title={collapsed ? n.label : undefined}
                   className={cx(
-                    "group relative flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition",
+                    "group relative flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition duration-fast ease-standard",
+                    collapsed && "lg:justify-center lg:px-0",
                     active ? "bg-white/10 text-white shadow-inner" : "text-brand-200 hover:bg-white/5 hover:text-white",
                   )}
                 >
                   <span
                     className={cx(
-                      "absolute left-0 top-1/2 h-5 w-1 -translate-y-1/2 rounded-r-full transition",
+                      "absolute left-0 top-1/2 h-5 w-1 -translate-y-1/2 rounded-r-full transition duration-base ease-standard",
                       active ? "bg-cube-green" : "bg-transparent group-hover:bg-white/20",
                     )}
                     aria-hidden="true"
                   />
                   <span
                     className={cx(
-                      "flex h-7 w-7 items-center justify-center rounded-md text-sm transition",
+                      "flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-sm transition duration-fast ease-standard",
                       active ? "bg-cube-green/20 text-cube-yellow" : "bg-white/5 text-brand-200 group-hover:text-white",
                     )}
                   >
                     {n.icon}
                   </span>
-                  {n.label}
+                  <span className={cx("truncate", collapsed && "lg:hidden")}>{n.label}</span>
                 </Link>
               </Fragment>
             );
           })}
         </nav>
-        <div className="m-3 space-y-2 rounded-xl bg-white/5 p-4 text-xs ring-1 ring-white/10">
+
+        <button
+          type="button"
+          onClick={toggleCollapsed}
+          aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
+          aria-pressed={collapsed}
+          title={collapsed ? "Expand sidebar" : "Collapse sidebar"}
+          className={cx(
+            "mx-3 mb-2 hidden items-center gap-2 rounded-lg px-3 py-2 text-xs font-medium text-brand-200 ring-1 ring-white/10 transition duration-fast ease-standard hover:bg-white/5 hover:text-white lg:flex",
+            collapsed && "justify-center",
+          )}
+        >
+          <span
+            className={cx("text-base leading-none transition-transform duration-slow ease-standard", collapsed && "rotate-180")}
+            aria-hidden="true"
+          >
+            «
+          </span>
+          {!collapsed && <span>Collapse</span>}
+        </button>
+
+        <div className={cx("m-3 space-y-2 rounded-xl bg-white/5 p-4 text-xs ring-1 ring-white/10", collapsed && "lg:hidden")}>
           <div className="flex items-center justify-between">
             <span className="text-brand-200">Mode</span>
             <span
@@ -136,15 +220,48 @@ export function AppShell({ children }: { children: ReactNode }) {
         </div>
       </aside>
 
-      <main className="lg:pl-64">
+      <main className={cx("transition-[padding] duration-slow ease-standard", collapsed ? "lg:pl-[4.75rem]" : "lg:pl-64")}>
         <div className="mx-auto max-w-[1400px] px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
+          <nav aria-label="Breadcrumb" className="mb-4 flex flex-wrap items-center gap-1.5 text-xs text-slate-500">
+            {crumbLabel === "Dashboard" ? (
+              <span className="font-medium text-brand-800" aria-current="page">
+                Dashboard
+              </span>
+            ) : (
+              <>
+                <Link href="/" className="rounded px-1 py-0.5 transition duration-fast ease-standard hover:bg-slate-100 hover:text-brand-700">
+                  Home
+                </Link>
+                {crumb?.section && (
+                  <>
+                    <span aria-hidden="true" className="text-slate-300">
+                      /
+                    </span>
+                    <span className="px-1 py-0.5">{crumb.section}</span>
+                  </>
+                )}
+                <span aria-hidden="true" className="text-slate-300">
+                  /
+                </span>
+                <span className="px-1 py-0.5 font-medium text-brand-800" aria-current="page">
+                  {crumbLabel}
+                </span>
+              </>
+            )}
+          </nav>
+
           {configError && (
             <div role="alert" className="mb-6 rounded-lg border border-l-4 border-cube-red/25 border-l-cube-red bg-cube-red-light px-4 py-3 text-sm text-[#7f1d1d]">
               <p className="font-semibold">Backend unavailable</p>
               <p>{configError}</p>
             </div>
           )}
-          {children}
+
+          {/* Keyed by route so each page fades in as it mounts. */}
+          <div key={pathname} className="animate-page-in">
+            {children}
+          </div>
+
           <footer className="mt-12 flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 pt-4 text-xs text-slate-400">
             <span>© CUIBEX · Innovation. Strategy. Precision</span>
             <span>Lead Management & Email Automation</span>
@@ -187,8 +304,15 @@ export function StatsRow() {
         </div>
       )}
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 xl:grid-cols-7" data-testid="stats">
-        {STAT_DEFS.map((s) => (
-          <Metric key={s.key} label={s.label} value={stats ? stats[s.key] : "–"} hint={s.hint} accentColor={s.accent} />
+        {STAT_DEFS.map((s, i) => (
+          <div key={s.key} className="animate-fade-up" style={{ animationDelay: `${i * 45}ms` }}>
+            <Metric
+              label={s.label}
+              value={stats ? <AnimatedNumber value={stats[s.key]} /> : "–"}
+              hint={s.hint}
+              accentColor={s.accent}
+            />
+          </div>
         ))}
       </div>
     </div>

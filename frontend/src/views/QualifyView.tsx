@@ -8,10 +8,12 @@ import { JobPanel, StatsRow } from "@/components/shell";
 import { Alert, Badge, Button, Card, Field, inputCls, PageHeader } from "@/components/ui";
 import { useAppState, useJob } from "@/lib/app-state";
 import { api, ApiError } from "@/lib/api";
+import { useToast } from "@/components/toast";
 import type { Job, LastSearch, Lead, QualifyResult } from "@/lib/types";
 
 export default function QualifyView() {
   const { criteria, setCriteria, refreshStats, bumpData, jobIds, setJobId, config } = useAppState();
+  const toast = useToast();
   const [startError, setStartError] = useState<string | null>(null);
   const [starting, setStarting] = useState(false);
   const [detail, setDetail] = useState<Lead | null>(null);
@@ -33,6 +35,7 @@ export default function QualifyView() {
       refreshStats();
       bumpData();
       loadLastSearch();
+      toast.success("Qualification finished. New scores and statuses are in the table below.", "Qualify complete");
     }
   }, () => setJobId("qualify", undefined));
 

@@ -6,6 +6,7 @@ import { Alert, Badge, Button, Card, cx, Field, inputCls, Modal, PageHeader, Tog
 import { useAppState } from "@/lib/app-state";
 import { api, ApiError } from "@/lib/api";
 import type { AccountInput } from "@/lib/api";
+import { useToast } from "@/components/toast";
 import { formatDate } from "@/lib/format";
 import type { AppSettings, DnsCheck, ProviderPreset, RecipientType, SenderAccount, SettingsResponse } from "@/lib/types";
 
@@ -55,6 +56,7 @@ export default function SettingsView() {
 
 function GeneralSettings() {
   const { refreshStats } = useAppState();
+  const toast = useToast();
   const [data, setData] = useState<SettingsResponse | null>(null);
   const [form, setForm] = useState<AppSettings | null>(null);
   const [types, setTypes] = useState<RecipientType[]>([]);
@@ -89,8 +91,10 @@ function GeneralSettings() {
       setForm(r.settings);
       setSaved(true);
       refreshStats();
+      toast.success("Your email and AI settings were saved.", "Settings saved");
     } catch (e) {
       setError(errMsg(e));
+      toast.error(errMsg(e), "Could not save settings");
     } finally {
       setSaving(false);
     }
@@ -842,6 +846,7 @@ function AccountForm({
 // ================================================================
 
 function SuppressionPanel() {
+  const toast = useToast();
   const [items, setItems] = useState<{ value: string; reason: string; created_at: string }[]>([]);
   const [value, setValue] = useState("");
   const [reason, setReason] = useState("");
@@ -860,10 +865,12 @@ function SuppressionPanel() {
     setError(null);
     try {
       setItems((await api.addSuppression(value, reason)).items);
+      toast.success(`${value.trim()} will not be emailed.`, "Added to do-not-email list");
       setValue("");
       setReason("");
     } catch (e) {
       setError(errMsg(e));
+      toast.error(errMsg(e), "Could not add address");
     } finally {
       setBusy(false);
     }
@@ -903,8 +910,10 @@ function SuppressionPanel() {
                   onClick={async () => {
                     try {
                       setItems((await api.removeSuppression(r.value)).items);
+                      toast.info(`${r.value} can be emailed again.`, "Removed from list");
                     } catch (e) {
                       setError(errMsg(e));
+                      toast.error(errMsg(e), "Could not remove address");
                     }
                   }}
                 >
