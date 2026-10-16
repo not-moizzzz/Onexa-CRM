@@ -9,7 +9,7 @@ import { useCallback, useEffect, useState } from "react";
 import { CampaignBarChart, CHART_COLORS, RateTrendChart, SentTrendChart, StatusDonut } from "@/components/charts";
 import { DateRange, type DateRangeValue } from "@/components/DateRange";
 import { KpiCard, MiniStat, RatePill, StatusPill, toneFor } from "@/components/crm";
-import { Alert, Badge, Button, Card, PageHeader } from "@/components/ui";
+import { Alert, Badge, Button, Card, PageHeader, Tooltip } from "@/components/ui";
 import { useAppState } from "@/lib/app-state";
 import { api, ApiError } from "@/lib/api";
 import type { CrmCampaign, CrmOverview, CrmTrend } from "@/lib/types";
@@ -86,6 +86,14 @@ export default function CrmOverviewView() {
 
       {ov && (
         <>
+          <div className="mb-2 flex items-center gap-1.5">
+            <p className="text-xs font-semibold uppercase tracking-wider text-slate-500">Key metrics</p>
+            <Tooltip label="Spam complaints are only counted when they are recorded — SMTP servers do not report them.">
+              <span className="cursor-help text-slate-400" aria-label="About these metrics">
+                ⓘ
+              </span>
+            </Tooltip>
+          </div>
           <div className="grid grid-cols-2 gap-3 lg:grid-cols-3 xl:grid-cols-6">
             <KpiCard label="Total campaigns" value={ov.totals.campaigns_total} hint={`${ov.totals.campaigns_active} active in 24h`} />
             <KpiCard label="Total leads" value={ov.totals.leads_total} hint={`${ov.totals.leads_emailed} emailed`} />

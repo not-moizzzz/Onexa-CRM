@@ -8,7 +8,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { CampaignBarChart } from "@/components/charts";
 import { DateRange, type DateRangeValue } from "@/components/DateRange";
 import { KpiCard, MiniStat, RatePill, StatusPill, toneFor } from "@/components/crm";
-import { Alert, Badge, Button, Card, Field, inputCls, Modal, PageHeader, Spinner } from "@/components/ui";
+import { Alert, Badge, Button, Card, Drawer, Field, inputCls, PageHeader, Spinner } from "@/components/ui";
 import { useAppState } from "@/lib/app-state";
 import { api, ApiError } from "@/lib/api";
 import type { CrmCampaign, CrmOverview, SpamReport } from "@/lib/types";
@@ -249,7 +249,7 @@ function CampaignDetail({
   };
 
   return (
-    <Modal open title={campaign.name || campaign.campaign_id} onClose={onClose} size="xl">
+    <Drawer open title={campaign.name || campaign.campaign_id} onClose={onClose} width="xl">
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
         <MiniStat label="Sent" value={campaign.sent} />
         <MiniStat label="Failed" value={campaign.failed} />
@@ -333,6 +333,6 @@ function CampaignDetail({
           )}
         </div>
       </div>
-    </Modal>
+    </Drawer>
   );
 }

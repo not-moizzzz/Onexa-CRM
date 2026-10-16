@@ -4,11 +4,12 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { StatsRow } from "@/components/shell";
 import { TriBar } from "@/components/brand";
-import { Alert, Badge, Card } from "@/components/ui";
+import { Alert, Badge, Card, Tabs } from "@/components/ui";
 import { ExportControls } from "@/components/ExportControls";
+import { ActiveSnapshotCard, QualifiedLeadsCard } from "@/components/qualified";
 import { useAppState } from "@/lib/app-state";
 import { api, ApiError } from "@/lib/api";
-import type { CampaignSummary, Lead } from "@/lib/types";
+import type { CampaignSummary, CrmActive, Lead } from "@/lib/types";
 import { formatDate } from "@/lib/format";
 
 const STEPS = [
@@ -44,14 +45,17 @@ export default function DashboardView() {
   const { refreshStats, config, dataVersion } = useAppState();
   const [leads, setLeads] = useState<Lead[] | null>(null);
   const [campaigns, setCampaigns] = useState<CampaignSummary[]>([]);
+  const [active, setActive] = useState<CrmActive | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [tab, setTab] = useState("status");
 
   useEffect(() => {
     refreshStats();
-    Promise.all([api.leads(), api.history()])
-      .then(([l, h]) => {
+    Promise.all([api.leads(), api.history(), api.crmActive()])
+      .then(([l, h, a]) => {
         setLeads(l.leads);
         setCampaigns(h.campaigns.slice(0, 5));
+        setActive(a);
         setError(null);
       })
       .catch((e) => setError(e instanceof ApiError ? e.message : String(e)));
@@ -108,6 +112,16 @@ export default function DashboardView() {
         </div>
       )}
 
+      {/* Top priority: the output of the qualification process, first in the action area. */}
+      <div className="mt-6">
+        <QualifiedLeadsCard leads={leads || []} loading={leads === null && !error} error={error} />
+      </div>
+
+      {/* Priority 2: what is active right now. */}
+      <div className="mt-6">
+        <ActiveSnapshotCard active={active} loading={active === null && !error} />
+      </div>
+
       <p className="mt-6 text-xs font-semibold uppercase tracking-wider text-slate-500">Bulk campaigns</p>
       <div className="mt-2 grid gap-4 md:grid-cols-2 xl:grid-cols-4">
         {STEPS.map((s) => (
@@ -145,54 +159,72 @@ export default function DashboardView() {
         ))}
       </div>
 
-      <div className="mt-6 grid gap-6 xl:grid-cols-3">
-        <Card title="Lead status breakdown" description="Current lead_status values in the database">
-          {total === 0 ? (
-            <p className="text-sm text-slate-500">No leads found yet. Use FIND BUSINESSES to start.</p>
-          ) : (
-            <ul className="space-y-2">
-              {Object.entries(counts)
-                .sort((a, b) => b[1] - a[1])
-                .map(([k, v]) => (
-                  <li key={k} className="flex items-center gap-3">
-                    <span className="w-28">
-                      <Badge value={k} />
-                    </span>
-                    <div className="h-2 flex-1 rounded-full bg-slate-100">
-                      <div className={`h-2 rounded-full ${STATUS_BAR[k] || "bg-brand-500"}`} style={{ width: `${(v / total) * 100}%` }} />
-                    </div>
-                    <span className="w-10 text-right text-sm tabular-nums text-slate-700">{v}</span>
-                  </li>
-                ))}
-            </ul>
+      {/* Secondary panels live in their own tabs so the primary view stays clean. */}
+      <div className="mt-8">
+        <Tabs
+          tabs={[
+            { id: "status", label: "Lead status", badge: total || undefined },
+            { id: "campaigns", label: "Recent campaigns", badge: campaigns.length || undefined },
+            { id: "export", label: "Export" },
+          ]}
+          active={tab}
+          onChange={setTab}
+        />
+        <div className="mt-4">
+          {tab === "status" && (
+            <Card title="Lead status breakdown" description="Current lead_status values in the database">
+              {total === 0 ? (
+                <p className="text-sm text-slate-500">No leads found yet. Use FIND BUSINESSES to start.</p>
+              ) : (
+                <ul className="space-y-2">
+                  {Object.entries(counts)
+                    .sort((a, b) => b[1] - a[1])
+                    .map(([k, v]) => (
+                      <li key={k} className="flex items-center gap-3">
+                        <span className="w-28">
+                          <Badge value={k} />
+                        </span>
+                        <div className="h-2 flex-1 rounded-full bg-slate-100">
+                          <div className={`h-2 rounded-full ${STATUS_BAR[k] || "bg-brand-500"}`} style={{ width: `${(v / total) * 100}%` }} />
+                        </div>
+                        <span className="w-10 text-right text-sm tabular-nums text-slate-700">{v}</span>
+                      </li>
+                    ))}
+                </ul>
+              )}
+            </Card>
           )}
-        </Card>
 
-        <Card title="Recent campaigns" actions={<Link className="text-sm font-medium text-brand-700 hover:underline" href="/history">View all</Link>}>
-          {campaigns.length === 0 ? (
-            <p className="text-sm text-slate-500">No campaigns yet.</p>
-          ) : (
-            <ul className="divide-y divide-slate-100 text-sm">
-              {campaigns.map((c) => (
-                <li key={c.campaign_id} className="flex items-center justify-between py-2">
-                  <div>
-                    <p className="font-medium text-slate-800">{c.name || c.campaign_id}</p>
-                    <p className="text-xs text-slate-500">{formatDate(c.started_at)}</p>
-                  </div>
-                  <div className="flex gap-1">
-                    {c.sent > 0 && <Badge value={`${c.sent} SENT`} />}
-                    {c.dry_run > 0 && <Badge value={`${c.dry_run} DRY RUN`} />}
-                    {c.failed > 0 && <Badge value={`FAILED ${c.failed}`} />}
-                  </div>
-                </li>
-              ))}
-            </ul>
+          {tab === "campaigns" && (
+            <Card title="Recent campaigns" actions={<Link className="text-sm font-medium text-brand-700 hover:underline" href="/history">View all</Link>}>
+              {campaigns.length === 0 ? (
+                <p className="text-sm text-slate-500">No campaigns yet.</p>
+              ) : (
+                <ul className="divide-y divide-slate-100 text-sm">
+                  {campaigns.map((c) => (
+                    <li key={c.campaign_id} className="flex items-center justify-between py-2">
+                      <div>
+                        <p className="font-medium text-slate-800">{c.name || c.campaign_id}</p>
+                        <p className="text-xs text-slate-500">{formatDate(c.started_at)}</p>
+                      </div>
+                      <div className="flex gap-1">
+                        {c.sent > 0 && <Badge value={`${c.sent} SENT`} />}
+                        {c.dry_run > 0 && <Badge value={`${c.dry_run} DRY RUN`} />}
+                        {c.failed > 0 && <Badge value={`FAILED ${c.failed}`} />}
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </Card>
           )}
-        </Card>
 
-        <Card title="Export to Excel" description="Downloads a real .xlsx generated by the backend">
-          <ExportControls />
-        </Card>
+          {tab === "export" && (
+            <Card title="Export to Excel" description="Downloads a real .xlsx generated by the backend">
+              <ExportControls />
+            </Card>
+          )}
+        </div>
       </div>
     </>
   );

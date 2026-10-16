@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffect } from "react";
 import type { ButtonHTMLAttributes, ReactNode } from "react";
 import { TriBar } from "./brand";
 
@@ -317,6 +318,122 @@ export function Modal({
         <div className="min-h-0 overflow-y-auto px-5 py-4 text-sm text-slate-700">{children}</div>
         {footer && <div className="flex justify-end gap-2 border-t border-slate-100 bg-slate-50/70 px-5 py-3">{footer}</div>}
       </div>
+    </div>
+  );
+}
+
+/**
+ * Lightweight tab strip for progressive disclosure: secondary panels live in
+ * their own tab instead of cluttering the primary view.
+ */
+export function Tabs({
+  tabs,
+  active,
+  onChange,
+  className,
+}: {
+  tabs: { id: string; label: ReactNode; badge?: ReactNode }[];
+  active: string;
+  onChange: (id: string) => void;
+  className?: string;
+}) {
+  return (
+    <div role="tablist" className={cx("flex flex-wrap gap-1 border-b border-slate-200", className)}>
+      {tabs.map((t) => {
+        const on = t.id === active;
+        return (
+          <button
+            key={t.id}
+            type="button"
+            role="tab"
+            aria-selected={on}
+            onClick={() => onChange(t.id)}
+            className={cx(
+              "-mb-px inline-flex items-center gap-2 border-b-2 px-3 py-2 text-sm font-medium transition focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-400",
+              on ? "border-cube-green text-brand-900" : "border-transparent text-slate-500 hover:border-slate-300 hover:text-brand-800",
+            )}
+          >
+            {t.label}
+            {t.badge != null && <span className="rounded-full bg-slate-100 px-1.5 text-xs font-semibold text-slate-600">{t.badge}</span>}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+/** Hover/focus tooltip for short hints. No dependencies. */
+export function Tooltip({
+  label,
+  children,
+  side = "top",
+  className,
+}: {
+  label: ReactNode;
+  children: ReactNode;
+  side?: "top" | "bottom";
+  className?: string;
+}) {
+  return (
+    <span className={cx("group/tt relative inline-flex", className)}>
+      {children}
+      <span
+        role="tooltip"
+        className={cx(
+          "pointer-events-none absolute left-1/2 z-30 hidden w-max max-w-[16rem] -translate-x-1/2 rounded-md bg-brand-950 px-2 py-1 text-center text-xs font-medium leading-snug text-white shadow-lg group-hover/tt:block group-focus-within/tt:block",
+          side === "top" ? "bottom-full mb-1.5" : "top-full mt-1.5",
+        )}
+      >
+        {label}
+      </span>
+    </span>
+  );
+}
+
+/** Right-hand drawer for details-on-demand (progressive disclosure). */
+export function Drawer({
+  open,
+  title,
+  children,
+  onClose,
+  footer,
+  width = "md",
+}: {
+  open: boolean;
+  title: ReactNode;
+  children: ReactNode;
+  onClose: () => void;
+  footer?: ReactNode;
+  width?: "md" | "lg" | "xl";
+}) {
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [open, onClose]);
+
+  if (!open) return null;
+  const w = width === "xl" ? "max-w-3xl" : width === "lg" ? "max-w-2xl" : "max-w-xl";
+  return (
+    <div className="fixed inset-0 z-50 flex justify-end bg-brand-950/40 backdrop-blur-[2px]" onClick={onClose}>
+      <aside
+        role="dialog"
+        aria-modal="true"
+        aria-label={typeof title === "string" ? title : "Details"}
+        className={cx("flex h-full w-full flex-col bg-white shadow-lift", w)}
+        onClick={(e) => e.stopPropagation()}
+      >
+        <TriBar className="rounded-none" />
+        <div className="flex items-start justify-between gap-4 border-b border-slate-100 px-5 py-4">
+          <h3 className="text-base font-semibold text-brand-900">{title}</h3>
+          <button onClick={onClose} className="rounded p-1 text-slate-500 hover:bg-slate-100" aria-label="Close">
+            ✕
+          </button>
+        </div>
+        <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4 text-sm text-slate-700">{children}</div>
+        {footer && <div className="flex justify-end gap-2 border-t border-slate-100 bg-slate-50/70 px-5 py-3">{footer}</div>}
+      </aside>
     </div>
   );
 }
