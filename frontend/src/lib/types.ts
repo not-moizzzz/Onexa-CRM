@@ -587,3 +587,179 @@ export interface DraftResult {
   /** True when an open draft for this company/address already existed. */
   existing: boolean;
 }
+
+// ---------------------------------------------------------------
+// Custom CRM Part-II — analytics, calendar archive, reports
+// ---------------------------------------------------------------
+
+export interface CrmPeriod {
+  from: string | null;
+  to: string | null;
+  label: string;
+  days: number | null;
+}
+
+/** Sent / failed / bounce / spam counts plus the derived rates (percentages). */
+export interface CrmMetrics {
+  sent: number;
+  dry_run: number;
+  failed: number;
+  attempted: number;
+  bounces: number;
+  spam_reports: number;
+  bounce_rate: number;
+  spam_rate: number;
+  failure_rate: number;
+  deliverability: number;
+}
+
+export interface CrmThresholds {
+  spam_rate_warning: number;
+  spam_rate_critical: number;
+  bounce_rate_warning: number;
+  bounce_rate_critical: number;
+  note: string;
+}
+
+export interface CrmOverview {
+  period: CrmPeriod;
+  totals: {
+    campaigns_total: number;
+    campaigns_active: number;
+    leads_total: number;
+    leads_emailed: number;
+    unsubscribes: number;
+  };
+  rates: {
+    bounce_rate: number;
+    spam_rate: number;
+    failure_rate: number;
+    deliverability: number;
+  };
+  period_metrics: CrmMetrics;
+  today: CrmMetrics & { date: string; campaigns: number };
+  active_24h: number;
+  thresholds: CrmThresholds;
+  generated_at: string;
+}
+
+export type CrmTone = "good" | "warn" | "bad";
+export type CrmStatus = "healthy" | "warning" | "critical" | "inactive";
+
+export interface CrmCampaign {
+  campaign_id: string;
+  name: string;
+  kind: CampaignKind;
+  proposal_category: string;
+  sent: number;
+  dry_run: number;
+  failed: number;
+  attempted: number;
+  bounces: number;
+  spam_reports: number;
+  unsubscribes: number;
+  bounce_rate: number;
+  spam_rate: number;
+  failure_rate: number;
+  deliverability: number;
+  spam_tone: CrmTone;
+  bounce_tone: CrmTone;
+  status: CrmStatus;
+  first_sent_at: string | null;
+  last_sent_at: string | null;
+  paused: boolean;
+  pause_reason: string;
+}
+
+export interface CrmActive {
+  since: string;
+  hours: number;
+  campaigns: CrmCampaign[];
+  summary: {
+    campaigns: number;
+    sent: number;
+    failed: number;
+    dry_run: number;
+    bounces: number;
+    spam_reports: number;
+    bounce_rate: number;
+    spam_rate: number;
+  };
+}
+
+export interface CrmCalendarDay {
+  date: string;
+  sent: number;
+  dry_run: number;
+  failed: number;
+  attempted: number;
+  bounces: number;
+  spam_reports: number;
+  campaigns: number;
+  campaign_ids: string[];
+  bounce_rate: number;
+  spam_rate: number;
+  status: CrmStatus;
+}
+
+export interface CrmCalendar {
+  year: number;
+  month: number;
+  month_label: string;
+  /** Monday = 0, matching the calendar grid. */
+  first_weekday: number;
+  days_in_month: number;
+  days: CrmCalendarDay[];
+  summary: {
+    active_days: number;
+    sent: number;
+    failed: number;
+    bounces: number;
+    spam_reports: number;
+  };
+}
+
+export interface CrmDayDetail {
+  date: string;
+  totals: CrmMetrics & { unsubscribes: number };
+  campaigns: CrmCampaign[];
+  log: EmailLogRow[];
+}
+
+export interface CrmTrendDay {
+  date: string;
+  label: string;
+  sent: number;
+  dry_run: number;
+  failed: number;
+  bounces: number;
+  spam_reports: number;
+  bounce_rate: number;
+  spam_rate: number;
+}
+
+export interface CrmTrend {
+  from: string;
+  to: string;
+  days: CrmTrendDay[];
+  totals: { sent: number; failed: number; bounces: number; spam_reports: number };
+}
+
+export interface CrmReport {
+  id: number;
+  name: string;
+  period_from: string | null;
+  period_to: string | null;
+  snapshot: { overview: CrmOverview; campaigns: CrmCampaign[] };
+  created_at: string;
+}
+
+export interface SpamReport {
+  id: number;
+  email: string;
+  campaign_id: string;
+  lead_id: number | null;
+  source: string;
+  note: string;
+  created_at: string;
+}

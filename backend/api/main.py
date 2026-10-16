@@ -40,10 +40,12 @@ import pipeline  # noqa: E402
 import services_catalog  # noqa: E402
 
 from api import jobs  # noqa: E402
+from api.crm_routes import router as crm_router  # noqa: E402
 from api.outreach_routes import router as outreach_router  # noqa: E402
 from api.workflow_routes import router as workflow_router  # noqa: E402
 from api.schemas import QualifyRequest, SearchRequest, SendRequest  # noqa: E402
 from config import app_settings  # noqa: E402
+from database.crm_db import init_crm  # noqa: E402
 from database.outreach_db import campaign_overview, init_outreach  # noqa: E402
 from mailer import accounts  # noqa: E402
 
@@ -53,6 +55,7 @@ async def lifespan(_app):
     init_email_log()
     init_search_runs()
     init_outreach()
+    init_crm()
     accounts.ensure_env_account()
     yield
 
@@ -75,6 +78,7 @@ app.add_middleware(
 
 app.include_router(outreach_router)
 app.include_router(workflow_router)
+app.include_router(crm_router)
 
 _export_lock = threading.Lock()
 

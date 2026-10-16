@@ -3,14 +3,14 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import type { ReactNode } from "react";
-import { useState } from "react";
+import { Fragment, useState } from "react";
 import { useAppState } from "@/lib/app-state";
 import { API_BASE_URL } from "@/lib/api";
 import { CuibexMark, CuibexWordmark, TriBar } from "./brand";
 import { Badge, cx, Metric, ProgressBar } from "./ui";
 import type { Job } from "@/lib/types";
 
-const NAV = [
+const NAV: { href: string; label: string; icon: string; section?: string }[] = [
   { href: "/", label: "Dashboard", icon: "▦" },
   { href: "/search", label: "Find Businesses", icon: "⌕" },
   { href: "/qualify", label: "Qualify Leads", icon: "◎" },
@@ -18,8 +18,18 @@ const NAV = [
   { href: "/website-outreach", label: "Website Outreach", icon: "🌐" },
   { href: "/manual-email", label: "Manual Email", icon: "✎" },
   { href: "/history", label: "Campaign History", icon: "⟲" },
+  { href: "/crm", label: "CRM Overview", icon: "▤", section: "CRM Analytics" },
+  { href: "/crm/campaigns", label: "Campaign Metrics", icon: "▥" },
+  { href: "/crm/calendar", label: "Active & Archive", icon: "▩" },
+  { href: "/crm/reports", label: "Reports", icon: "▧" },
   { href: "/settings", label: "Settings", icon: "⚙" },
 ];
+
+/** Exact match for index routes, prefix match for the rest. */
+function isActive(pathname: string, href: string) {
+  if (href === "/" || href === "/crm") return pathname === href;
+  return pathname.startsWith(href);
+}
 
 export function AppShell({ children }: { children: ReactNode }) {
   const pathname = usePathname() || "/";
@@ -60,36 +70,43 @@ export function AppShell({ children }: { children: ReactNode }) {
         </Link>
         <p className="px-6 pb-2 text-[10px] font-semibold uppercase tracking-[0.16em] text-brand-300/70">Lead CRM</p>
         <nav className="flex-1 space-y-0.5 overflow-y-auto px-3">
-          {NAV.map((n) => {
-            const active = n.href === "/" ? pathname === "/" : pathname.startsWith(n.href);
+          {NAV.map((n, i) => {
+            const active = isActive(pathname, n.href);
+            const showSection = n.section && n.section !== NAV[i - 1]?.section;
             return (
-              <Link
-                key={n.href}
-                href={n.href}
-                onClick={() => setOpen(false)}
-                aria-current={active ? "page" : undefined}
-                className={cx(
-                  "group relative flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition",
-                  active ? "bg-white/10 text-white shadow-inner" : "text-brand-200 hover:bg-white/5 hover:text-white",
+              <Fragment key={n.href}>
+                {showSection && (
+                  <p className="px-3 pb-1 pt-4 text-[10px] font-semibold uppercase tracking-[0.16em] text-brand-300/70">
+                    {n.section}
+                  </p>
                 )}
-              >
-                <span
+                <Link
+                  href={n.href}
+                  onClick={() => setOpen(false)}
+                  aria-current={active ? "page" : undefined}
                   className={cx(
-                    "absolute left-0 top-1/2 h-5 w-1 -translate-y-1/2 rounded-r-full transition",
-                    active ? "bg-cube-green" : "bg-transparent group-hover:bg-white/20",
-                  )}
-                  aria-hidden="true"
-                />
-                <span
-                  className={cx(
-                    "flex h-7 w-7 items-center justify-center rounded-md text-sm transition",
-                    active ? "bg-cube-green/20 text-cube-yellow" : "bg-white/5 text-brand-200 group-hover:text-white",
+                    "group relative flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition",
+                    active ? "bg-white/10 text-white shadow-inner" : "text-brand-200 hover:bg-white/5 hover:text-white",
                   )}
                 >
-                  {n.icon}
-                </span>
-                {n.label}
-              </Link>
+                  <span
+                    className={cx(
+                      "absolute left-0 top-1/2 h-5 w-1 -translate-y-1/2 rounded-r-full transition",
+                      active ? "bg-cube-green" : "bg-transparent group-hover:bg-white/20",
+                    )}
+                    aria-hidden="true"
+                  />
+                  <span
+                    className={cx(
+                      "flex h-7 w-7 items-center justify-center rounded-md text-sm transition",
+                      active ? "bg-cube-green/20 text-cube-yellow" : "bg-white/5 text-brand-200 group-hover:text-white",
+                    )}
+                  >
+                    {n.icon}
+                  </span>
+                  {n.label}
+                </Link>
+              </Fragment>
             );
           })}
         </nav>

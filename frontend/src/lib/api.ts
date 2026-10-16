@@ -3,6 +3,13 @@
 import type {
   AppSettings,
   CampaignSummary,
+  CrmActive,
+  CrmCalendar,
+  CrmCampaign,
+  CrmDayDetail,
+  CrmOverview,
+  CrmReport,
+  CrmTrend,
   DeliverabilityStats,
   DnsCheck,
   Draft,
@@ -27,6 +34,7 @@ import type {
   SenderAccount,
   SendResult,
   SettingsResponse,
+  SpamReport,
   Stats,
   WebsiteRecent,
   WebsiteResult,
@@ -107,6 +115,17 @@ const put = <T>(path: string, body: unknown) =>
 const patch = <T>(path: string, body: unknown) =>
   request<T>(path, { method: "PATCH", body: JSON.stringify(body) });
 const del = <T>(path: string) => request<T>(path, { method: "DELETE" });
+
+/** Build the ?from=&to=&days=&kind= query used by the CRM endpoints. */
+function crmQuery(opts?: { from?: string; to?: string; days?: number; kind?: string }) {
+  const q = new URLSearchParams();
+  if (opts?.from) q.set("from", opts.from);
+  if (opts?.to) q.set("to", opts.to);
+  if (opts?.days != null) q.set("days", String(opts.days));
+  if (opts?.kind) q.set("kind", opts.kind);
+  const s = q.toString();
+  return s ? `?${s}` : "";
+}
 
 export type AccountInput = Partial<
   Pick<
@@ -252,6 +271,30 @@ export const api = {
   manualRecent: () => get<{ drafts: Draft[] }>("/api/manual-email/recent"),
   job: <R>(id: string) => get<Job<R>>(`/api/jobs/${id}`),
   jobs: () => get<{ jobs: Job[]; active: Job | null }>("/api/jobs"),
+
+  // --- Custom CRM Part-II: analytics, calendar archive, reports ---
+  crmOverview: (opts?: { from?: string; to?: string; days?: number }) =>
+    get<CrmOverview>(`/api/crm/overview${crmQuery(opts)}`),
+  crmTrend: (opts?: { from?: string; to?: string; days?: number }) =>
+    get<CrmTrend>(`/api/crm/trend${crmQuery(opts)}`),
+  crmCampaigns: (opts?: { from?: string; to?: string; days?: number }) =>
+    get<{ campaigns: CrmCampaign[]; count: number }>(`/api/crm/campaigns${crmQuery(opts)}`),
+  crmActive: (hours = 24) => get<CrmActive>(`/api/crm/active?hours=${hours}`),
+  crmCalendar: (year: number, month: number) =>
+    get<CrmCalendar>(`/api/crm/calendar?year=${year}&month=${month}`),
+  crmDay: (date: string) => get<CrmDayDetail>(`/api/crm/day?date=${encodeURIComponent(date)}`),
+  crmReports: () => get<{ reports: CrmReport[]; count: number }>("/api/crm/reports"),
+  crmSaveReport: (body: { name?: string; from?: string; to?: string; days?: number }) =>
+    post<CrmReport>("/api/crm/reports", body),
+  crmDeleteReport: (id: number) => del<{ ok: boolean }>(`/api/crm/reports/${id}`),
+  crmSpam: (opts?: { from?: string; to?: string }) =>
+    get<{ items: SpamReport[]; count: number }>(`/api/crm/spam${crmQuery(opts)}`),
+  crmAddSpam: (body: { email: string; campaign_id?: string; lead_id?: number | null; source?: string; note?: string }) =>
+    post<SpamReport>("/api/crm/spam", body),
+  crmDeleteSpam: (id: number) => del<{ ok: boolean }>(`/api/crm/spam/${id}`),
+  /** Direct download URL for the CSV report (used by an <a download> link). */
+  crmExportUrl: (opts?: { from?: string; to?: string; days?: number; kind?: "campaigns" | "daily" }) =>
+    `${API_BASE_URL}/api/crm/export${crmQuery(opts)}`,
 
   /**
    * Downloads the real .xlsx produced by the backend (pandas + openpyxl)
