@@ -10,7 +10,7 @@ import { CuibexMark, CuibexWordmark, TriBar } from "./brand";
 import { Badge, cx, Metric, ProgressBar } from "./ui";
 import { AnimatedNumber } from "./motion";
 import type { Job } from "@/lib/types";
-import { AuthPanel } from "./auth-panel";
+import { useAuth } from "./auth-provider";
 
 const NAV: { href: string; label: string; icon: string; section?: string }[] = [
   { href: "/", label: "Dashboard", icon: "▦" },
@@ -47,6 +47,7 @@ function currentNav(pathname: string) {
 export function AppShell({ children }: { children: ReactNode }) {
   const pathname = usePathname() || "/";
   const { config, configError, dryRun } = useAppState();
+  const { user, signOut } = useAuth();
   const [open, setOpen] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
 
@@ -251,7 +252,10 @@ export function AppShell({ children }: { children: ReactNode }) {
             )}
           </nav>
 
-          <div className="mb-5"><AuthPanel /></div>
+          <div className="mb-5 flex items-center justify-between rounded-xl border border-slate-200 bg-white px-4 py-2.5 shadow-sm">
+            <p className="text-sm font-medium text-brand-900">Signed in as <span className="font-semibold">{user?.username}</span><span className="ml-2 rounded-full bg-brand-50 px-2 py-0.5 text-xs capitalize text-brand-700">{user?.role}</span></p>
+            <button type="button" onClick={signOut} className="text-sm font-medium text-brand-700 hover:underline">Sign out</button>
+          </div>
 
           {configError && (
             <div role="alert" className="mb-6 rounded-lg border border-l-4 border-cube-red/25 border-l-cube-red bg-cube-red-light px-4 py-3 text-sm text-[#7f1d1d]">

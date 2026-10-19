@@ -5,16 +5,19 @@ import { AppStateProvider } from "@/lib/app-state";
 import { AppShell } from "@/components/shell";
 import { IntroGate } from "@/components/intro";
 import { ToastProvider } from "@/components/toast";
+import { AuthProvider } from "@/components/auth-provider";
 
 export default function Providers({ children }: { children: ReactNode }) {
   return (
     <AppStateProvider>
       <ToastProvider>
-        {/* IntroGate sits inside the provider so data loading starts immediately,
-            and outside the shell so it can reveal the whole app at once. */}
-        <IntroGate>
-          <AppShell>{children}</AppShell>
-        </IntroGate>
+        <AuthProvider>
+          {/* IntroGate wraps only the authenticated CRM shell; login and signup
+              remain separate screens before any workspace UI is shown. */}
+          <IntroGate>
+            <AppShell>{children}</AppShell>
+          </IntroGate>
+        </AuthProvider>
       </ToastProvider>
     </AppStateProvider>
   );

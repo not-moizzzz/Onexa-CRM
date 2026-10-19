@@ -41,27 +41,32 @@ import type {
 } from "./types";
 
 export const API_BASE_URL = (
-  process.env.NEXT_PUBLIC_API_BASE_URL || "http://localhost:8000"
+  process.env.NEXT_PUBLIC_API_BASE_URL || "http://127.0.0.1:8000"
 ).replace(/\/+$/, "");
 
 export type AuthUser = { id: number; username: string; role: "admin" | "user"; status: string };
 
 export function setAccessToken(token: string | null) {
   try {
-    if (token) localStorage.setItem("cubix.access_token", token);
-    else localStorage.removeItem("cubix.access_token");
+    if (token) {
+      sessionStorage.setItem("cubix.access_token", token);
+      localStorage.removeItem("cubix.access_token");
+    } else {
+      sessionStorage.removeItem("cubix.access_token");
+      localStorage.removeItem("cubix.access_token");
+    }
   } catch { /* storage unavailable */ }
 }
 
 function authHeaders(): Record<string, string> {
   try {
-    const token = localStorage.getItem("cubix.access_token");
+    const token = sessionStorage.getItem("cubix.access_token") || localStorage.getItem("cubix.access_token");
     return token ? { Authorization: `Bearer ${token}` } : {};
   } catch { return {}; }
 }
 
 export function accessToken(): string | null {
-  try { return localStorage.getItem("cubix.access_token"); } catch { return null; }
+  try { return sessionStorage.getItem("cubix.access_token") || localStorage.getItem("cubix.access_token"); } catch { return null; }
 }
 
 export class ApiError extends Error {
@@ -107,6 +112,14 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
       0,
       `Cannot reach the backend at ${API_BASE_URL}. Is the FastAPI server running?`,
     );
+  }
+
+  if (res.status === 401 && path !== "/api/auth/login") {
+    setAccessToken(null);
+    if (typeof window !== "undefined") {
+      window.location.assign(`/login?next=${encodeURIComponent(window.location.pathname + window.location.search)}`);
+    }
+    throw new ApiError(401, "Your sign-in has expired or is no longer valid. Please sign in again.");
   }
 
   if (!res.ok) {

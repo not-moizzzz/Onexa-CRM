@@ -71,6 +71,14 @@ app = FastAPI(
     version="2.0.0",
 )
 
+app.include_router(outreach_router)
+app.include_router(workflow_router)
+app.include_router(crm_router)
+app.include_router(auth_router)
+app.include_router(admin_router)
+
+# Install CORS as the outermost ASGI middleware. Starlette's decorator-style
+# HTTP middleware can otherwise receive OPTIONS first and authenticate it.
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_origins,
@@ -80,17 +88,13 @@ app.add_middleware(
     expose_headers=["Content-Disposition", "X-Export-Rows", "X-Export-Scope"],
 )
 
-app.include_router(outreach_router)
-app.include_router(workflow_router)
-app.include_router(crm_router)
-app.include_router(auth_router)
-app.include_router(admin_router)
-
 
 @app.middleware("http")
 async def require_login(request: Request, call_next):
     """Require active accounts on CRM APIs, leaving health/config/signup public."""
     public = {"/api/health", "/api/config", "/api/auth/register", "/api/auth/login", "/openapi.json", "/docs", "/redoc"}
+    if settings.auth_enabled and request.method == "OPTIONS":
+        return await call_next(request)
     if settings.auth_enabled and request.url.path.startswith("/api/admin/"):
         try:
             require_active_admin(request)
@@ -102,6 +106,8 @@ async def require_login(request: Request, call_next):
         except HTTPException as exc:
             return JSONResponse(status_code=exc.status_code, content={"detail": exc.detail})
     return await call_next(request)
+
+
 
 _export_lock = threading.Lock()
 

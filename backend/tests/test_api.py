@@ -71,6 +71,8 @@ BASE = f"http://127.0.0.1:{PORT}"
 
 
 def _start_server():
+    import config.settings as cs
+    object.__setattr__(cs.settings, "auth_enabled", False)
     config = uvicorn.Config(app, host="127.0.0.1", port=PORT, log_level="warning")
     server = uvicorn.Server(config)
     threading.Thread(target=server.run, daemon=True).start()
@@ -1214,21 +1216,26 @@ class T11Robustness(unittest.TestCase):
 
         import config.settings as cs
         original_auth_enabled = cs.settings.auth_enabled
+        original_db = cs.settings.database_path
+        object.__setattr__(cs.settings, "database_path", Path(os.environ["DATABASE_PATH"]))
         object.__setattr__(cs.settings, "auth_enabled", True)
         auth.init_auth_db()
         auth.seed_admin()
         with TestClient(app) as client:
-            # Use an isolated, known bootstrap administrator if this test DB is fresh.
+            headers = {"Origin": "http://localhost:3000", "Access-Control-Request-Method": "GET",
+                       "Access-Control-Request-Headers": "authorization,content-type"}
+            self.assertEqual(client.options("/api/stats", headers=headers).status_code, 200)
+            # Replace this test user row with a known test-only credential.
             with auth.con() as c:
-                admin = c.execute("SELECT id FROM users WHERE username='darkknight'").fetchone()
-                if not admin:
-                    c.execute("INSERT INTO users(username,password_hash,role,status,created_at) VALUES(?,?,?,?,?)",
-                              ("darkknight", auth.password_hash("Seeaarem@ahha"), "admin", "Active", "2026-01-01"))
-                    c.commit()
+                c.execute("DELETE FROM users WHERE username='darkknight'")
+                c.execute("INSERT INTO users(username,password_hash,role,status,created_at) VALUES(?,?,?,?,?)",
+                          ("darkknight", auth.password_hash("Seeaarem@ahha"), "admin", "Active", "2026-01-01"))
+                c.commit()
             admin_login = client.post("/api/auth/login", json={"username": "darkknight", "password": "Seeaarem@ahha"})
             self.assertEqual(admin_login.status_code, 200, admin_login.text)
             admin_token = admin_login.json()["access_token"]
             self.assertEqual(auth.decode_token(admin_token)["role"], "admin")
+            self.assertEqual(client.options("/api/stats", headers={"Origin": "http://localhost:3000", "Access-Control-Request-Method": "GET", "Access-Control-Request-Headers": "authorization,content-type"}).status_code, 200)
             self.assertEqual(client.get("/api/stats").status_code, 401)
 
             user_reg = client.post("/api/auth/register", json={"username": "regular.user", "password": "SecureUserPass123!", "role": "user"})
@@ -1257,6 +1264,7 @@ class T11Robustness(unittest.TestCase):
             self.assertNotEqual(stored, "SecureAdminPass123!")
             self.assertTrue(stored.startswith("scrypt$"))
         object.__setattr__(cs.settings, "auth_enabled", original_auth_enabled)
+        object.__setattr__(cs.settings, "database_path", original_db)
 
     def test_gemini_retries_temporary_errors_only(self):
         import types
