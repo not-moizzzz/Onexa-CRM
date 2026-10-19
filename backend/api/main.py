@@ -16,7 +16,7 @@ BACKEND_DIR = Path(__file__).resolve().parent.parent
 if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
-from fastapi import FastAPI, HTTPException, Query  # noqa: E402
+from fastapi import FastAPI, HTTPException, Query, Request  # noqa: E402
 from fastapi.middleware.cors import CORSMiddleware  # noqa: E402
 from fastapi.responses import JSONResponse, Response  # noqa: E402
 
@@ -48,6 +48,9 @@ from config import app_settings  # noqa: E402
 from database.crm_db import init_crm  # noqa: E402
 from database.outreach_db import campaign_overview, init_outreach  # noqa: E402
 from mailer import accounts  # noqa: E402
+import auth  # noqa: E402
+from api.auth_routes import router as auth_router, admin_router  # noqa: E402
+from api.auth_routes import require_active_admin  # noqa: E402
 
 @asynccontextmanager
 async def lifespan(_app):
@@ -57,6 +60,7 @@ async def lifespan(_app):
     init_outreach()
     init_crm()
     accounts.ensure_env_account()
+    auth.seed_admin()
     yield
 
 
@@ -79,6 +83,25 @@ app.add_middleware(
 app.include_router(outreach_router)
 app.include_router(workflow_router)
 app.include_router(crm_router)
+app.include_router(auth_router)
+app.include_router(admin_router)
+
+
+@app.middleware("http")
+async def require_login(request: Request, call_next):
+    """Require active accounts on CRM APIs, leaving health/config/signup public."""
+    public = {"/api/health", "/api/config", "/api/auth/register", "/api/auth/login", "/openapi.json", "/docs", "/redoc"}
+    if settings.auth_enabled and request.url.path.startswith("/api/admin/"):
+        try:
+            require_active_admin(request)
+        except HTTPException as exc:
+            return JSONResponse(status_code=exc.status_code, content={"detail": exc.detail})
+    if settings.auth_enabled and request.url.path.startswith("/api/") and request.url.path not in public:
+        try:
+            auth.current_user(request)
+        except HTTPException as exc:
+            return JSONResponse(status_code=exc.status_code, content={"detail": exc.detail})
+    return await call_next(request)
 
 _export_lock = threading.Lock()
 

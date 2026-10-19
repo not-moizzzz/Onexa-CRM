@@ -106,16 +106,87 @@ def build_signature(identity=None):
     return f"\n\n{CLOSING_LINE}\n\nBest Regards,\n\n" + "\n".join(lines)
 
 
+
 def recipient_name(lead):
-    """
-    Who the email is addressed to: the contact's first name when known,
-    otherwise "<Business> team". Never the sender.
-    """
-    first = (str(lead.get("contact_name") or "").strip().split(" ") or [""])[0]
-    if first:
-        return first
-    business_name = str(lead.get("business_name", "")).strip()
-    return f"{business_name} team" if business_name else "there"
+    """Return the recipient's first name when known."""
+    if not isinstance(lead, dict):
+        return "there"
+
+    invalid_names = {
+        "unknown", "n/a", "none", "null",
+        "owner", "business owner", "not available", "team", "there",
+    }
+
+    for field in (
+        "owner_name",
+        "business_owner",
+        "founder_name",
+        "principal_name",
+        "contact_name",
+    ):
+        value = str(lead.get(field) or "").strip()
+
+        if not value or value.casefold() in invalid_names:
+            continue
+
+        # Handle names formatted as "Smith, John".
+        if "," in value:
+            parts = value.split(",", 1)
+            if parts[1].strip():
+                value = parts[1].strip()
+
+        first = value.split()[0].strip(".,;:")
+
+        if first and first.isalpha():
+            return first
+
+    business = str(lead.get("business_name") or "").strip()
+    return f"{business} team" if business else "the company team"
+
+
+
+# def recipient_name(lead):
+#     """Prefer the business owner's name, then a known contact."""
+#     if not isinstance(lead, dict):
+#         return "there"
+
+#     for field in (
+#         "owner_name",
+#         "business_owner",
+#         "founder_name",
+#         "principal_name",
+#         "contact_name",
+#     ):
+#         value = str(lead.get(field) or "").strip()
+
+#         if not value or value.lower() in {
+#             "unknown", "n/a", "none", "null",
+#             "owner", "business owner", "not available"
+#         }:
+#             continue
+
+#         # Handle "Smith, John" as well as "John Smith".
+#         if "," in value:
+#             parts = value.split(",", 1)
+#             if parts[1].strip():
+#                 value = parts[1].strip()
+
+#         first = value.split()[0].strip(".,;:")
+#         if first and first.isalpha():
+#             return first
+
+#     business = str(lead.get("business_name") or "").strip()
+#     return f"{business} team" if business else "there"
+
+#     """
+#     Who the email is addressed to: the contact's first name when known,
+#     otherwise "<Business> team". Never the sender.
+#     """
+#     first = (str(lead.get("contact_name") or "").strip().split(" ") or [""])[0]
+#     if first:
+#         return first
+#     business_name = str(lead.get("business_name", "")).strip()
+#     return f"{business_name} team" if business_name else "there"
 
 
 def render_template(template, lead, sender_name):
@@ -274,7 +345,7 @@ def _style_block(tone, seed):
     return (
         "\nCOMPANY RULES (always apply):\n" + _knowledge_rules() + "\n"
         f"- Never use these phrases: {AVOID_PHRASES}.\n"
-        f"OPENING: {opening_style(seed)}\n"
+        f"OPENING STYLE (after the required greeting): {opening_style(seed)}\n"
         + (f"TONE (requested by the user, takes priority): {t}\n" if t else "")
     )
 
@@ -356,6 +427,8 @@ def _service_section(service_id, general_text):
 def _common_rules(identity, max_words):
     company = identity.get("company") or "US Archit LLC"
     return f"""RULES:
+- Address the recipient using the exact greeting added by Python.
+  Never greet or address the sender.
 - The sender is {identity.get('name', '')} of {company}. Never greet or address the sender.
 - Plain text, no markdown, no emojis. Short paragraphs. At most one short list using "-".
 - At most {max_words} words in the body.
@@ -408,11 +481,26 @@ SERVICE TO OFFER (focus on this one; do not switch to another service):
 CONTACT HISTORY:
 {history_text}
 
+
 PERSONALISATION:
-- You may refer to what they do, using only the facts and quotes above (e.g. the kind of projects they
-  build). Do not invent details, numbers, locations, clients or opinions about their work.
-- Explain in one or two sentences how the service could help a business like theirs (e.g. permit
-  drawings, extra drafting capacity for upcoming projects, faster bids).
+- Begin the email with exactly: Hi {recipient_name(lead)},
+- This greeting is mandatory in the final body, including when regenerating only the body.
+- Use the prospect's verified website information above to personalise
+  the proposal. Refer to their actual services, customers, or project
+  types when those details are available.
+- Explain which US Archit service is relevant to their business and
+  why it could be useful to their team.
+- Describe practical benefits such as additional drafting capacity,
+  support with permit drawings, structural documentation, CAD
+  conversion, 3D renderings, BIM/Revit, shop drawings, or cost
+  estimating, but only when relevant to the selected service.
+- Make a specific proposal, not a generic list of every service.
+- If the prospect offers similar services, present US Archit as a
+  potential overflow, subcontracting, or white-label support partner.
+- Never invent a project, business need, owner name, or website detail.
+- If no verified owner/contact first name is present, address the company team (never "there").
+- If the website analysis contains insufficient information, keep
+  the proposal relevant but general.
 
 {_common_rules(identity, max_words)}"""
     prompt += _style_block(tone, seed or lead.get("website"))

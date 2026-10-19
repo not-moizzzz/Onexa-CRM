@@ -54,6 +54,7 @@ os.environ.update(
         "CORS_ORIGINS": "http://localhost:3000,http://127.0.0.1:3000",
     }
 )
+os.environ["AUTH_ENABLED"] = "false"  # legacy API regression suite runs without a browser login
 
 import uvicorn  # noqa: E402
 
@@ -612,6 +613,10 @@ class T08Units(unittest.TestCase):
         self.assertTrue(body.startswith("Hi Jane,\n\nWe help builders."), body)
         _, body = generate_email(SenderGreeter(), {"business_name": "Acme"}, None, sender_name="David Sam")
         self.assertTrue(body.startswith("Hi Acme team,"), body)
+        _, body = generate_email(SenderGreeter(), {"business_name": "Acme", "owner_name": "unknown", "contact_name": "there"})
+        self.assertTrue(body.startswith("Hi Acme team,"), body)
+        _, body = generate_email(SenderGreeter(), {})
+        self.assertTrue(body.startswith("Hi the company team,"), body)
 
     def test_signature_and_single_closing_line(self):
         from ai.email_generator import generate_email
@@ -930,6 +935,9 @@ class T10Workflows(unittest.TestCase):
         self.assertIn("Never guarantee permit approval", prompt)
         self.assertIn("Friendly and conversational", prompt)
         self.assertTrue(d["body"].startswith("Hi Summit Builders team,"), d["body"])
+        self.assertIn("exactly: Hi Summit Builders team,", prompt)
+        self.assertIn("Residential Additions & ADU Design", prompt)
+        self.assertIn("why it could be useful to their team", prompt)
 
     def test_03_not_relevant_business(self):
         b = self.analyze("bakery")
@@ -1020,7 +1028,7 @@ class T10Workflows(unittest.TestCase):
         self.assertEqual(d["campaign_id"], "MANUAL-EMAILS")
         self.assertEqual(d["context"]["kind"], "manual")
         self.assertEqual(d["proposal_id"], "")
-        self.assertTrue(d["body"].startswith("Hi there,"), d["body"])
+        self.assertTrue(d["body"].startswith("Hi the company team,"), d["body"])
         lead = db.find_lead_by_email("owner@unknown-co.test")
         self.assertEqual((lead["lead_status"], lead["source"]), ("NEW", "Manual email"))  # never "qualified"
         _, sendable, _ = call("GET", "/api/leads/sendable")
@@ -1199,6 +1207,57 @@ class T10Workflows(unittest.TestCase):
 
 
 class T11Robustness(unittest.TestCase):
+    def test_jwt_rbac_registration_and_admin_approval(self):
+        import auth
+        from fastapi.testclient import TestClient
+        from api.main import app
+
+        import config.settings as cs
+        original_auth_enabled = cs.settings.auth_enabled
+        object.__setattr__(cs.settings, "auth_enabled", True)
+        auth.init_auth_db()
+        auth.seed_admin()
+        with TestClient(app) as client:
+            # Use an isolated, known bootstrap administrator if this test DB is fresh.
+            with auth.con() as c:
+                admin = c.execute("SELECT id FROM users WHERE username='darkknight'").fetchone()
+                if not admin:
+                    c.execute("INSERT INTO users(username,password_hash,role,status,created_at) VALUES(?,?,?,?,?)",
+                              ("darkknight", auth.password_hash("Seeaarem@ahha"), "admin", "Active", "2026-01-01"))
+                    c.commit()
+            admin_login = client.post("/api/auth/login", json={"username": "darkknight", "password": "Seeaarem@ahha"})
+            self.assertEqual(admin_login.status_code, 200, admin_login.text)
+            admin_token = admin_login.json()["access_token"]
+            self.assertEqual(auth.decode_token(admin_token)["role"], "admin")
+            self.assertEqual(client.get("/api/stats").status_code, 401)
+
+            user_reg = client.post("/api/auth/register", json={"username": "regular.user", "password": "SecureUserPass123!", "role": "user"})
+            self.assertEqual(user_reg.status_code, 201, user_reg.text)
+            user_login = client.post("/api/auth/login", json={"username": "regular.user", "password": "SecureUserPass123!"})
+            self.assertEqual(user_login.status_code, 200, user_login.text)
+            user_token = user_login.json()["access_token"]
+            self.assertEqual(auth.decode_token(user_token)["role"], "user")
+            self.assertEqual(client.get("/api/admin/admin-requests", headers={"Authorization": f"Bearer {user_token}"}).status_code, 403)
+            self.assertEqual(client.get("/api/stats", headers={"Authorization": f"Bearer {user_token}"}).status_code, 200)
+
+            request = client.post("/api/auth/register", json={"username": "new.admin", "password": "SecureAdminPass123!", "role": "admin"})
+            self.assertEqual(request.status_code, 201, request.text)
+            pending_id = request.json()["user"]["id"]
+            pending_login = client.post("/api/auth/login", json={"username": "new.admin", "password": "SecureAdminPass123!"})
+            self.assertEqual(pending_login.status_code, 403)
+            requests = client.get("/api/admin/admin-requests", headers={"Authorization": f"Bearer {admin_token}"})
+            self.assertIn(pending_id, [u["id"] for u in requests.json()["requests"]])
+            approved = client.post(f"/api/admin/admin-requests/{pending_id}/approve", headers={"Authorization": f"Bearer {admin_token}"})
+            self.assertEqual(approved.status_code, 200, approved.text)
+            fresh_login = client.post("/api/auth/login", json={"username": "new.admin", "password": "SecureAdminPass123!"})
+            self.assertEqual(fresh_login.status_code, 200, fresh_login.text)
+            self.assertEqual(auth.decode_token(fresh_login.json()["access_token"])["role"], "admin")
+            from database.db import rows
+            stored = rows("SELECT password_hash FROM users WHERE username='new.admin'")[0]["password_hash"]
+            self.assertNotEqual(stored, "SecureAdminPass123!")
+            self.assertTrue(stored.startswith("scrypt$"))
+        object.__setattr__(cs.settings, "auth_enabled", original_auth_enabled)
+
     def test_gemini_retries_temporary_errors_only(self):
         import types
         import ai.gemini_client as gc

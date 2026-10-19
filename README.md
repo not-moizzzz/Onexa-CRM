@@ -150,9 +150,14 @@ opening, value and call to action per type live in one file:
   opt-out line and your postal address (CAN-SPAM). Add people who opt out to
   the **Do-not-email list**.
 
-Security: the app has no login and is meant to run only on your own PC
-(`API_HOST=127.0.0.1`; Docker ports are bound to 127.0.0.1). Don't expose it to
-a network.
+Security: the API requires JWT authentication for CRM endpoints. User accounts
+are active on registration; admin accounts remain pending until approved by an
+active administrator. Set `JWT_SECRET` to a random value of at least 32
+characters and `BOOTSTRAP_ADMIN_PASSWORD` to the initial admin password in your
+private `.env` before first startup. The bootstrap username defaults to
+`darkknight`. If `JWT_SECRET` is omitted, the backend creates a private
+`backend/data/.jwt_secret` file. Never expose the API without HTTPS and an
+appropriate network boundary.
 
 ## Docker (optional)
 

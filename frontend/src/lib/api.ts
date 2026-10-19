@@ -44,6 +44,26 @@ export const API_BASE_URL = (
   process.env.NEXT_PUBLIC_API_BASE_URL || "http://localhost:8000"
 ).replace(/\/+$/, "");
 
+export type AuthUser = { id: number; username: string; role: "admin" | "user"; status: string };
+
+export function setAccessToken(token: string | null) {
+  try {
+    if (token) localStorage.setItem("cubix.access_token", token);
+    else localStorage.removeItem("cubix.access_token");
+  } catch { /* storage unavailable */ }
+}
+
+function authHeaders(): Record<string, string> {
+  try {
+    const token = localStorage.getItem("cubix.access_token");
+    return token ? { Authorization: `Bearer ${token}` } : {};
+  } catch { return {}; }
+}
+
+export function accessToken(): string | null {
+  try { return localStorage.getItem("cubix.access_token"); } catch { return null; }
+}
+
 export class ApiError extends Error {
   status: number;
   detail: unknown;
@@ -79,7 +99,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   try {
     res = await fetch(`${API_BASE_URL}${path}`, {
       ...init,
-      headers: { "Content-Type": "application/json", ...(init?.headers || {}) },
+      headers: { "Content-Type": "application/json", ...authHeaders(), ...(init?.headers || {}) },
       cache: "no-store",
     });
   } catch {
@@ -154,6 +174,18 @@ export type DraftPatch = Partial<Pick<Draft, "subject" | "body" | "recipient_typ
 };
 
 export const api = {
+  register: (body: { username: string; password: string; role: "user" | "admin" }) =>
+    post<{ user: AuthUser; message: string }>("/api/auth/register", body),
+  login: async (body: { username: string; password: string }) => {
+    const result = await post<{ access_token: string; token_type: string; user: AuthUser }>("/api/auth/login", body);
+    setAccessToken(result.access_token);
+    return result;
+  },
+  logout: () => setAccessToken(null),
+  me: () => get<{ user: AuthUser }>("/api/auth/me"),
+  pendingAdminRequests: () => get<{ requests: (AuthUser & { created_at: string })[] }>("/api/admin/admin-requests"),
+  approveAdmin: (id: number) => post<{ user: AuthUser; message: string }>(`/api/admin/admin-requests/${id}/approve`, {}),
+  rejectAdmin: (id: number) => post<{ ok: boolean; status: string }>(`/api/admin/admin-requests/${id}/reject`, {}),
   health: () => get<{ status: string; active_job: Job | null }>("/api/health"),
   config: () => get<PublicConfig>("/api/config"),
   stats: () => get<Stats>("/api/stats"),

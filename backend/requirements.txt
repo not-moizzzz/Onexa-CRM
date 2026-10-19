@@ -13,3 +13,5 @@ pydantic>=2.7,<3
 
 # Encrypting saved SMTP passwords (already installed via google-auth; listed explicitly)
 cryptography>=42
+
+# Auth uses stdlib scrypt and HMAC JWTs; no additional auth package needed.

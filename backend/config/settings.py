@@ -89,6 +89,13 @@ class Settings:
     database_path: Path = _path("DATABASE_PATH", BACKEND_DIR / "data" / "leads.db")
     export_dir: Path = _path("EXPORT_DIR", BACKEND_DIR / "exports")
 
+    # --- Authentication ---
+    auth_enabled: bool = b(os.getenv("AUTH_ENABLED", "true"), True)
+    jwt_secret: str = os.getenv("JWT_SECRET", "")
+    jwt_expiry_minutes: int = max(5, _int("JWT_EXPIRY_MINUTES", 720))
+    bootstrap_admin_username: str = os.getenv("BOOTSTRAP_ADMIN_USERNAME", "darkknight")
+    bootstrap_admin_password: str = os.getenv("BOOTSTRAP_ADMIN_PASSWORD", "")
+
     # --- API server (new) ---
     api_host: str = os.getenv("API_HOST", "127.0.0.1")
     api_port: int = _int("API_PORT", 8000)

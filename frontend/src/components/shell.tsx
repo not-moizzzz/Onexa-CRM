@@ -10,6 +10,7 @@ import { CuibexMark, CuibexWordmark, TriBar } from "./brand";
 import { Badge, cx, Metric, ProgressBar } from "./ui";
 import { AnimatedNumber } from "./motion";
 import type { Job } from "@/lib/types";
+import { AuthPanel } from "./auth-panel";
 
 const NAV: { href: string; label: string; icon: string; section?: string }[] = [
   { href: "/", label: "Dashboard", icon: "▦" },
@@ -249,6 +250,8 @@ export function AppShell({ children }: { children: ReactNode }) {
               </>
             )}
           </nav>
+
+          <div className="mb-5"><AuthPanel /></div>
 
           {configError && (
             <div role="alert" className="mb-6 rounded-lg border border-l-4 border-cube-red/25 border-l-cube-red bg-cube-red-light px-4 py-3 text-sm text-[#7f1d1d]">

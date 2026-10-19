@@ -3,6 +3,7 @@
 .env.*
 !.env.example
 !.env.template
+backend/data/.jwt_secret
 
 # Python
 .venv/
