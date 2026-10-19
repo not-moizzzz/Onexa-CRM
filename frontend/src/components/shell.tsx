@@ -326,6 +326,12 @@ export function JobPanel({ job, error, title }: { job: Job | null; error?: strin
   const [showLog, setShowLog] = useState(false);
   if (!job && !error) return null;
   const running = job && (job.status === "running" || job.status === "queued");
+  const granular = job?.type === "qualify" && job.progress.total <= 12;
+  const count = Math.max(0, job?.progress.total || 0);
+  const current = Math.max(0, Math.min(job?.progress.current || 0, count));
+  const itemLabel = job?.progress.message.match(/^Processing\s+(.*)$/i)?.[1]?.trim();
+  const statusSteps = ["Checking the business website", "Matching relevant services", "Scoring the lead", "Running AI qualification"];
+  const stepIndex = (current + 1) % statusSteps.length;
   return (
     <div className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-card" data-testid="job-panel">
       <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
@@ -340,13 +346,46 @@ export function JobPanel({ job, error, title }: { job: Job | null; error?: strin
         )}
       </div>
       {running && (
-        <div className="space-y-1">
-          <ProgressBar current={job!.progress.current} total={job!.progress.total} />
-          <p className="text-xs text-slate-500">
-            {job!.progress.total > 0 && `${job!.progress.current}/${job!.progress.total} · `}
-            {job!.progress.message || "Working…"}
-          </p>
-        </div>
+        job!.type === "qualify" ? (
+          <div className="space-y-3" aria-live="polite" aria-atomic="true">
+            <div className="flex items-center gap-3 rounded-xl bg-brand-50 px-3 py-3 ring-1 ring-inset ring-brand-100">
+              <span className="relative flex h-3 w-3 shrink-0" aria-hidden="true">
+                <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-cube-green opacity-60 motion-reduce:animate-none" />
+                <span className="relative inline-flex h-3 w-3 rounded-full bg-cube-green" />
+              </span>
+              <div className="min-w-0 flex-1">
+                <p className="text-sm font-semibold text-brand-900">
+                  {granular && itemLabel ? `Evaluating ${itemLabel}` : "AI is evaluating your leads"}
+                </p>
+                <p className="mt-0.5 text-xs text-brand-700">
+                  {granular ? statusSteps[stepIndex] : `Processing batch · ${current} of ${count} leads complete`}
+                </p>
+              </div>
+              {count > 0 && <span className="shrink-0 text-xs font-semibold tabular-nums text-brand-800">{current}/{count}</span>}
+            </div>
+            <ProgressBar current={current} total={count} />
+            {granular && count > 0 && (
+              <ol className="grid gap-1 sm:grid-cols-2" aria-label="Lead qualification progress">
+                {Array.from({ length: count }, (_, i) => {
+                  const done = i < current;
+                  const active = i === current && current < count;
+                  const name = active && itemLabel ? itemLabel : `Lead ${i + 1}`;
+                  return <li key={i} className={`flex min-w-0 items-center gap-2 rounded-md px-2 py-1.5 text-xs ${active ? "bg-brand-50 text-brand-900" : done ? "text-emerald-700" : "text-slate-400"}`}>
+                    <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${active ? "animate-pulse bg-cube-green motion-reduce:animate-none" : done ? "bg-emerald-500" : "bg-slate-300"}`} aria-hidden="true" />
+                    <span className="truncate">{name}</span>
+                    <span className="ml-auto shrink-0">{done ? "Done" : active ? "Working" : "Queued"}</span>
+                  </li>;
+                })}
+              </ol>
+            )}
+            {!granular && <p className="text-xs text-slate-500">Batch progress updates are summarized to keep large runs responsive.</p>}
+          </div>
+        ) : (
+          <div className="space-y-1">
+            <ProgressBar current={job!.progress.current} total={job!.progress.total} />
+            <p className="text-xs text-slate-500">{job!.progress.total > 0 && `${job!.progress.current}/${job!.progress.total} · `}{job!.progress.message || "Working…"}</p>
+          </div>
+        )
       )}
       {job?.status === "failed" && <p className="text-sm text-rose-700">{job.error}</p>}
       {error && <p className="text-sm text-rose-700">{error}</p>}

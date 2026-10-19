@@ -210,8 +210,10 @@ export function useJob<R>(
   onMissing?: () => void,
 ) {
   const [job, setJob] = useState<Job<R> | null>(null);
+  const [progressSnapshot, setProgressSnapshot] = useState<Job<R> | null>(null);
   const [error, setError] = useState<string | null>(null);
   const doneRef = useRef<string | null>(null);
+  const lastProgressPaint = useRef(0);
   const onDoneRef = useRef(onDone);
   onDoneRef.current = onDone;
   const onMissingRef = useRef(onMissing);
@@ -220,6 +222,7 @@ export function useJob<R>(
   useEffect(() => {
     if (!jobId) {
       setJob(null);
+      setProgressSnapshot(null);
       setError(null);
       return;
     }
@@ -230,7 +233,13 @@ export function useJob<R>(
       try {
         const j = await api.job<R>(jobId);
         if (cancelled) return;
-        setJob(j);
+        const now = Date.now();
+        const terminal = j.status === "succeeded" || j.status === "failed";
+        if (terminal || now - lastProgressPaint.current >= 250) {
+          lastProgressPaint.current = now;
+          setProgressSnapshot(j);
+          setJob(j);
+        }
         setError(null);
         if (j.status === "succeeded" || j.status === "failed") {
           if (doneRef.current !== j.id) {
@@ -258,6 +267,7 @@ export function useJob<R>(
     };
   }, [jobId]);
 
+  const visibleJob = job && (job.status === "succeeded" || job.status === "failed") ? job : progressSnapshot || job;
   const running = !!job && (job.status === "queued" || job.status === "running");
-  return { job, error, running };
+  return { job: visibleJob, error, running };
 }
