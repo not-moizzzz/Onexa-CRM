@@ -199,12 +199,14 @@ never retried: the address is added to the central do-not-email list and the lea
 to `BOUNCED` (the AI qualification decision is left untouched). A campaign that produces
 `CAMPAIGN_BOUNCE_PAUSE_THRESHOLD` (3) permanent bounces in one day is paused automatically.
 
-**One-click unsubscribe (RFC 8058).** Every real email now carries a `List-Unsubscribe` header with both a
-`mailto:` and an `https://…/api/unsubscribe/<token>` URL, plus `List-Unsubscribe-Post: List-Unsubscribe=One-Click`.
-`GET /api/unsubscribe/<token>` shows a human page and performs the opt-out; `POST` is the one-click target
-used by mailbox providers. Both add the address to the do-not-email list and cancel any open draft to it.
-Tokens are stable per address (`unsubscribe_tokens` table). The public base URL is the
-`unsubscribe_base_url` setting (default `http://127.0.0.1:8000`).
+**One-click unsubscribe (RFC 8058).** Every real email carries a `List-Unsubscribe` header with both a
+`mailto:` and an `https://…/unsubscribe/<token>` URL, plus `List-Unsubscribe-Post: List-Unsubscribe=One-Click`.
+The visible footer link is a branded **"Unsubscribe here"** hyperlink (HTML part) — the API host is never
+shown to recipients. `GET /unsubscribe/<token>` on the web app shows a branded page and performs the opt-out;
+`POST` is the one-click target used by mailbox providers. Both add the address to the do-not-email list and
+cancel any open draft to it. Tokens are stable per address (`unsubscribe_tokens` table). The public base URL
+is the `unsubscribe_base_url` setting (default `http://localhost:3000`, the web app — set it to your public
+domain in production). The backend keeps `GET/POST /api/unsubscribe/<token>` for already-sent links.
 
 **Sending limits.** Two new settings, both `0 = off`: `global_daily_limit` (all accounts) and
 `campaign_daily_limit` (one campaign). When a limit is reached the remaining drafts are skipped — never
@@ -223,13 +225,14 @@ from every stored error message.
 failures, permanent bounces, unsubscribes, suppressed addresses and paused accounts/campaigns for today,
 with the provider spam-rate thresholds as guidance. SMTP cannot see spam complaints, so none are invented.
 
-**Files:** `backend/mailer/smtp_sender.py` (headers, error classification, redaction),
+**Files:** `backend/mailer/smtp_sender.py` (headers, HTML alternative, error classification, redaction),
 `backend/mailer/accounts.py` (backoff, pause kinds, clear-cooldown gate, TLS in `dns_check`),
 `backend/database/outreach_db.py` (`unsubscribe_tokens`, campaign pause columns, deliverability aggregates),
-`backend/config/app_settings.py` (limits, unsubscribe URL, footer), `backend/outreach.py` (limits,
-suppression, unsubscribe, `record_send_ok`), `backend/api/outreach_routes.py` (unsubscribe, deliverability,
-pause/resume, clear-cooldown reason), and the matching frontend types, API client, Settings, Campaigns and
-History views.
+`backend/config/app_settings.py` (limits, branded unsubscribe URL, plain-text + HTML footer),
+`backend/outreach.py` (limits, suppression, unsubscribe, `record_send_ok`),
+`backend/api/outreach_routes.py` (unsubscribe, deliverability, pause/resume, clear-cooldown reason),
+`frontend/src/app/unsubscribe/[token]/route.ts` (branded unsubscribe page + one-click target), and the
+matching frontend types, API client, Settings, Campaigns and History views.
 
 **Tests:** `T12EmailSafety` (8 cases) covers the malformed-address block, one-click unsubscribe, permanent
 bounce suppression, the global and per-campaign limits, campaign pause/resume, automatic pause after

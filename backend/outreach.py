@@ -748,6 +748,7 @@ def send_drafts(draft_ids, dry: bool, progress: Callable = _noop, log: Callable 
         to, subject = d["recipient_email"], d["subject"]
         unsub = app_settings.unsubscribe_url(to)
         body = d["body"] + app_settings.compliance_footer(unsub)
+        html_body = app_settings.html_email(d["body"], unsub)
         acc_id = row["id"]
 
         if dry:
@@ -784,7 +785,7 @@ def send_drafts(draft_ids, dry: bool, progress: Callable = _noop, log: Callable 
             log(f"Sending to {to} from {conn['from_email']}...")
             message_id = mailers[acc_id].send(to, subject, body, sender_name=conn.get("from_name") or None,
                                               unsubscribe_mailto=conn.get("from_email"),
-                                              unsubscribe_url=unsub or None)
+                                              unsubscribe_url=unsub or None, html_body=html_body)
         except Exception as e:  # noqa: BLE001
             kind, message, cooldown = accounts.record_send_error(acc_id, e, password=conn.get("password"))
             permanent = is_permanent_recipient_error(e)

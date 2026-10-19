@@ -18,6 +18,7 @@ import time
 import unittest
 import urllib.error
 import urllib.request
+from email import message_from_string, policy
 from pathlib import Path
 
 BACKEND = Path(__file__).resolve().parent.parent
@@ -480,7 +481,15 @@ class T06Send(unittest.TestCase):
         self.assertIn("List-Unsubscribe:", data)
         self.assertIn("<mailto:sender@cubix.test?subject=unsubscribe>", data)
         self.assertIn("List-Unsubscribe-Post: List-Unsubscribe=One-Click", data)
-        self.assertIn("/api/unsubscribe/", data)
+        # The visible unsubscribe link is branded (the web app), never the API host.
+        self.assertIn("/unsubscribe/", data)
+        self.assertNotIn("/api/unsubscribe/", data)
+        parsed = message_from_string(data, policy=policy.default)
+        html = next((p.get_content() for p in parsed.walk()
+                     if p.get_content_type() == "text/html"), "")
+        self.assertIn("Unsubscribe here", html)
+        self.assertIn("/unsubscribe/", html)
+        self.assertNotIn("/api/unsubscribe/", html)
         self.assertIn("Subject: Edited subject", "\n".join(m["data"] for m in SMTP.messages))
 
         _, d, _ = call("GET", f"/api/drafts/{acme['id']}")
@@ -1300,8 +1309,9 @@ class T12EmailSafety(unittest.TestCase):
         email = "oneclick-leave@optout.test"
         d = self.approved(email)
         _, pv, _ = call("GET", f"/api/drafts/{d['id']}/preview")
-        self.assertIn("/api/unsubscribe/", pv["unsubscribe_url"])
-        self.assertIn("/api/unsubscribe/", pv["list_unsubscribe"])
+        self.assertIn("/unsubscribe/", pv["unsubscribe_url"])
+        self.assertNotIn("/api/", pv["unsubscribe_url"])
+        self.assertIn("/unsubscribe/", pv["list_unsubscribe"])
         token = pv["unsubscribe_url"].rsplit("/", 1)[-1]
         # the same address always gets the same link
         _, pv2, _ = call("GET", f"/api/drafts/{d['id']}/preview")

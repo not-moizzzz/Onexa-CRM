@@ -6,6 +6,7 @@ saved on the Settings page overrides the .env default; saving an empty
 value for a sender-identity field goes back to the .env value.
 """
 
+import html as _html
 import re
 
 from ai.recipient_strategy import RECIPIENT_TYPE_KEYS
@@ -98,9 +99,10 @@ SCHEMA = {
     # Safety limits shared across accounts / per campaign (0 = limit off).
     "global_daily_limit": (0, _int(0, 10000)),
     "campaign_daily_limit": (0, _int(0, 10000)),
-    # Public base URL used in one-click unsubscribe links, e.g.
-    # https://crm.example.com (empty = http://127.0.0.1:8000).
-    "unsubscribe_base_url": ("http://127.0.0.1:8000", _str(300)),
+    # Public base URL of the branded unsubscribe page (the web app, not the
+    # API), e.g. https://crm.example.com. Emails link to
+    # {base}/unsubscribe/<token>, so the API host is never shown to recipients.
+    "unsubscribe_base_url": ("http://localhost:3000", _str(300)),
     # Drafts that pass every check are created ready to send; you still
     # confirm each send. Off = every draft needs its own Approve click.
     "auto_approve_drafts": (True, _bool),
@@ -151,18 +153,18 @@ def identity():
 
 
 def unsubscribe_url(email):
-    """One-click unsubscribe link for a recipient (stable per address)."""
+    """Branded one-click unsubscribe link for a recipient (stable per address)."""
     from database import outreach_db
 
     token = outreach_db.get_or_create_token(email)
     if not token:
         return ""
-    base = str(get_all()["unsubscribe_base_url"] or "http://127.0.0.1:8000").rstrip("/")
-    return f"{base}/api/unsubscribe/{token}"
+    base = str(get_all()["unsubscribe_base_url"] or "http://localhost:3000").rstrip("/")
+    return f"{base}/unsubscribe/{token}"
 
 
 def compliance_footer(unsubscribe_url=""):
-    """Opt-out line + postal address appended to every real email."""
+    """Opt-out line + postal address appended to every real email (plain text)."""
     s = get_all()
     parts = []
     if s["company_postal_address"]:
@@ -170,5 +172,40 @@ def compliance_footer(unsubscribe_url=""):
     if s["include_opt_out_line"] and s["opt_out_text"]:
         parts.append(s["opt_out_text"])
     if unsubscribe_url:
-        parts.append(f"One-click unsubscribe: {unsubscribe_url}")
+        parts.append(f"Unsubscribe here: {unsubscribe_url}")
     return ("\n\n--\n" + "\n".join(parts)) if parts else ""
+
+
+def html_footer(unsubscribe_url=""):
+    """HTML compliance footer with a branded 'Unsubscribe here' link."""
+    s = get_all()
+    parts = []
+    if s["company_postal_address"]:
+        parts.append(_html.escape(str(s["company_postal_address"])))
+    if s["include_opt_out_line"] and s["opt_out_text"]:
+        parts.append(_html.escape(str(s["opt_out_text"])))
+    if unsubscribe_url:
+        href = _html.escape(str(unsubscribe_url), quote=True)
+        parts.append(
+            f'<a href="{href}" style="color:#1d4a80;text-decoration:underline;">'
+            "Unsubscribe here</a>"
+        )
+    if not parts:
+        return ""
+    return (
+        '<div style="margin-top:24px;padding-top:16px;border-top:1px solid #d9e4f1;'
+        'font-size:12px;line-height:1.6;color:#5a81b6;">' + "<br>".join(parts) + "</div>"
+    )
+
+
+def html_email(body, unsubscribe_url=""):
+    """A branded HTML alternative for a plain-text email body."""
+    text = _html.escape(str(body or "")).replace("\n", "<br>")
+    return (
+        '<!doctype html><html><body style="margin:0;padding:0;background:#f4f6fa;">'
+        '<div style="max-width:600px;margin:0 auto;padding:32px 24px;'
+        "font-family:Inter,Segoe UI,Roboto,Helvetica,Arial,sans-serif;"
+        'font-size:15px;line-height:1.65;color:#0f172a;">'
+        f"{text}{html_footer(unsubscribe_url)}"
+        "</div></body></html>"
+    )

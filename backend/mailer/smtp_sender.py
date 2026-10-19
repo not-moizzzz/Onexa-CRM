@@ -66,7 +66,7 @@ class SMTPMailer:
                 pass
 
     def send(self, to_email, subject, body, sender_name=None, unsubscribe_mailto=None,
-             unsubscribe_url=None):
+             unsubscribe_url=None, html_body=None):
         a = self.account
         from_email = a.get("from_email") or a["username"]
         m = EmailMessage()
@@ -86,6 +86,11 @@ class SMTPMailer:
                 # RFC 8058 one-click unsubscribe (Gmail, Outlook...).
                 m["List-Unsubscribe-Post"] = "List-Unsubscribe=One-Click"
         m.set_content(body)
+        if html_body:
+            # Branded HTML alternative (multipart/alternative). The visible
+            # "Unsubscribe here" link lives here; the plain-text part is kept
+            # unchanged for clients that do not render HTML.
+            m.add_alternative(html_body, subtype="html")
 
         with self._connect() as s:
             refused = s.send_message(m)
