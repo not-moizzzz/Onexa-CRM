@@ -50,7 +50,7 @@ os.environ.update(
         "SENDER_WEBSITE": "www.cubix.test",
         "SENDER_EMAIL": "hello@cubix.test",
         "DRY_RUN": "true",
-        "MAX_EMAILS_PER_RUN": "10",
+        "MAX_EMAILS_PER_RUN": "100",
         "CORS_ORIGINS": "http://localhost:3000,http://127.0.0.1:3000",
     }
 )
@@ -177,6 +177,8 @@ class T02Search(unittest.TestCase):
     def test_a_validation(self):
         s, b, _ = call("POST", "/api/leads/search", {**SEARCH, "keyword": "  "})
         self.assertEqual(s, 422)
+        s, _, _ = call("POST", "/api/leads/search", {**SEARCH, "limit": 51})
+        self.assertEqual(s, 422)
         self.assertIn("Please enter a business keyword.", json.dumps(b))
         s, b, _ = call("POST", "/api/leads/search", {**SEARCH, "state": ""})
         self.assertEqual(s, 422)
@@ -184,7 +186,7 @@ class T02Search(unittest.TestCase):
         s, b, _ = call("POST", "/api/leads/search", {**SEARCH, "county": "Nowhere"})
         self.assertEqual(s, 422)
         self.assertEqual(b["detail"], "Please select a County.")
-        s, b, _ = call("POST", "/api/leads/search", {**SEARCH, "limit": 51})
+        s, b, _ = call("POST", "/api/leads/search", {**SEARCH, "limit": 101})
         self.assertEqual(s, 422)
 
     def test_b_upstream_error_is_reported(self):
@@ -355,13 +357,13 @@ class T06Send(unittest.TestCase):
         self.assertEqual(SMTP.connections, 0)
 
     def test_b_max_send_bounds(self):
-        s, _, _ = call("POST", "/api/campaigns/send", {"dry_run": True, "max_send": 11})
+        s, _, _ = call("POST", "/api/campaigns/send", {"dry_run": True, "max_send": 101})
         self.assertEqual(s, 422)
         s, _, _ = call("POST", "/api/campaigns/send", {"dry_run": True, "max_send": 0})
         self.assertEqual(s, 422)
 
     def test_c_insufficient_sends_nothing(self):
-        s, job, _ = call("POST", "/api/campaigns/send", {"dry_run": True, "max_send": 10})
+        s, job, _ = call("POST", "/api/campaigns/send", {"dry_run": True, "max_send": 100})
         j = wait_job(job["id"])
         self.assertEqual(j["result"]["outcome"], "insufficient")
         self.assertIn("Only 3 leads are currently available.", j["result"]["message"])
@@ -404,6 +406,7 @@ class T06Send(unittest.TestCase):
         env = [a for a in acc["accounts"] if a["source"] == "env"][0]
         self.assertEqual(acc["default_id"], env["id"])
         self.assertTrue(env["has_password"])
+        self.assertEqual(env["min_delay_seconds"], 10)
         # No waiting between test sends.
         s, _, _ = call("PATCH", f"/api/sender-accounts/{env['id']}", {"min_delay_seconds": 0})
         self.assertEqual(s, 200)
@@ -735,6 +738,7 @@ class T09Outreach(unittest.TestCase):
         self.assertEqual(s, 200, b)
         _, b, _ = call("GET", "/api/settings")
         self.assertEqual(b["settings"]["ai_max_words"], 120)
+        self.assertEqual(b["settings"]["max_emails_per_run"], 100)
         self.assertEqual(b["identity"]["company"], "US Archit LLC")
         self.assertIn("1 Test St", b["footer_preview"])
         _, cfg, _ = call("GET", "/api/config")

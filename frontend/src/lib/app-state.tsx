@@ -75,7 +75,7 @@ function save(key: string, value: unknown) {
 export function AppStateProvider({ children }: { children: ReactNode }) {
   const [criteria, setCriteriaState] = useState<Criteria>(DEFAULT_CRITERIA);
   const [dryRun, setDryRunState] = useState<boolean>(true);
-  const [maxSend, setMaxSendState] = useState<number>(10);
+  const [maxSend, setMaxSendState] = useState<number>(100);
   const [stats, setStats] = useState<Stats | null>(null);
   const [statsError, setStatsError] = useState<string | null>(null);
   const [config, setConfig] = useState<PublicConfig | null>(null);
@@ -107,11 +107,11 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
         setConfig(c);
         setConfigError(null);
         // Original: Dry Run checkbox defaults to settings.dry_run,
-        // Max emails/run defaults to min(settings.max_emails_per_run, 10).
+        // Max emails/run defaults to the configured cap (at most 100).
         if (!runSettingsLoaded.current) {
           const saved = load<{ dryRun?: boolean; maxSend?: number }>("cubix.run", {});
           setDryRunState(saved.dryRun ?? c.dry_run_default);
-          setMaxSendState(saved.maxSend ?? Math.min(c.max_emails_per_run, 10));
+          setMaxSendState(Math.min(c.max_emails_per_run, 100));
           runSettingsLoaded.current = true;
         }
       })
@@ -152,7 +152,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
 
   const setMaxSend = useCallback(
     (v: number) => {
-      const clamped = Math.max(1, Math.min(10, Math.round(v || 1)));
+      const clamped = Math.max(1, Math.min(100, Math.round(v || 1)));
       setMaxSendState(clamped);
       save("cubix.run", { dryRun, maxSend: clamped });
     },

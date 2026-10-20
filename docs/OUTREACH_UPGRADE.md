@@ -178,7 +178,7 @@ verified for content; the quality of real AI wording must be checked on a few re
 
 ## 7. Open items / needs a decision
 
-* **Max 10 emails per send run** is unchanged (hard cap in code). With "thousands of emails" this is a
+* **Max 100 emails per send run** is the hard cap in code. With "thousands of emails" this is a
   deliverability vs. effort trade-off the business should decide; raising it is a one-line change but
   daily account limits and warm-up still apply.
 * **Proposal #3 / #25 (plan stamping)** are in the company's own materials; the AI is told to treat

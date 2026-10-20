@@ -67,13 +67,15 @@ def proposals():
 
 @router.get("/api/settings")
 def get_settings():
+    s = app_settings.get_all()
+    s["max_emails_per_run"] = min(s["max_emails_per_run"], 100)
     return {
-        "settings": app_settings.get_all(),
+        "settings": s,
         "env_defaults": {
             "sender_name": settings.sender_name, "sender_title": settings.sender_title,
             "sender_company": settings.sender_company, "sender_website": settings.sender_website,
             "sender_email": settings.sender_email, "dry_run": settings.dry_run,
-            "max_emails_per_run": min(settings.max_emails_per_run, 10),
+            "max_emails_per_run": min(settings.max_emails_per_run, 100),
         },
         "identity": app_settings.identity(),
         "footer_preview": app_settings.compliance_footer(),
@@ -321,7 +323,7 @@ def lead_recipient_type(lead_id: int, req: RecipientTypeIn):
 # ============================================================
 
 class GenerateIn(BaseModel):
-    lead_ids: List[int] = Field(..., min_length=1, max_length=50)
+    lead_ids: List[int] = Field(..., min_length=1, max_length=100)
     sender_account_id: Optional[int] = None
     recipient_type: Optional[str] = None  # None / "auto" = per-lead suggestion
     proposal_id: Optional[str] = None  # one proposal for the whole campaign; None / "auto" = per lead
@@ -354,7 +356,7 @@ class ApproveManyIn(BaseModel):
 
 
 class SendDraftsIn(BaseModel):
-    draft_ids: List[int] = Field(..., min_length=1, max_length=10)
+    draft_ids: List[int] = Field(..., min_length=1, max_length=100)
     dry_run: bool = True
     confirm_live_send: bool = False
 

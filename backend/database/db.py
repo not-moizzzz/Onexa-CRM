@@ -267,7 +267,7 @@ def get_all():
         """
     )
 
-def get_sendable(limit=10):
+def get_sendable(limit=100):
     """
     Return leads that are eligible for email sending.
 
@@ -279,8 +279,7 @@ def get_sendable(limit=10):
     - Lead must be QUALIFIED or READY
     - Email must not have already been sent
 
-    The LIMIT 10 from the temporary version is kept, matching the
-    10-emails-per-run hard cap enforced by settings.max_emails_per_run.
+    The default list cap is 100, matching the maximum send run size.
     Pass limit=None to list every eligible lead (used so the UI can let
     the user pick which ones to send).
     """

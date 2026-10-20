@@ -16,7 +16,7 @@ Status: ✅ fully working · ⚠️ working, behaviour intentionally changed (se
 | State select from counties.json | ✅ | `GET /api/locations/states` | `#state` | 50 states |
 | County select, disabled with "Select a State First" | ✅ | `GET /api/locations/counties` | `#county` | |
 | City (Optional), ZIP Code | ✅ | same | `#city`, `#zip` | |
-| Search limit 1–50, default 20 | ✅ | Pydantic `ge=1, le=50` + original clamp | `#limit` | |
+| Search limit 1–50, default 20 | ✅ | Pydantic `ge=1, le=50` + provider clamp | `#limit` | |
 | Validation messages (keyword / state / county) | ✅ | 422 with the same text | same text shown inline | |
 | Foursquare Places API call (URL, headers, API version, fields, `near` = city, county, state, country, sort) | ✅ | `providers/foursquare_provider.py` (verbatim) | | |
 | Foursquare error messages (HTTP / connection / JSON / missing key) | ✅ | 502 "Business search failed: …" | red alert | |
@@ -65,7 +65,7 @@ Status: ✅ fully working · ⚠️ working, behaviour intentionally changed (se
 | Original feature | Status | Backend | Frontend | Notes |
 |---|---|---|---|---|
 | Dry Run checkbox, default `DRY_RUN` | ✅ | `dry_run` field | toggle, default from `/api/config` | |
-| Max emails/run 1–10, default min(MAX_EMAILS_PER_RUN, 10) | ✅ | Pydantic 1–10 | `#max-send` | |
+| Max emails/run 1–100, default min(MAX_EMAILS_PER_RUN, 100) | ✅ | Pydantic 1–100 | `#max-send` | |
 | SEND DEBUG: total leads, debug table, sendable count | ✅ | `result.debug` | "Show send debug" | |
 | `get_sendable()[:max_send]` | ⚠️ | strict rules restored (fix 3) | "Eligible leads" table | |
 | "No eligible leads…" / "Only N leads are currently available." (nothing sent) | ✅ | `outcome` = `no_leads` / `insufficient` | warning, plus a "Set to N" shortcut | Same rule as the original |

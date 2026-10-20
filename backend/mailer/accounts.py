@@ -67,9 +67,9 @@ PROVIDERS = {
 }
 
 DEFAULTS = {
-    "new": {"daily_limit": 20, "min_delay_seconds": 120, "warmup_enabled": 1,
+    "new": {"daily_limit": 20, "min_delay_seconds": 10, "warmup_enabled": 1,
             "warmup_start_limit": 5, "warmup_daily_increase": 2},
-    "existing": {"daily_limit": 50, "min_delay_seconds": 60, "warmup_enabled": 0,
+    "existing": {"daily_limit": 50, "min_delay_seconds": 10, "warmup_enabled": 0,
                  "warmup_start_limit": 10, "warmup_daily_increase": 5},
 }
 

@@ -40,7 +40,7 @@ and reached through the real `smtplib`).
 | Export | Selected ids → only those rows; unknown scope → 422 | ✅ |
 | Send rules | INVALID email, REVIEW, REJECTED, no email and already-sent are excluded; READY + VERIFIED included; ordered by score | ✅ |
 | Send safety | Live send without `confirm_live_send` → 400, 0 SMTP connections | ✅ |
-| Send safety | `max_send` 0 or 11 → 422 | ✅ |
+| Send safety | `max_send` 0 or 101 → 422 | ✅ |
 | Send | Fewer eligible than `max_send` → "Only N leads…", nothing sent | ✅ |
 | Dry run | 3 emails generated, **0 SMTP connections**, no lead marked sent, 3 DRY RUN rows in history | ✅ |
 | Signature | Body ends with the `SENDER_*` signature; AI-written sign-off removed; no hardcoded name; prompt contains the configured sender | ✅ |

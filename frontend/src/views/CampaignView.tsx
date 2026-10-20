@@ -30,14 +30,14 @@ const TABS: { key: DraftStatus; label: string; hint: string }[] = [
   { key: "CANCELLED", label: "Cancelled", hint: "You chose not to send these." },
 ];
 const OPEN_STATES: DraftStatus[] = ["DRAFT", "AWAITING_REVIEW", "APPROVED", "SENDING"];
-const MAX_GENERATE = 50;
+const MAX_GENERATE = 100;
 
 const errMsg = (e: unknown) => (e instanceof ApiError ? e.message : String(e));
 
 export default function CampaignView() {
   const { dryRun, setDryRun, config, jobIds, setJobId, dataVersion } = useAppState();
   const toast = useToast();
-  const maxRun = config?.max_emails_per_run ?? 10;
+  const maxRun = config?.max_emails_per_run ?? 100;
 
   // Reference data
   const [accounts, setAccounts] = useState<SenderAccount[]>([]);

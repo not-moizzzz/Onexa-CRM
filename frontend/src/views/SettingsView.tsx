@@ -183,8 +183,8 @@ function GeneralSettings() {
               On: no Approve click per email; you still confirm every send and see each email first. Emails with a problem or warning always wait in
               “Needs attention”. Off: every email needs its own approval.
             </p>
-            <Field label="Max emails per run" htmlFor="s-max" hint="1–10.">
-              <input id="s-max" type="number" min={1} max={10} className={inputCls} value={form.max_emails_per_run} onChange={(e) => set("max_emails_per_run", Number(e.target.value))} />
+            <Field label="Max emails per run" htmlFor="s-max" hint="1–100.">
+              <input id="s-max" type="number" min={1} max={100} className={inputCls} value={form.max_emails_per_run} onChange={(e) => set("max_emails_per_run", Number(e.target.value))} />
             </Field>
             <div className="grid grid-cols-2 gap-3">
               <Field label="Global daily limit" htmlFor="s-glimit" hint="0 = off. Hard cap on real sends per day across every account.">
@@ -648,7 +648,7 @@ function AccountForm({
           security: "starttls",
           account_age: "new",
           daily_limit: 20,
-          min_delay_seconds: 120,
+          min_delay_seconds: 10,
           warmup_enabled: true,
           warmup_start_limit: 5,
           warmup_daily_increase: 2,
@@ -671,8 +671,8 @@ function AccountForm({
       ...x,
       account_age: age,
       ...(account ? {} : age === "new"
-        ? { daily_limit: 20, min_delay_seconds: 120, warmup_enabled: true }
-        : { daily_limit: 50, min_delay_seconds: 60, warmup_enabled: false }),
+        ? { daily_limit: 20, min_delay_seconds: 10, warmup_enabled: true }
+        : { daily_limit: 50, min_delay_seconds: 10, warmup_enabled: false }),
     }));
   };
 

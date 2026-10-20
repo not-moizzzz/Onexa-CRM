@@ -94,7 +94,7 @@ SCHEMA = {
     "ai_max_words": (170, _int(60, 400)),
     # Sending
     "default_dry_run": (None, _bool),
-    "max_emails_per_run": (None, _int(1, 10)),
+    "max_emails_per_run": (None, _int(1, 100)),
     "block_previously_contacted": (True, _bool),
     # Safety limits shared across accounts / per campaign (0 = limit off).
     "global_daily_limit": (0, _int(0, 10000)),
@@ -120,7 +120,15 @@ def get_all():
     if out["default_dry_run"] is None:
         out["default_dry_run"] = settings.dry_run
     if out["max_emails_per_run"] is None:
-        out["max_emails_per_run"] = min(settings.max_emails_per_run, 10)
+        out["max_emails_per_run"] = min(settings.max_emails_per_run, 100)
+    else:
+        # A previously saved cap of 10 is the legacy default, not an intentional
+        # opt-in to the old hard limit. Keep explicit lower user choices intact.
+        try:
+            if int(out["max_emails_per_run"]) == 10:
+                out["max_emails_per_run"] = 100
+        except (TypeError, ValueError):
+            out["max_emails_per_run"] = min(settings.max_emails_per_run, 100)
     return out
 
 

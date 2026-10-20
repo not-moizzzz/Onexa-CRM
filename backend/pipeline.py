@@ -374,13 +374,13 @@ def send_campaign(dry: bool, max_send: int,
     still pass get_sendable() rules; ids that no longer do are skipped.
     """
 
-    max_send = max(1, min(int(max_send), 10))
+    max_send = max(1, min(int(max_send), 100))
 
     all_leads = get_all()
     if lead_ids is not None:
         wanted = {int(i) for i in lead_ids}
         sendable = get_sendable(limit=None)
-        leads = [l for l in sendable if l.get("id") in wanted][:10]
+        leads = [l for l in sendable if l.get("id") in wanted][:100]
         max_send = max(1, len(leads))
     else:
         sendable = get_sendable()

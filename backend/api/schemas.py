@@ -29,14 +29,14 @@ class QualifyRequest(BaseModel):
 
 class SendRequest(BaseModel):
     dry_run: bool = True
-    max_send: int = Field(10, ge=1, le=10, description="Max emails/run (1-10)")
+    max_send: int = Field(10, ge=1, le=100, description="Max emails/run (1-100)")
     confirm_live_send: bool = Field(
         False,
         description="Must be true when dry_run is false. Prevents accidental real sends.",
     )
     lead_ids: Optional[List[int]] = Field(
         None,
-        description="Send only these leads (must still be eligible). Max 10. "
+        description="Send only these leads (must still be eligible). Max 100. "
         "When omitted, the first max_send eligible leads are used.",
     )
 
