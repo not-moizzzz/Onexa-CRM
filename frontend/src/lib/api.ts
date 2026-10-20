@@ -117,7 +117,11 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   if (res.status === 401 && path !== "/api/auth/login") {
     setAccessToken(null);
     if (typeof window !== "undefined") {
-      window.location.assign(`/login?next=${encodeURIComponent(window.location.pathname + window.location.search)}`);
+      // Never bounce from an auth screen: that would reload /login forever.
+      const onAuthPage = window.location.pathname === "/login" || window.location.pathname === "/signup";
+      if (!onAuthPage) {
+        window.location.assign(`/login?next=${encodeURIComponent(window.location.pathname + window.location.search)}`);
+      }
     }
     throw new ApiError(401, "Your sign-in has expired or is no longer valid. Please sign in again.");
   }
