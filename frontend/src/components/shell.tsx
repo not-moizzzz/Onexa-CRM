@@ -441,13 +441,13 @@ export function StatsRow() {
       )}
 
       <div
-        className="grid grid-cols-2 items-stretch gap-3 sm:grid-cols-4 xl:grid-cols-7"
+        className="grid grid-cols-2  gap-3 sm:grid-cols-4  xl:grid-cols-7"
         data-testid="stats"
       >
         {STAT_DEFS.map((s, i) => (
           <div
             key={s.key}
-            className="flex min-w-0 animate-fade-up"
+            className="flex min-w-0 line-clamp-2 animate-fade-up"
             style={{ animationDelay: `${i * 45}ms` }}
           >
             <div className="h-full w-full [&>*]:h-full">
@@ -456,6 +456,7 @@ export function StatsRow() {
                 value={stats ? <AnimatedNumber value={stats[s.key]} /> : "–"}
                 hint={s.hint}
                 accentColor={s.accent}
+                
               />
             </div>
           </div>

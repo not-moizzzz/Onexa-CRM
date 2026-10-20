@@ -224,15 +224,41 @@ export function Metric({
   accentColor?: string;
 }) {
   const toneCls =
-    tone === "good" ? "text-cube-green-dark" : tone === "warn" ? "text-cube-yellow-dark" : tone === "bad" ? "text-cube-red" : "text-brand-900";
+    tone === "good"
+      ? "text-cube-green-dark"
+      : tone === "warn"
+        ? "text-cube-yellow-dark"
+        : tone === "bad"
+          ? "text-cube-red"
+          : "text-brand-900";
+
   const accent =
-    tone === "good" ? "bg-cube-green" : tone === "warn" ? "bg-cube-yellow" : tone === "bad" ? "bg-cube-red" : accentColor || "bg-brand-600";
+    tone === "good"
+      ? "bg-cube-green"
+      : tone === "warn"
+        ? "bg-cube-yellow"
+        : tone === "bad"
+          ? "bg-cube-red"
+          : accentColor || "bg-brand-600";
+
   return (
-    <div className="relative overflow-hidden rounded-xl border border-slate-200/80 bg-white px-4 py-3 shadow-card">
-      <span className={cx("absolute inset-x-0 top-0 h-1", accent)} aria-hidden="true" />
-      <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">{label}</p>
-      <p className={cx("mt-1 text-2xl font-semibold tabular-nums", toneCls)}>{value}</p>
-      {hint && <p className="mt-0.5 text-xs leading-snug text-slate-400">{hint}</p>}
+    <div className="relative flex h-full w-full flex-col overflow-hidden rounded-xl border border-slate-200/80 bg-white px-4 py-4 text-center shadow-card">
+      <span
+        className={cx("absolute inset-x-0 top-0 h-1", accent)}
+        aria-hidden="true"
+      />
+
+      <p className=" flex h-8 items-center justify-center text-center text-[13px] font-semibold uppercase leading-4 tracking-wider text-slate-500">
+  <span className=" whitespace-normal">{label}</span>
+</p>
+
+      <p className={cx("mt-1 text-2xl font-semibold tabular-nums", toneCls)}>
+        {value}
+      </p>
+
+      {hint && (
+        <p className="mt-0.5 text-xs leading-snug text-slate-400">{hint}</p>
+      )}
     </div>
   );
 }
