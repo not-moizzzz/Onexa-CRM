@@ -4,6 +4,8 @@
 !.env.example
 !.env.template
 backend/data/.jwt_secret
+# Fernet key that decrypts saved SMTP passwords — never commit this.
+backend/data/secret.key
 
 # Python
 .venv/
@@ -34,3 +36,7 @@ backend/exports/*.xls
 # Local operating system files
 .DS_Store
 Thumbs.db
+
+# Editor / local tooling
+.vscode/
+backend/package-lock.json
