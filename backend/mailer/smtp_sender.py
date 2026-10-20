@@ -13,6 +13,7 @@ accepted the message for the recipient; anything else raises.
 import smtplib
 import socket
 import ssl
+import time
 from email.message import EmailMessage
 from email.utils import formataddr, make_msgid
 
@@ -44,15 +45,69 @@ class SMTPMailer:
     def _connect(self):
         a = self.account
         timeout = 30
-        if a.get("security") == "ssl":
-            s = smtplib.SMTP_SSL(a["host"], int(a["port"]), timeout=timeout,
-                                 context=ssl.create_default_context())
-        else:
-            s = smtplib.SMTP(a["host"], int(a["port"]), timeout=timeout)
-            if a.get("security") == "starttls":
-                s.starttls(context=ssl.create_default_context())
-        s.login(a["username"], a["password"])
-        return s
+        last_error = None
+        s = None
+        phase = "connect"
+        # Gmail can occasionally close the greeting socket during transient
+        # service/network blips. Retry only connection establishment; never
+        # retry an SMTP transaction or login rejection.
+        for attempt in range(3):
+            try:
+                if a.get("security") == "ssl":
+                    s = smtplib.SMTP_SSL(a["host"], int(a["port"]), timeout=timeout,
+                                         context=ssl.create_default_context())
+                else:
+                    s = smtplib.SMTP(a["host"], int(a["port"]), timeout=timeout)
+                    if a.get("security") == "starttls":
+                        phase = "starttls"
+                        s.starttls(context=ssl.create_default_context())
+                phase = "login"
+                s.login(a["username"], a["password"])
+                return s
+            except smtplib.SMTPAuthenticationError:
+                try:
+                    s.close()
+                except (UnboundLocalError, AttributeError, OSError):
+                    pass
+                raise
+            except smtplib.SMTPServerDisconnected as exc:
+                last_error = exc
+                # smtplib raises this both while reading the server greeting
+                # and during later SMTP commands. Retry only the initial
+                # connection/greeting, not an interrupted TLS/login exchange.
+                connection = s or getattr(exc, "smtp", None)
+                try:
+                    if connection:
+                        connection.close()
+                except (AttributeError, OSError):
+                    pass
+                if phase != "connect":
+                    raise
+                if attempt == 2:
+                    break
+                time.sleep(0.5 * (attempt + 1))
+            except (socket.timeout, TimeoutError, ConnectionError, OSError) as exc:
+                last_error = exc
+                try:
+                    s.close()
+                except (UnboundLocalError, AttributeError, OSError):
+                    pass
+                if attempt == 2:
+                    break
+                time.sleep(0.5 * (attempt + 1))
+            except Exception:
+                try:
+                    s.close()
+                except (UnboundLocalError, AttributeError, OSError):
+                    pass
+                raise
+        if last_error is not None:
+            try:
+                last_error.smtp_phase = phase
+            except (AttributeError, TypeError):
+                pass
+            raise last_error
+        raise RuntimeError("SMTP connection failed without an exception")
 
     def test_connection(self):
         """Connect, encrypt and log in, without sending anything."""
@@ -153,6 +208,13 @@ def classify_error(exc):
                     "2-Step Verification > App passwords), not your normal password.")
         return "auth", f"Login rejected by the SMTP server ({code}).{hint}", 0
 
+    if isinstance(exc, smtplib.SMTPServerDisconnected):
+        detail = str(exc).strip()
+        phase = getattr(exc, "smtp_phase", "unknown")
+        if detail and "connection unexpectedly closed" in detail.lower():
+            return "temporary", f"SMTP server disconnected during {phase} ({detail[:120]}). Check the account's Show history for this event.", 0
+        return "temporary", f"SMTP disconnected during {phase} ({detail[:180] or 'no server response'}). Check the account's Show history for details.", 0
+
     if ("5.4.5" in text or "quota" in low or "daily user sending limit" in low
             or "sending limit" in low or "too many" in low):
         return "quota", ("The provider says this account hit a sending limit. "
@@ -161,7 +223,7 @@ def classify_error(exc):
     if isinstance(exc, smtplib.SMTPRecipientsRefused):
         return "recipient", f"The server refused the recipient address: {text[:300]}", 0
 
-    if code in (421, 450, 451, 452) or isinstance(exc, smtplib.SMTPServerDisconnected):
+    if code in (421, 450, 451, 452):
         return "temporary", (f"Temporary server error ({code or 'disconnected'}). "
                              "Sending from this account pauses with a backoff."), 0
 

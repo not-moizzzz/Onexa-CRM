@@ -638,6 +638,16 @@ class T08Units(unittest.TestCase):
         self.assertEqual(body.lower().count("looking forward"), 1)
         self.assertNotIn("usarchit.com", body)  # no web/email lines in the signature
 
+    def test_signature_uses_selected_sender_name_and_title(self):
+        from ai.email_generator import build_signature
+
+        signature = build_signature({"name": "Harry Sam", "title": "Design Consultant", "company": "US Archit LLC"})
+        self.assertIn("Harry Sam | Design Consultant", signature)
+        self.assertNotIn("David Sam", signature)
+        no_title = build_signature({"name": "Harry Sam", "title": "", "company": "US Archit LLC"})
+        self.assertIn("Harry Sam\nUS Archit LLC", no_title)
+        self.assertNotIn(" | ", no_title)
+
     def test_settings_paths_absolute(self):
         self.assertTrue(Path(settings.database_path).is_absolute())
         self.assertTrue(Path(settings.export_dir).is_absolute())
@@ -757,11 +767,12 @@ class T09Outreach(unittest.TestCase):
         self.assertEqual(s, 400)  # above the provider ceiling
 
         s, acc, _ = call("POST", "/api/sender-accounts", {
-            "label": "Sink", "provider": "custom", "from_name": "Second Sender", "from_email": "second@cubix.test",
+            "label": "Sink", "provider": "custom", "from_name": "Second Sender", "sender_title": "Email Specialist", "from_email": "second@cubix.test",
             "smtp_host": "127.0.0.1", "smtp_port": SMTP.port, "security": "none",
             "username": "second@cubix.test", "password": "very-secret-pw", "account_age": "new",
         })
         self.assertEqual(s, 201, acc)
+        self.assertEqual(acc["sender_title"], "Email Specialist")
         self.assertTrue(acc["has_password"])
         self.assertTrue(acc["warmup_enabled"])  # new accounts start with warm-up on
         self.assertEqual(acc["effective_daily_limit"], 5)  # warm-up day 1
@@ -1302,6 +1313,61 @@ class T11Robustness(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             c.generate("p", sleep=lambda s: None)
         self.assertEqual(len(calls), 4)
+
+    def test_smtp_retries_transient_disconnect_only_during_connect(self):
+        import smtplib
+        from unittest.mock import patch
+        from mailer.smtp_sender import SMTPMailer, classify_error
+
+        class FakeSMTP:
+            attempts = 0
+
+            def __init__(self, *args, **kwargs):
+                FakeSMTP.attempts += 1
+                if FakeSMTP.attempts < 3:
+                    raise smtplib.SMTPServerDisconnected("connection unexpectedly closed")
+
+            def starttls(self, **kwargs): pass
+            def login(self, username, password): pass
+            def close(self): pass
+
+        mailer = SMTPMailer({"host": "smtp.gmail.com", "port": 587, "security": "starttls",
+                             "username": "user@example.com", "password": "secret"})
+        with patch("mailer.smtp_sender.smtplib.SMTP", FakeSMTP), patch("mailer.smtp_sender.time.sleep"):
+            connection = mailer._connect()
+        self.assertIsInstance(connection, FakeSMTP)
+        self.assertEqual(FakeSMTP.attempts, 3)
+        kind, message, _ = classify_error(smtplib.SMTPServerDisconnected("connection unexpectedly closed"))
+        self.assertEqual(kind, "temporary")
+        self.assertIn("Show history", message)
+        during_auth = smtplib.SMTPServerDisconnected("connection unexpectedly closed")
+        during_auth.smtp_phase = "login"
+        self.assertIn("during login", classify_error(during_auth)[1])
+
+        class BadPasswordSMTP:
+            attempts = 0
+            def __init__(self, *args, **kwargs):
+                type(self).attempts += 1
+            def login(self, username, password):
+                raise smtplib.SMTPAuthenticationError(535, b"bad credentials")
+            def starttls(self, **kwargs): pass
+            def close(self): pass
+
+        with patch("mailer.smtp_sender.smtplib.SMTP", BadPasswordSMTP), patch("mailer.smtp_sender.time.sleep"):
+            with self.assertRaises(smtplib.SMTPAuthenticationError):
+                mailer._connect()
+        self.assertEqual(BadPasswordSMTP.attempts, 1)
+
+        class AlwaysDisconnectSMTP:
+            attempts = 0
+            def __init__(self, *args, **kwargs):
+                type(self).attempts += 1
+                raise smtplib.SMTPServerDisconnected("connection unexpectedly closed")
+
+        with patch("mailer.smtp_sender.smtplib.SMTP", AlwaysDisconnectSMTP), patch("mailer.smtp_sender.time.sleep"):
+            with self.assertRaises(smtplib.SMTPServerDisconnected):
+                mailer._connect()
+        self.assertEqual(AlwaysDisconnectSMTP.attempts, 3)
 
     def test_empty_and_junk_emails_are_ignored(self):
         import scraper.website_analyzer as wa

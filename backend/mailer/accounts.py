@@ -98,14 +98,20 @@ def ensure_env_account():
     """Create the 'From .env' account row once, if .env has SMTP settings."""
     if not _env_configured():
         return
-    if any(r.get("source") == "env" for r in odb.account_rows()):
+    rows = odb.account_rows()
+    existing_env = next((r for r in rows if r.get("source") == "env"), None)
+    if existing_env:
+        if not existing_env.get("from_name"):
+            odb.update_account_row(existing_env["id"], {"from_name": settings.sender_name})
         return
-    has_default = any(r.get("is_default") for r in odb.account_rows())
+    has_default = any(r.get("is_default") for r in rows)
     d = DEFAULTS["existing"]
     odb.insert_account({
         "label": "From .env (SMTP_USERNAME)",
         "source": "env",
         "provider": "gmail" if "gmail" in settings.smtp_host else "custom",
+        "from_name": settings.sender_name,
+        "sender_title": settings.sender_title,
         "account_age": "existing",
         "is_active": 1,
         "is_default": 0 if has_default else 1,
@@ -121,7 +127,8 @@ def _connection(row):
     """Host/port/credentials for a row (env rows read .env live)."""
     if row.get("source") == "env":
         a = env_account()
-        return {**a, "from_name": settings.sender_name}
+        return {**a, "from_name": row.get("from_name") or settings.sender_name,
+                "sender_title": row.get("sender_title") or settings.sender_title}
     return {
         "host": row.get("smtp_host") or "",
         "port": int(row.get("smtp_port") or 587),
@@ -130,6 +137,7 @@ def _connection(row):
         "password": None,  # decrypted only in resolve()
         "from_email": row.get("from_email") or "",
         "from_name": row.get("from_name") or "",
+        "sender_title": row.get("sender_title") or "",
     }
 
 
@@ -207,6 +215,7 @@ def public(row, with_events=False):
         "source": row.get("source") or "db",
         "provider": row.get("provider") or "custom",
         "from_name": conn["from_name"],
+        "sender_title": conn.get("sender_title") or "",
         "from_email": conn["from_email"],
         "smtp_host": conn["host"],
         "smtp_port": conn["port"],
@@ -303,6 +312,8 @@ def _validate(data, existing=None):
         for key in ("from_name", "from_email", "smtp_host", "username"):
             if key in data or not existing:
                 put(key, str(data.get(key) or "").strip())
+        if "sender_title" in data or not existing:
+            put("sender_title", str(data.get("sender_title") or "").strip()[:100])
         if "from_email" in out and not EMAIL_RE.match(out["from_email"]):
             raise AccountError("From email address is not valid.")
         if "smtp_host" in out and not re.match(r"^[A-Za-z0-9.\-]+$", out["smtp_host"] or ""):
@@ -513,9 +524,15 @@ def test_connection(account_id, mailer_factory=None):
     try:
         (mailer_factory or SMTPMailer)(conn).test_connection()
     except Exception as e:  # noqa: BLE001 - every failure is reported to the user
-        _, message, _ = classify_error(e)
+        kind, message, _ = classify_error(e)
         odb.update_account_row(account_id, {"last_test_at": now_iso(), "last_test_ok": 0, "last_test_error": message})
         odb.add_event(account_id, "test", "error", message)
+        if kind in ("temporary", "connection", "quota"):
+            record_send_error(account_id, e)
+            row = odb.account_row(account_id) or {}
+            if row.get("pause_kind") == "backoff":
+                until = row.get("cooldown_until") or ""
+                message = f"{message} The account is paused until {until} after a temporary SMTP failure."
         return {"ok": False, "message": message}
     odb.update_account_row(account_id, {"last_test_at": now_iso(), "last_test_ok": 1, "last_test_error": ""})
     odb.add_event(account_id, "test", "ok", "Connected and logged in.")

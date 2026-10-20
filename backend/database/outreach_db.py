@@ -95,6 +95,7 @@ def init_outreach():
                 source TEXT,
                 provider TEXT,
                 from_name TEXT,
+                sender_title TEXT,
                 from_email TEXT,
                 smtp_host TEXT,
                 smtp_port INTEGER,
@@ -153,8 +154,9 @@ def init_outreach():
         for table, cols in (
             ("campaigns", (("paused", "INTEGER DEFAULT 0"), ("pause_reason", "TEXT"),
                            ("paused_at", "TEXT"), ("paused_by_failures", "INTEGER DEFAULT 0"))),
-            ("sender_accounts", (("consecutive_failures", "INTEGER DEFAULT 0"),
-                                 ("pause_kind", "TEXT"), ("paused_at", "TEXT"))),
+            ("sender_accounts", (("sender_title", "TEXT"),
+                                  ("consecutive_failures", "INTEGER DEFAULT 0"),
+                                  ("pause_kind", "TEXT"), ("paused_at", "TEXT"))),
         ):
             existing = {r[1] for r in c.execute(f"PRAGMA table_info({table})")}
             for col, typ in cols:

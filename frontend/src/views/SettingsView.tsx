@@ -628,6 +628,7 @@ function AccountForm({
           label: account.label,
           provider: account.provider,
           from_name: account.from_name,
+          sender_title: account.sender_title || "",
           from_email: account.from_email,
           smtp_host: account.smtp_host,
           smtp_port: account.smtp_port,
@@ -643,6 +644,7 @@ function AccountForm({
         }
       : {
           provider: "gmail",
+          sender_title: "",
           smtp_host: providers.gmail?.host || "smtp.gmail.com",
           smtp_port: providers.gmail?.port || 587,
           security: "starttls",
@@ -753,6 +755,9 @@ function AccountForm({
               <div className="grid grid-cols-2 gap-3">
                 <Field label="From name" htmlFor="a-fname">
                   <input id="a-fname" className={inputCls} value={f.from_name || ""} placeholder="David Sam" onChange={(e) => set("from_name", e.target.value)} />
+                </Field>
+                <Field label="Signature title (optional)" htmlFor="a-title">
+                  <input id="a-title" className={inputCls} value={f.sender_title || ""} placeholder="e.g. Customer Success Specialist" onChange={(e) => set("sender_title", e.target.value)} />
                 </Field>
                 <Field label="From email" htmlFor="a-femail">
                   <input id="a-femail" type="email" className={inputCls} value={f.from_email || ""} onChange={(e) => set("from_email", e.target.value)} />

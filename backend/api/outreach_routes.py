@@ -218,6 +218,7 @@ class AccountIn(BaseModel):
     label: Optional[str] = Field(None, max_length=80)
     provider: Optional[str] = None
     from_name: Optional[str] = Field(None, max_length=100)
+    sender_title: Optional[str] = Field(None, max_length=100)
     from_email: Optional[str] = Field(None, max_length=254)
     smtp_host: Optional[str] = Field(None, max_length=253)
     smtp_port: Optional[int] = None

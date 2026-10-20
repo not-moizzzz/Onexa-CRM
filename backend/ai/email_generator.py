@@ -94,13 +94,16 @@ def build_signature(identity=None):
 
         Best Regards,
 
-        David Sam | Customer Success Specialist
+        Sender's account name | Customer Success Specialist
         US Archit LLC
 
     No website or email lines (company decision: keeps cold emails short).
     """
     ident = identity or _default_identity()
-    lines = [" | ".join(x for x in [ident.get("name"), ident.get("title")] if x)]
+    sender_name = str(ident.get("name") or "").strip()
+    title = str(ident.get("title") or "").strip()
+    sender_line = " | ".join(x for x in (sender_name, title) if x)
+    lines = [sender_line] if sender_line else []
     if ident.get("company"):
         lines.append(ident["company"])
     return f"\n\n{CLOSING_LINE}\n\nBest Regards,\n\n" + "\n".join(lines)

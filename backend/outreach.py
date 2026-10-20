@@ -93,6 +93,7 @@ def _identity_for(account_id):
             acc = accounts.get_account(account_id, with_events=False)
             if acc.get("from_name"):
                 ident["name"] = acc["from_name"]
+            ident["title"] = acc.get("sender_title") or ""
         except accounts.AccountError:
             pass
     return ident

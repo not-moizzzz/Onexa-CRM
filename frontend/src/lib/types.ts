@@ -404,6 +404,7 @@ export interface SenderAccount {
   source: "env" | "db";
   provider: string;
   from_name: string;
+  sender_title?: string;
   from_email: string;
   smtp_host: string;
   smtp_port: number;

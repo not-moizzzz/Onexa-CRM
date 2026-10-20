@@ -170,6 +170,7 @@ export type AccountInput = Partial<
     | "label"
     | "provider"
     | "from_name"
+    | "sender_title"
     | "from_email"
     | "smtp_host"
     | "smtp_port"
