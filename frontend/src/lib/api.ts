@@ -363,7 +363,10 @@ export const api = {
 
     let res: Response;
     try {
-      res = await fetch(`${API_BASE_URL}/api/leads/export?${params.toString()}`, { cache: "no-store" });
+      res = await fetch(`${API_BASE_URL}/api/leads/export?${params.toString()}`, {
+        cache: "no-store",
+        headers: authHeaders(),
+      });
     } catch {
       throw new ApiError(0, `Cannot reach the backend at ${API_BASE_URL}.`);
     }

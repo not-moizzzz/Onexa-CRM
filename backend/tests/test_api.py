@@ -341,6 +341,8 @@ class T03bFindAndQualify(unittest.TestCase):
         self.assertEqual(summary["needs_review"], 0)
         self.assertEqual(summary["valid_emails"], 2)
         self.assertEqual(summary["no_email"], 1)
+        # Exactly what the Campaigns page lists: qualified + valid email.
+        self.assertEqual(summary["sendable"], 2)
         self.assertEqual(
             summary["qualified"] + summary["unqualified"] + summary["needs_review"],
             len(res["leads"]),

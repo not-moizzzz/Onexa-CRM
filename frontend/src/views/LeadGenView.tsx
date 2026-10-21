@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
 import { DataTable } from "@/components/DataTable";
@@ -313,6 +314,25 @@ export default function LeadGenView() {
             </div>
           )}
 
+          {summary && summary.qualified > 0 && (
+            <Alert tone={summary.sendable > 0 ? "success" : "warning"} title="Next step">
+              {summary.sendable > 0 ? (
+                <>
+                  <strong>{summary.sendable}</strong> qualified lead{summary.sendable === 1 ? "" : "s"} with a valid
+                  email {summary.sendable === 1 ? "is" : "are"} ready for a campaign.{" "}
+                  <Link href="/campaigns" className="font-semibold underline" data-testid="next-step-campaign">
+                    Create a campaign from these leads →
+                  </Link>
+                </>
+              ) : (
+                <>
+                  {summary.qualified} lead{summary.qualified === 1 ? "" : "s"} qualified, but none has a valid email
+                  yet, so nothing will appear in Campaigns. Leads need a VALID email to be sendable.
+                </>
+              )}
+            </Alert>
+          )}
+
           {result && (
             <Card
               title="Results"
@@ -322,11 +342,21 @@ export default function LeadGenView() {
                   : "Every business from this run. AI qualification was skipped (no Gemini key); scoring still ran."
               }
               actions={
-                <ExportControls
-                  defaultScope="qualified"
-                  selectedIds={leads.map((l) => Number(l.id)).filter((n) => Number.isFinite(n))}
-                  compact
-                />
+                <div className="flex flex-wrap items-center gap-2">
+                  {summary && summary.sendable > 0 && (
+                    <Link
+                      href="/campaigns"
+                      className="inline-flex items-center justify-center gap-2 rounded-lg bg-brand-700 px-4 py-2 text-sm font-semibold text-white shadow-sm transition hover:bg-brand-800"
+                    >
+                      Make a campaign →
+                    </Link>
+                  )}
+                  <ExportControls
+                    defaultScope="qualified"
+                    selectedIds={leads.map((l) => Number(l.id)).filter((n) => Number.isFinite(n))}
+                    compact
+                  />
+                </div>
               }
             >
               <DataTable

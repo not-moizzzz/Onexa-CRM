@@ -183,6 +183,7 @@ export interface FindQualifySummary {
   needs_review: number;
   valid_emails: number;
   no_email: number;
+  sendable: number;
 }
 
 export interface FindQualifyResult {

@@ -304,6 +304,7 @@ def find_and_qualify(keyword, country, state, county, city, zip_code, limit,
                 "needs_review": 0,
                 "valid_emails": 0,
                 "no_email": 0,
+                "sendable": 0,
             },
             "leads": [],
             "batch": found["batch"],
@@ -353,6 +354,15 @@ def find_and_qualify(keyword, country, state, county, city, zip_code, limit,
             if str(l.get("email_status") or "").upper() in ("VALID", "VERIFIED")
         ),
         "no_email": sum(1 for l in leads if not str(l.get("email") or "").strip()),
+        # Exactly the leads the Campaigns page will list: qualified, with a
+        # valid email, and not already emailed (database.get_sendable rules).
+        "sendable": sum(
+            1 for l in leads
+            if l.get("lead_status") == "QUALIFIED"
+            and str(l.get("email_status") or "").upper() in ("VALID", "VERIFIED")
+            and str(l.get("email") or "").strip()
+            and int(l.get("email_sent") or 0) == 0
+        ),
     }
 
     progress(5, 5, "Preparing results...")
