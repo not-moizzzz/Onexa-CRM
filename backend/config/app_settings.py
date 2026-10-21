@@ -210,10 +210,14 @@ def html_email(body, unsubscribe_url=""):
     """A branded HTML alternative for a plain-text email body."""
     text = _html.escape(str(body or "")).replace("\n", "<br>")
     return (
-        '<!doctype html><html><body style="margin:0;padding:0;background:#f4f6fa;">'
-        '<div style="max-width:600px;margin:0 auto;padding:32px 24px;'
+        "<!doctype html><html><head>"
+        '<meta name="viewport" content="width=device-width,initial-scale=1">'
+        '<meta http-equiv="Content-Type" content="text/html; charset=utf-8">'
+        '</head><body style="margin:0;padding:0;background:#f4f6fa;">'
+        '<div style="width:100%;margin:0;padding:24px 16px;box-sizing:border-box;'
         "font-family:Inter,Segoe UI,Roboto,Helvetica,Arial,sans-serif;"
-        'font-size:15px;line-height:1.65;color:#0f172a;">'
+        "font-size:15px;line-height:1.65;color:#0f172a;overflow-wrap:break-word;"
+        'word-wrap:break-word;">'
         f"{text}{html_footer(unsubscribe_url)}"
         "</div></body></html>"
     )
