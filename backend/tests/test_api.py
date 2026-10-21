@@ -51,7 +51,7 @@ os.environ.update(
         "SENDER_EMAIL": "hello@cubix.test",
         "DRY_RUN": "true",
         "MAX_EMAILS_PER_RUN": "100",
-        "CORS_ORIGINS": "http://localhost:3000,http://127.0.0.1:3000",
+        "CORS_ORIGINS": "http://localhost:3000,http://127.0.0.1:3000,https://cuibexcrm.fineestimating.com",
     }
 )
 os.environ["AUTH_ENABLED"] = "false"  # legacy API regression suite runs without a browser login
@@ -171,6 +171,19 @@ class T01Basics(unittest.TestCase):
         self.assertEqual(h.get("access-control-allow-origin"), "http://localhost:3000")
         _, _, h = call("GET", "/api/health", headers={"Origin": "http://evil.example"})
         self.assertNotIn("access-control-allow-origin", {k.lower() for k in h})
+
+    def test_auth_cors_preflight_for_local_and_production(self):
+        for origin in ("http://localhost:3000", "https://cuibexcrm.fineestimating.com"):
+            req = urllib.request.Request(
+                BASE + "/api/auth/login",
+                data=b"{}",
+                method="OPTIONS",
+                headers={"Origin": origin, "Access-Control-Request-Method": "POST",
+                         "Access-Control-Request-Headers": "authorization,content-type"},
+            )
+            with urllib.request.urlopen(req, timeout=10) as response:
+                self.assertEqual(response.status, 200)
+                self.assertEqual(response.headers.get("access-control-allow-origin"), origin)
 
 
 class T02Search(unittest.TestCase):
@@ -749,6 +762,7 @@ class T09Outreach(unittest.TestCase):
         _, b, _ = call("GET", "/api/settings")
         self.assertEqual(b["settings"]["ai_max_words"], 120)
         self.assertEqual(b["settings"]["max_emails_per_run"], 100)
+        self.assertEqual(b["settings"]["unsubscribe_base_url"], "https://cuibexcrm.fineestimating.com")
         self.assertEqual(b["identity"]["company"], "US Archit LLC")
         self.assertIn("1 Test St", b["footer_preview"])
         _, cfg, _ = call("GET", "/api/config")

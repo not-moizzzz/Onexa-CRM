@@ -39,7 +39,7 @@ os.environ.update(
         "SMTP_USE_TLS": "false",
         "SENDER_NAME": os.environ.get("SENDER_NAME", "Mason Caldwell"),
         "DRY_RUN": "true",
-        "CORS_ORIGINS": "http://127.0.0.1:3000,http://localhost:3000",
+        "CORS_ORIGINS": "http://127.0.0.1:3000,http://localhost:3000,https://cuibexcrm.fineestimating.com",
     }
 )
 

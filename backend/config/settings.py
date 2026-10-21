@@ -50,7 +50,11 @@ def _path(name, default: Path) -> Path:
 def _list(name, default):
     raw = os.getenv(name, "")
     items = [x.strip() for x in raw.split(",") if x.strip()]
-    return items or list(default)
+    merged = list(default)
+    for item in items:
+        if item not in merged:
+            merged.append(item)
+    return merged
 
 
 @dataclass(frozen=True)
@@ -99,11 +103,14 @@ class Settings:
     # --- API server (new) ---
     api_host: str = os.getenv("API_HOST", "127.0.0.1")
     api_port: int = _int("API_PORT", 8000)
-    cors_origins: list = field(
-        default_factory=lambda: _list(
-            "CORS_ORIGINS", ["http://localhost:3000", "http://127.0.0.1:3000"]
-        )
-    )
+    cors_origins: list = field(default_factory=lambda: _list(
+        "CORS_ORIGINS",
+        [
+            "http://localhost:3000",
+            "http://127.0.0.1:3000",
+            "https://cuibexcrm.fineestimating.com",
+        ],
+    ))
 
 
 settings = Settings()

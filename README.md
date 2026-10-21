@@ -66,7 +66,7 @@ Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
 .\.venv\Scripts\Activate.ps1
 ```
 
-The API runs at http://127.0.0.1:8000. Interactive docs are at
+The local API runs at http://127.0.0.1:8000. Interactive docs are at
 http://127.0.0.1:8000/docs, and http://127.0.0.1:8000/api/health should return
 `"status": "ok"`. An equivalent start command is
 `uvicorn api.main:app --reload --port 8000`.
@@ -82,7 +82,10 @@ npm run dev
 
 Open http://localhost:3000.
 
-For a production build: `npm run build`, then `npm start`.
+For a production build: `npm run build`, then `npm start`. Set the frontend
+build/runtime environment variable `NEXT_PUBLIC_API_BASE_URL` to the public
+FastAPI origin (for example `https://cubix-crm-1.onrender.com`) before building
+and redeploying the frontend.
 
 ## Workflow
 
@@ -166,7 +169,17 @@ Copy-Item .env.example .env   # then fill it in (if you have the example file)
 docker compose up --build
 ```
 
-The frontend is at http://localhost:3000 and the API at http://localhost:8000.
+The local frontend is at http://localhost:3000 and the API at http://localhost:8000.
+For the deployed CUIBEX frontend at `https://cuibexcrm.fineestimating.com`, set
+`NEXT_PUBLIC_API_BASE_URL=https://cubix-crm-1.onrender.com` in the frontend host's
+build environment, and set backend `CORS_ORIGINS` to include
+`https://cuibexcrm.fineestimating.com` (origin only: no trailing slash). Then
+redeploy both services. Localhost URLs remain the defaults only for local development.
+In local development, set the frontend environment variable to
+`NEXT_PUBLIC_API_BASE_URL=http://127.0.0.1:8000` (for example in
+`frontend/.env.local`) and restart Next.js. Configure the local backend `.env`
+with `CORS_ORIGINS=http://localhost:3000,http://127.0.0.1:3000,https://cuibexcrm.fineestimating.com`
+if you want both local and production origins to be allowed from that server.
 `backend\data` and `backend\exports` are mounted as volumes, so data persists.
 
 ## Tests

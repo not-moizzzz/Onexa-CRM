@@ -88,7 +88,6 @@ app.add_middleware(
     expose_headers=["Content-Disposition", "X-Export-Rows", "X-Export-Scope"],
 )
 
-
 @app.middleware("http")
 async def require_login(request: Request, call_next):
     """Require active accounts on CRM APIs, leaving health/config/signup public."""
@@ -106,7 +105,6 @@ async def require_login(request: Request, call_next):
         except HTTPException as exc:
             return JSONResponse(status_code=exc.status_code, content={"detail": exc.detail})
     return await call_next(request)
-
 
 
 _export_lock = threading.Lock()
@@ -426,3 +424,15 @@ def get_job(job_id: str):
     if not j:
         raise HTTPException(404, "Job not found (the backend may have restarted).")
     return j
+
+
+# Wrap only after route registration so CORS responds before auth middleware
+# on browser preflight requests.
+app = CORSMiddleware(
+    app=app,
+    allow_origins=settings.cors_origins,
+    allow_credentials=False,
+    allow_methods=["*"],
+    allow_headers=["*"],
+    expose_headers=["Content-Disposition", "X-Export-Rows", "X-Export-Scope"],
+)

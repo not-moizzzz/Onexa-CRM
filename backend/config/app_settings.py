@@ -102,7 +102,7 @@ SCHEMA = {
     # Public base URL of the branded unsubscribe page (the web app, not the
     # API), e.g. https://crm.example.com. Emails link to
     # {base}/unsubscribe/<token>, so the API host is never shown to recipients.
-    "unsubscribe_base_url": ("http://localhost:3000", _str(300)),
+    "unsubscribe_base_url": ("https://cuibexcrm.fineestimating.com", _str(300)),
     # Drafts that pass every check are created ready to send; you still
     # confirm each send. Off = every draft needs its own Approve click.
     "auto_approve_drafts": (True, _bool),
@@ -167,7 +167,7 @@ def unsubscribe_url(email):
     token = outreach_db.get_or_create_token(email)
     if not token:
         return ""
-    base = str(get_all()["unsubscribe_base_url"] or "http://localhost:3000").rstrip("/")
+    base = str(get_all()["unsubscribe_base_url"] or "https://cuibexcrm.fineestimating.com").rstrip("/")
     return f"{base}/unsubscribe/{token}"
 
 
