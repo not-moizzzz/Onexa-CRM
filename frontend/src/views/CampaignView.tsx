@@ -572,8 +572,8 @@ export default function CampaignView() {
               emptyMessage={
                 <>
                   No eligible leads. Leads need a QUALIFIED status and a VALID email —{" "}
-                  <Link href="/qualify" className="text-brand-700 underline">
-                    run Qualify Leads
+                  <Link href="/" className="text-brand-700 underline">
+                    run Find &amp; Qualify Leads
                   </Link>
                   .
                 </>

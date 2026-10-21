@@ -1,0 +1,360 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import type { FormEvent } from "react";
+import { DataTable } from "@/components/DataTable";
+import type { Column } from "@/components/DataTable";
+import { ExportControls } from "@/components/ExportControls";
+import { LeadDrawer } from "@/components/leads";
+import { Alert, Button, Card, Field, inputCls, Metric, PageHeader, ProgressBar, ScoreBar } from "@/components/ui";
+import { useAppState, useJob } from "@/lib/app-state";
+import { api, ApiError } from "@/lib/api";
+import type { FindQualifyResult, Job, Lead } from "@/lib/types";
+
+const STATUS_LABEL: Record<string, string> = {
+  QUALIFIED: "Qualified",
+  REJECTED: "Unqualified",
+  REVIEW: "Needs Review",
+};
+
+const STATUS_CLS: Record<string, string> = {
+  QUALIFIED: "bg-emerald-50 text-emerald-700 ring-emerald-600/20",
+  REJECTED: "bg-rose-50 text-rose-700 ring-rose-600/20",
+  REVIEW: "bg-amber-50 text-amber-700 ring-amber-600/20",
+};
+
+function StatusPill({ status }: { status: string | null | undefined }) {
+  const key = String(status || "").toUpperCase();
+  const label = STATUS_LABEL[key] || (key ? key : "—");
+  const cls = STATUS_CLS[key] || "bg-slate-50 text-slate-600 ring-slate-500/20";
+  return (
+    <span className={`inline-flex items-center rounded-full px-2 py-0.5 text-xs font-semibold ring-1 ring-inset ${cls}`}>
+      {label}
+    </span>
+  );
+}
+
+function location(l: Lead) {
+  const parts = [l.city, l.state].filter(Boolean);
+  const text = parts.join(", ");
+  if (text && l.zip_code) return `${text} ${l.zip_code}`;
+  return text || l.zip_code || l.address || "—";
+}
+
+const columns: Column<Lead>[] = [
+  {
+    key: "business_name",
+    header: "Business Name",
+    render: (l) => <span className="font-medium text-slate-900">{l.business_name || "—"}</span>,
+  },
+  {
+    key: "website",
+    header: "Website",
+    render: (l) =>
+      l.website ? (
+        <a
+          href={/^https?:\/\//i.test(l.website) ? l.website : `https://${l.website}`}
+          target="_blank"
+          rel="noreferrer"
+          className="break-all text-brand-700 hover:underline"
+          onClick={(e) => e.stopPropagation()}
+        >
+          {l.website.replace(/^https?:\/\//i, "").replace(/\/$/, "")}
+        </a>
+      ) : (
+        <span className="text-slate-400">—</span>
+      ),
+  },
+  {
+    key: "email",
+    header: "Email",
+    render: (l) => (l.email ? <span className="break-all">{l.email}</span> : <span className="text-slate-400">—</span>),
+  },
+  {
+    key: "phone",
+    header: "Phone",
+    render: (l) => (l.phone ? <span className="whitespace-nowrap">{l.phone}</span> : <span className="text-slate-400">—</span>),
+  },
+  {
+    key: "location",
+    header: "Location",
+    render: (l) => <span className="text-slate-700">{location(l)}</span>,
+    value: (l) => location(l),
+  },
+  {
+    key: "lead_score",
+    header: "Lead Score",
+    render: (l) => <ScoreBar score={l.lead_score} />,
+    value: (l) => Number(l.lead_score || 0),
+  },
+  {
+    key: "lead_status",
+    header: "Qualification Status",
+    render: (l) => <StatusPill status={l.lead_status} />,
+    value: (l) => STATUS_LABEL[String(l.lead_status || "").toUpperCase()] || "",
+  },
+];
+
+export default function LeadGenView() {
+  const { criteria, setCriteria, refreshStats, bumpData, jobIds, setJobId } = useAppState();
+  const [states, setStates] = useState<string[]>([]);
+  const [counties, setCounties] = useState<string[]>([]);
+  const [loadErr, setLoadErr] = useState<string | null>(null);
+  const [warning, setWarning] = useState<string | null>(null);
+  const [startError, setStartError] = useState<string | null>(null);
+  const [starting, setStarting] = useState(false);
+  const [detail, setDetail] = useState<Lead | null>(null);
+
+  useEffect(() => {
+    api
+      .states()
+      .then((r) => {
+        setStates(r.states);
+        if (r.error) setLoadErr(r.error);
+      })
+      .catch((e) => setLoadErr(e instanceof ApiError ? e.message : String(e)));
+  }, []);
+
+  useEffect(() => {
+    if (!criteria.state) {
+      setCounties([]);
+      return;
+    }
+    api
+      .counties(criteria.state)
+      .then((r) => setCounties(r.counties))
+      .catch((e) => setLoadErr(e instanceof ApiError ? e.message : String(e)));
+  }, [criteria.state]);
+
+  const { job, error: pollError, running } = useJob<FindQualifyResult>(
+    jobIds.qualify,
+    (j: Job<FindQualifyResult>) => {
+      if (j.status === "succeeded") {
+        refreshStats();
+        bumpData();
+      }
+    },
+    () => setJobId("qualify", undefined),
+  );
+
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    setWarning(null);
+    setStartError(null);
+
+    if (!criteria.keyword.trim()) return setWarning("Please enter a business type or keyword.");
+    if (!criteria.state) return setWarning("Please select a U.S. State.");
+    if (!criteria.county) return setWarning("Please select a County.");
+
+    setStarting(true);
+    try {
+      const j = await api.findAndQualify({ ...criteria, limit: Number(criteria.limit) || 20 });
+      setJobId("qualify", j.id);
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 409 && err.activeJob) {
+        setStartError(`Another operation (${err.activeJob.type}) is already running. Wait for it to finish.`);
+        if (err.activeJob.type === "find_qualify" || err.activeJob.type === "qualify") {
+          setJobId("qualify", err.activeJob.id);
+        }
+      } else {
+        setStartError(err instanceof ApiError ? err.message : String(err));
+      }
+    } finally {
+      setStarting(false);
+    }
+  };
+
+  const result = job?.status === "succeeded" ? job.result : null;
+  const summary = result?.summary;
+  const leads = result?.leads || [];
+  const busy = starting || running;
+  const stage = job?.progress?.message || "";
+  const failed = job?.status === "failed";
+
+  return (
+    <>
+      <PageHeader
+        title="Find & Qualify Leads"
+        description="Search for businesses, collect contact details, verify emails and qualify every lead in one run."
+      />
+
+      <div className="mt-6 grid gap-6 xl:grid-cols-[380px_1fr]">
+        <Card title="New search">
+          {loadErr && (
+            <div className="mb-4">
+              <Alert tone="error">{loadErr}</Alert>
+            </div>
+          )}
+          <form className="space-y-4" onSubmit={submit} noValidate>
+            <Field label="Business type" htmlFor="keyword">
+              <input
+                id="keyword"
+                className={inputCls}
+                placeholder="e.g. deck builder, roofer, kitchen remodel"
+                value={criteria.keyword}
+                onChange={(e) => setCriteria({ keyword: e.target.value })}
+                autoComplete="off"
+                disabled={busy}
+              />
+            </Field>
+
+            <Field label="State" htmlFor="state">
+              <select
+                id="state"
+                className={inputCls}
+                value={criteria.state}
+                onChange={(e) => setCriteria({ state: e.target.value, county: "" })}
+                disabled={busy}
+              >
+                <option value="">Select a State</option>
+                {states.map((s) => (
+                  <option key={s} value={s}>
+                    {s}
+                  </option>
+                ))}
+              </select>
+            </Field>
+
+            <Field label="County" htmlFor="county">
+              <select
+                id="county"
+                className={inputCls}
+                value={criteria.county}
+                disabled={busy || !criteria.state}
+                onChange={(e) => setCriteria({ county: e.target.value })}
+              >
+                <option value="">{criteria.state ? "Select a County" : "Select a State First"}</option>
+                {counties.map((c) => (
+                  <option key={c} value={c}>
+                    {c}
+                  </option>
+                ))}
+              </select>
+            </Field>
+
+            <div className="grid grid-cols-2 gap-3">
+              <Field label="City (optional)" htmlFor="city">
+                <input
+                  id="city"
+                  className={inputCls}
+                  placeholder="e.g. Savannah"
+                  value={criteria.city}
+                  onChange={(e) => setCriteria({ city: e.target.value })}
+                  disabled={busy}
+                />
+              </Field>
+              <Field label="ZIP (optional)" htmlFor="zip">
+                <input
+                  id="zip"
+                  className={inputCls}
+                  value={criteria.zip_code}
+                  onChange={(e) => setCriteria({ zip_code: e.target.value })}
+                  disabled={busy}
+                />
+              </Field>
+            </div>
+
+            <Field label="Number of leads" htmlFor="limit" hint="1–50 businesses per run">
+              <input
+                id="limit"
+                type="number"
+                min={1}
+                max={50}
+                className={inputCls}
+                value={criteria.limit}
+                onChange={(e) => setCriteria({ limit: Math.max(1, Math.min(50, Number(e.target.value) || 1)) })}
+                disabled={busy}
+              />
+            </Field>
+
+            {warning && <Alert tone="warning">{warning}</Alert>}
+            {startError && <Alert tone="error">{startError}</Alert>}
+
+            <Button type="submit" className="w-full" loading={busy} data-testid="find-qualify-button">
+              {busy ? "Working…" : "Find & Qualify Leads"}
+            </Button>
+          </form>
+        </Card>
+
+        <div className="min-w-0 space-y-4">
+          {busy && (
+            <Card>
+              <div className="space-y-3">
+                <div className="flex items-center justify-between gap-3">
+                  <p className="text-sm font-semibold text-brand-900" data-testid="stage-message">
+                    {stage || "Starting…"}
+                  </p>
+                  <span className="text-xs tabular-nums text-slate-500">
+                    {job?.progress?.total ? `${job.progress.current}/${job.progress.total}` : ""}
+                  </span>
+                </div>
+                <ProgressBar current={job?.progress?.current || 0} total={job?.progress?.total || 0} />
+                <p className="text-xs text-slate-500">
+                  Websites are scraped and emails verified, so this can take several minutes. You can leave this page —
+                  the run continues on the server.
+                </p>
+              </div>
+            </Card>
+          )}
+
+          {failed && (
+            <Alert tone="error" title="The run failed">
+              {job?.error || "Unknown error."}
+            </Alert>
+          )}
+          {pollError && <Alert tone="error">{pollError}</Alert>}
+
+          {summary && (
+            <div className="grid grid-cols-2 gap-3 lg:grid-cols-4" data-testid="run-summary">
+              <Metric label="Businesses Found" value={summary.businesses_found} accentColor="bg-brand-600" />
+              <Metric label="Qualified Leads" value={summary.qualified} tone="good" />
+              <Metric label="Valid Emails" value={summary.valid_emails} accentColor="bg-cube-green" />
+              <Metric label="No Email Found" value={summary.no_email} tone="warn" />
+            </div>
+          )}
+
+          {result && (
+            <Card
+              title="Results"
+              description={
+                result.ai_enabled
+                  ? "Every business from this run, with its score and qualification status."
+                  : "Every business from this run. AI qualification was skipped (no Gemini key); scoring still ran."
+              }
+              actions={
+                <ExportControls
+                  defaultScope="qualified"
+                  selectedIds={leads.map((l) => Number(l.id)).filter((n) => Number.isFinite(n))}
+                  compact
+                />
+              }
+            >
+              <DataTable
+                testId="leadgen-results"
+                columns={columns}
+                rows={leads}
+                rowKey={(l, i) => `${l.id ?? l.business_name}-${i}`}
+                onRowClick={setDetail}
+                initialSort={{ key: "lead_score", dir: "desc" }}
+                searchable
+                searchPlaceholder="Search results…"
+                emptyMessage="No businesses were found for this search. Try a broader keyword or another county."
+              />
+            </Card>
+          )}
+
+          {!job && !pollError && (
+            <Card>
+              <p className="text-sm text-slate-500">
+                Choose a business type and location, then press <strong>Find &amp; Qualify Leads</strong>. The run
+                searches for businesses, collects contact details, verifies email addresses and qualifies each lead.
+              </p>
+            </Card>
+          )}
+        </div>
+      </div>
+
+      <LeadDrawer lead={detail} onClose={() => setDetail(null)} />
+    </>
+  );
+}

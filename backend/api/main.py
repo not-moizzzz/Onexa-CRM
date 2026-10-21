@@ -308,6 +308,36 @@ def qualify_leads(req: QualifyRequest):
     return {**job, "batch": str(run["id"]), "batch_run": run}
 
 
+@app.post("/api/leads/find-and-qualify", status_code=202)
+def find_and_qualify(req: SearchRequest):
+    """
+    One-click lead generation: search, then qualify exactly that batch.
+
+    Runs as a single background job so the single-page UI can show real
+    progress. The two underlying steps are the same functions the separate
+    FIND BUSINESSES and QUALIFY LEADS endpoints use.
+    """
+    if req.state not in services_catalog.COUNTIES_BY_STATE:
+        raise HTTPException(422, "Please select a U.S. State.")
+    if req.county not in services_catalog.get_counties(req.state):
+        raise HTTPException(422, "Please select a County.")
+
+    try:
+        job = jobs.start_job(
+            "find_qualify",
+            req.model_dump(),
+            lambda progress, log: pipeline.find_and_qualify(
+                req.keyword, req.country, req.state, req.county,
+                req.city, req.zip_code, req.limit,
+                progress=progress, log=log,
+            ),
+        )
+    except jobs.JobBusy as e:
+        return _busy_response(e)
+
+    return {**job, "stats": stats()}
+
+
 @app.get("/api/leads/export")
 def export_leads(
     scope: str = Query("qualified", description="all | qualified | sendable | sent"),

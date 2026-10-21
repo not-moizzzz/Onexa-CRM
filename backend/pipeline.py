@@ -121,7 +121,8 @@ def find_businesses(keyword, country, state, county, city, zip_code, limit,
 # ============================================================
 
 def qualify_leads(keyword, state, city,
-                  progress: Callable = _noop, log: Callable = _noop):
+                  progress: Callable = _noop, log: Callable = _noop,
+                  stage: Callable = _noop):
     """
     Enrich, analyze proposals, score and AI-qualify the leads of the MOST
     RECENT search only.
@@ -183,6 +184,8 @@ def qualify_leads(keyword, state, city,
         # WEBSITE ENRICHMENT
         # ------------------------------------------------
 
+        stage("Collecting contact information...")
+
         if lead.get("website"):
             try:
                 enriched = scraper.enrich(lead["website"])
@@ -220,6 +223,7 @@ def qualify_leads(keyword, state, city,
         # LEAD SCORING
         # ------------------------------------------------
 
+        stage("Verifying email addresses...")
         lead["lead_score"], lead["lead_status"] = score(lead, keyword, state, city)
 
         # ------------------------------------------------
@@ -228,6 +232,7 @@ def qualify_leads(keyword, state, city,
 
         # Runs for leads that pass the scorer (QUALIFIED: score >= 40).
         # REVIEW is kept for leads saved by older versions.
+        stage("Qualifying leads...")
         ai_result = None
         if ai and lead["lead_status"] in ("QUALIFIED", "REVIEW"):
             try:
@@ -269,6 +274,98 @@ def qualify_leads(keyword, state, city,
         "batch": batch,
         "batch_total": len(batch_leads),
         "batch_run": run,
+    }
+
+
+def find_and_qualify(keyword, country, state, county, city, zip_code, limit,
+                     progress: Callable = _noop, log: Callable = _noop):
+    """
+    One-click pipeline: FIND BUSINESSES, then QUALIFY exactly that batch.
+
+    This is the same two steps the UI used to run as separate pages, in the
+    same order and with the same functions, so scoring, verification and AI
+    qualification behave identically. The only addition is the coarse stage
+    reporting the single-page UI shows while the job runs.
+    """
+
+    progress(0, 5, "Searching for businesses...")
+    found = find_businesses(
+        keyword, country, state, county, city, zip_code, limit, log=log,
+    )
+
+    if not found["unique_count"]:
+        progress(5, 5, "Preparing results...")
+        return {
+            "search": found,
+            "summary": {
+                "businesses_found": 0,
+                "qualified": 0,
+                "unqualified": 0,
+                "needs_review": 0,
+                "valid_emails": 0,
+                "no_email": 0,
+            },
+            "leads": [],
+            "batch": found["batch"],
+            "status_counts": {},
+            "ai_enabled": False,
+            "processed": 0,
+            "skipped_sent": 0,
+        }
+
+    # The stage callback fires at the real sub-step boundaries inside the
+    # per-lead loop, so the message always describes work that is happening.
+    # Stages only ever move forward: every lead repeats the same three
+    # sub-steps, and letting the bar jump back would look like a restart.
+    current = {"idx": 0, "stage": "Collecting contact information..."}
+    stage_index = {
+        "Collecting contact information...": 1,
+        "Verifying email addresses...": 2,
+        "Qualifying leads...": 3,
+    }
+
+    def stage(msg):
+        current["stage"] = msg
+        idx = stage_index.get(msg, 1)
+        if idx <= current["idx"]:
+            return
+        current["idx"] = idx
+        progress(idx, 5, msg)
+
+    def q_progress(i, n, msg=""):
+        # Keep the real stage label, append the real per-lead counter.
+        progress(max(current["idx"], 1), 5, f"{current['stage']} ({i}/{n})")
+
+    result = qualify_leads(
+        keyword, state, city, progress=q_progress, log=log, stage=stage,
+    )
+
+    progress(4, 5, "Preparing results...")
+
+    leads = result["leads"]
+    summary = {
+        "businesses_found": found["unique_count"],
+        "qualified": sum(1 for l in leads if l.get("lead_status") == "QUALIFIED"),
+        "unqualified": sum(1 for l in leads if l.get("lead_status") == "REJECTED"),
+        "needs_review": sum(1 for l in leads if l.get("lead_status") == "REVIEW"),
+        "valid_emails": sum(
+            1 for l in leads
+            if str(l.get("email_status") or "").upper() in ("VALID", "VERIFIED")
+        ),
+        "no_email": sum(1 for l in leads if not str(l.get("email") or "").strip()),
+    }
+
+    progress(5, 5, "Preparing results...")
+
+    return {
+        "search": found,
+        "summary": summary,
+        "leads": leads,
+        "batch": result["batch"],
+        "status_counts": result["status_counts"],
+        "ai_enabled": result["ai_enabled"],
+        "processed": result["processed"],
+        "skipped_sent": result["skipped_sent"],
     }
 
 

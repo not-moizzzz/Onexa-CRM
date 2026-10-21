@@ -1,5 +1,5 @@
-import DashboardView from "@/views/DashboardView";
+import LeadGenView from "@/views/LeadGenView";
 
 export default function Page() {
-  return <DashboardView />;
+  return <LeadGenView />;
 }

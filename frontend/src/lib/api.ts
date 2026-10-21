@@ -19,6 +19,7 @@ import type {
   DraftStatus,
   EmailOptions,
   ExportScope,
+  FindQualifyResult,
   GenerateResult,
   History,
   Job,
@@ -225,6 +226,8 @@ export const api = {
   lead: (id: number) => get<Lead>(`/api/leads/${id}`),
 
   searchBusinesses: (req: SearchRequest) => post<SearchResult>("/api/leads/search", req),
+  findAndQualify: (req: SearchRequest) =>
+    post<Job<FindQualifyResult>>("/api/leads/find-and-qualify", req),
   lastSearch: () => get<LastSearch>("/api/leads/last-search"),
   qualify: (req: { keyword: string; state: string; city: string }) =>
     post<Job<QualifyResult>>("/api/leads/qualify", req),

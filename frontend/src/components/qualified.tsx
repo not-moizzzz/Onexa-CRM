@@ -53,7 +53,7 @@ export function QualifiedLeadsCard({
         actions={
           <div className="flex items-center gap-2">
             <Badge value={`${qualified.length} QUALIFIED`} />
-            <Link href="/qualify" className="text-sm font-medium text-brand-700 hover:underline">
+            <Link href="/" className="text-sm font-medium text-brand-700 hover:underline">
               Qualify more →
             </Link>
           </div>
@@ -64,12 +64,8 @@ export function QualifiedLeadsCard({
         ) : qualified.length === 0 ? (
           <div className="rounded-lg bg-slate-50 p-4 text-sm text-slate-600">
             No qualified leads yet. Run{" "}
-            <Link href="/search" className="font-semibold text-brand-700 underline">
-              FIND BUSINESSES
-            </Link>{" "}
-            then{" "}
-            <Link href="/qualify" className="font-semibold text-brand-700 underline">
-              QUALIFY LEADS
+            <Link href="/" className="font-semibold text-brand-700 underline">
+              FIND &amp; QUALIFY LEADS
             </Link>{" "}
             to populate this list.
           </div>

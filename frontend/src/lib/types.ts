@@ -132,7 +132,7 @@ export type JobStatus = "queued" | "running" | "succeeded" | "failed";
 
 export interface Job<R = unknown> {
   id: string;
-  type: "search" | "qualify" | "send" | "drafts";
+  type: "search" | "qualify" | "find_qualify" | "send" | "drafts";
   params: Record<string, unknown>;
   status: JobStatus;
   progress: { current: number; total: number; message: string };
@@ -174,6 +174,31 @@ export interface QualifyResult {
   batch?: string;
   batch_total?: number;
   batch_run?: Record<string, unknown>;
+}
+
+export interface FindQualifySummary {
+  businesses_found: number;
+  qualified: number;
+  unqualified: number;
+  needs_review: number;
+  valid_emails: number;
+  no_email: number;
+}
+
+export interface FindQualifyResult {
+  search: {
+    raw_count: number;
+    unique_count: number;
+    batch: string;
+    batch_size: number;
+  };
+  summary: FindQualifySummary;
+  leads: Lead[];
+  batch: string;
+  status_counts: Record<string, number>;
+  ai_enabled: boolean;
+  processed: number;
+  skipped_sent: number;
 }
 
 export interface SearchRun {

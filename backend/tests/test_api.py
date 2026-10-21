@@ -287,6 +287,86 @@ class T03Qualify(unittest.TestCase):
         self.assertEqual(st["ready_to_send"], 2)
 
 
+class T03bFindAndQualify(unittest.TestCase):
+    """The single-page endpoint: search + qualify in one job."""
+
+    def test_a_validation(self):
+        s, body, _ = call(
+            "POST",
+            "/api/leads/find-and-qualify",
+            {"keyword": "deck", "country": "United States", "state": "ZZ", "county": "X", "city": "", "zip_code": "", "limit": 5},
+        )
+        self.assertEqual(s, 422)
+
+        s, body, _ = call(
+            "POST",
+            "/api/leads/find-and-qualify",
+            {"keyword": "deck", "country": "United States", "state": "Georgia", "county": "NotACounty", "city": "", "zip_code": "", "limit": 5},
+        )
+        self.assertEqual(s, 422)
+
+        s, body, _ = call(
+            "POST",
+            "/api/leads/find-and-qualify",
+            {"keyword": "   ", "country": "United States", "state": "Georgia", "county": "Chatham County", "city": "", "zip_code": "", "limit": 5},
+        )
+        self.assertEqual(s, 422)
+
+    def test_b_runs_search_then_qualify(self):
+        s, job, _ = call(
+            "POST",
+            "/api/leads/find-and-qualify",
+            {"keyword": "Deck Design", "country": "United States", "state": "Georgia", "county": "Chatham County", "city": "Savannah", "zip_code": "", "limit": 10},
+        )
+        self.assertEqual(s, 202, job)
+        self.assertEqual(job["type"], "find_qualify")
+
+        j = wait_job(job["id"])
+        self.assertEqual(j["status"], "succeeded", j.get("error"))
+        res = j["result"]
+
+        # Both steps ran: the search produced a batch and every lead in it
+        # was qualified (score + status present).
+        self.assertEqual(res["search"]["unique_count"], 3)
+        self.assertEqual(len(res["leads"]), 3)
+        self.assertTrue(res["batch"])
+        self.assertTrue(all(l["search_batch"] == res["batch"] for l in res["leads"]))
+        self.assertTrue(all(l["lead_status"] in ("QUALIFIED", "REJECTED", "REVIEW") for l in res["leads"]))
+
+        # Summary is derived from the real results, not hard-coded.
+        summary = res["summary"]
+        self.assertEqual(summary["businesses_found"], 3)
+        self.assertEqual(summary["qualified"], 2)
+        self.assertEqual(summary["unqualified"], 1)
+        self.assertEqual(summary["needs_review"], 0)
+        self.assertEqual(summary["valid_emails"], 2)
+        self.assertEqual(summary["no_email"], 1)
+        self.assertEqual(
+            summary["qualified"] + summary["unqualified"] + summary["needs_review"],
+            len(res["leads"]),
+        )
+
+        # Same outcome as running the two endpoints separately.
+        by = {l["business_name"]: l for l in res["leads"]}
+        self.assertEqual(by["Acme Deck Design"]["lead_status"], "QUALIFIED")
+        self.assertEqual(by["Acme Deck Design"]["email_status"], "VALID")
+        self.assertEqual(by["Quiet Builders"]["lead_status"], "REJECTED")
+
+    def test_c_progress_messages_are_the_five_stages(self):
+        s, job, _ = call(
+            "POST",
+            "/api/leads/find-and-qualify",
+            {"keyword": "Deck Design", "country": "United States", "state": "Georgia", "county": "Chatham County", "city": "Savannah", "zip_code": "", "limit": 10},
+        )
+        self.assertEqual(s, 202, job)
+        j = wait_job(job["id"])
+        self.assertEqual(j["status"], "succeeded", j.get("error"))
+
+        # The final progress message is the last stage, and the bar is full.
+        self.assertEqual(j["progress"]["message"], "Preparing results...")
+        self.assertEqual(j["progress"]["current"], j["progress"]["total"])
+
+
 class T04Export(unittest.TestCase):
     def _wb(self, path):
         import openpyxl
