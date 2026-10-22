@@ -1,7 +1,12 @@
-"""Public signup/login and admin approval endpoints."""
+"""Public signup/login and admin registration-approval endpoints.
+
+Every new account starts as ``Pending Approval`` and cannot sign in or call a
+protected API until an active administrator approves it. The status column and
+the ``current_user`` guard already existed; this module adds the full-name and
+email fields, the pending-request listing, and the approve/reject decisions.
+"""
 
 import asyncio
-import json
 import re
 import sqlite3
 
@@ -16,6 +21,8 @@ router = APIRouter(prefix="/api/auth", tags=["authentication"])
 admin_router = APIRouter(prefix="/api/admin", tags=["admin"])
 _listeners: set[asyncio.Queue] = set()
 _SAFE = re.compile(r"^[A-Za-z0-9_.-]{3,40}$")
+_EMAIL = re.compile(r"^[^@\s]+@[^@\s.]+(\.[^@\s.]+)+$")
+_CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 
 
 def require_active_admin(request: Request):
@@ -23,7 +30,9 @@ def require_active_admin(request: Request):
 
 
 class SignupIn(BaseModel):
+    full_name: str = Field(..., min_length=2, max_length=80)
     username: str = Field(..., min_length=3, max_length=40)
+    email: str = Field(..., min_length=5, max_length=254)
     password: str = Field(..., min_length=12, max_length=256)
     role: str = "user"
 
@@ -33,35 +42,76 @@ class LoginIn(BaseModel):
     password: str = Field(..., min_length=1, max_length=256)
 
 
+class RejectIn(BaseModel):
+    reason: str | None = Field(default=None, max_length=500)
+
+
 def _public(user):
-    return {k: user[k] for k in ("id", "username", "role", "status")}
+    """Only non-sensitive account fields ever leave the API."""
+    return {
+        "id": user["id"],
+        "username": user["username"],
+        "full_name": user.get("full_name"),
+        "email": user.get("email"),
+        "role": user["role"],
+        "status": user["status"],
+        "created_at": user.get("created_at"),
+    }
+
+
+def _clean_name(value: str) -> str:
+    name = " ".join(value.split())
+    if len(name) < 2 or len(name) > 80 or _CONTROL.search(name):
+        raise HTTPException(422, "Full name must be 2-80 characters.")
+    return name
+
+
+def _clean_email(value: str) -> str:
+    email = value.strip().lower()
+    if len(email) > 254 or not _EMAIL.fullmatch(email):
+        raise HTTPException(422, "Enter a valid email address.")
+    return email
 
 
 @router.post("/register", status_code=201)
 async def register(req: SignupIn):
+    full_name = _clean_name(req.full_name)
+    email = _clean_email(req.email)
     username = req.username.strip()
     if not _SAFE.fullmatch(username):
         raise HTTPException(422, "Username must be 3-40 characters using letters, numbers, dot, underscore or hyphen.")
     role = req.role.lower()
     if role not in auth.ROLES:
         raise HTTPException(422, "Role must be user or admin.")
-    status = "Pending Approval" if role == "admin" else "Active"
+    # Every new account waits for an administrator, regardless of role.
+    status = "Pending Approval"
     with con() as db:
         try:
-            cur = db.execute("INSERT INTO users(username,password_hash,role,status,created_at) VALUES(?,?,?,?,?)",
-                             (username, auth.password_hash(req.password), role, status, now_iso()))
+            cur = db.execute(
+                "INSERT INTO users(username,password_hash,role,status,created_at,full_name,email) "
+                "VALUES(?,?,?,?,?,?,?)",
+                (username, auth.password_hash(req.password), role, status, now_iso(), full_name, email),
+            )
             db.commit()
         except sqlite3.IntegrityError as exc:
+            message = str(exc).lower()
+            if "email" in message:
+                raise HTTPException(409, "That email address is already registered.") from exc
             raise HTTPException(409, "That username is already registered.") from exc
-        user = {"id": cur.lastrowid, "username": username, "role": role, "status": status}
-    if role == "admin":
-        notification = {"type": "admin_registration", "user": _public(user), "created_at": now_iso()}
-        for queue in list(_listeners):
-            try:
-                queue.put_nowait(notification)
-            except asyncio.QueueFull:
-                pass
-    return {"user": user, "message": "Admin request submitted for approval." if role == "admin" else "Account created."}
+        user = {
+            "id": cur.lastrowid, "username": username, "full_name": full_name,
+            "email": email, "role": role, "status": status, "created_at": now_iso(),
+        }
+    notification = {"type": "registration_request", "user": _public(user), "created_at": user["created_at"]}
+    for queue in list(_listeners):
+        try:
+            queue.put_nowait(notification)
+        except asyncio.QueueFull:
+            pass
+    return {
+        "user": _public(user),
+        "message": "Registration submitted. An administrator must approve your account before you can sign in.",
+    }
 
 
 @router.post("/login")
@@ -74,8 +124,10 @@ def login(req: LoginIn):
     user = dict(row)
     if user["status"] != "Active":
         if user["status"] == "Pending Approval":
-            raise HTTPException(403, "Admin account is Pending Approval.")
-        raise HTTPException(403, "This account is inactive or rejected.")
+            raise HTTPException(403, "Your account is awaiting administrator approval.")
+        if user["status"] == "Rejected":
+            raise HTTPException(403, "This account's registration was rejected.")
+        raise HTTPException(403, "This account is inactive.")
     return {"access_token": auth.create_token(user), "token_type": "bearer", "user": _public(user)}
 
 
@@ -105,7 +157,7 @@ async def admin_notifications(websocket: WebSocket):
     _listeners.add(queue)
     try:
         for pending in _pending():
-            await websocket.send_json({"type": "admin_registration", "user": pending, "created_at": pending["created_at"]})
+            await websocket.send_json({"type": "registration_request", "user": pending, "created_at": pending["created_at"]})
         while True:
             event = await queue.get()
             await websocket.send_json(event)
@@ -123,39 +175,74 @@ class _WebSocketAuthRequest:
 
 
 def _pending():
+    """Every pending registration, newest first."""
     with con() as db:
         db.row_factory = sqlite3.Row
-        return [dict(r) for r in db.execute("SELECT id,username,role,status,created_at FROM users WHERE role='admin' AND status='Pending Approval' ORDER BY id")]
+        return [
+            dict(r)
+            for r in db.execute(
+                "SELECT id,username,full_name,email,role,status,created_at FROM users "
+                "WHERE status='Pending Approval' ORDER BY created_at DESC, id DESC"
+            )
+        ]
 
 
+@admin_router.get("/registration-requests", dependencies=[Depends(require_active_admin)])
 @admin_router.get("/admin-requests", dependencies=[Depends(require_active_admin)])
-def pending_admins(request: Request):
+def pending_requests(request: Request):
     auth.current_user(request, admin=True)
     return {"requests": _pending()}
 
 
+@admin_router.post("/registration-requests/{user_id}/approve", dependencies=[Depends(require_active_admin)])
 @admin_router.post("/admin-requests/{user_id}/approve", dependencies=[Depends(require_active_admin)])
-def approve_admin(user_id: int, request: Request):
+def approve_request(user_id: int, request: Request):
     approver = auth.current_user(request, admin=True)
     with con() as db:
         db.row_factory = sqlite3.Row
-        target = db.execute("SELECT id,username,role,status FROM users WHERE id=?", (user_id,)).fetchone()
-        if not target or target["role"] != "admin":
-            raise HTTPException(404, "Pending admin request not found.")
+        target = db.execute(
+            "SELECT id,username,full_name,email,role,status,created_at FROM users WHERE id=?", (user_id,)
+        ).fetchone()
+        if not target:
+            raise HTTPException(404, "Registration request not found.")
         if target["status"] != "Pending Approval":
-            raise HTTPException(409, "This request is no longer pending.")
-        db.execute("UPDATE users SET status='Active', approved_at=?, approved_by=? WHERE id=? AND status='Pending Approval'",
-                   (now_iso(), approver["id"], user_id))
+            raise HTTPException(409, "This request has already been decided.")
+        cur = db.execute(
+            "UPDATE users SET status='Active', approved_at=?, approved_by=?, "
+            "rejected_at=NULL, rejected_by=NULL, rejection_reason=NULL "
+            "WHERE id=? AND status='Pending Approval'",
+            (now_iso(), approver["id"], user_id),
+        )
         db.commit()
-    return {"user": {**dict(target), "status": "Active"}, "message": "Admin account approved. They will receive admin access on next login."}
+        if not cur.rowcount:
+            # Another administrator decided first.
+            raise HTTPException(409, "This request has already been decided.")
+    return {
+        "user": {**dict(target), "status": "Active"},
+        "message": "Account approved. The user can sign in now.",
+    }
 
 
+@admin_router.post("/registration-requests/{user_id}/reject", dependencies=[Depends(require_active_admin)])
 @admin_router.post("/admin-requests/{user_id}/reject", dependencies=[Depends(require_active_admin)])
-def reject_admin(user_id: int, request: Request):
-    auth.current_user(request, admin=True)
+def reject_request(user_id: int, request: Request, body: RejectIn | None = None):
+    rejecter = auth.current_user(request, admin=True)
+    reason = (body.reason or "").strip()[:500] if body else ""
     with con() as db:
-        cur = db.execute("UPDATE users SET status='Rejected' WHERE id=? AND role='admin' AND status='Pending Approval'", (user_id,))
+        db.row_factory = sqlite3.Row
+        target = db.execute(
+            "SELECT id,username,full_name,email,role,status,created_at FROM users WHERE id=?", (user_id,)
+        ).fetchone()
+        if not target:
+            raise HTTPException(404, "Registration request not found.")
+        if target["status"] != "Pending Approval":
+            raise HTTPException(409, "This request has already been decided.")
+        cur = db.execute(
+            "UPDATE users SET status='Rejected', rejected_at=?, rejected_by=?, rejection_reason=? "
+            "WHERE id=? AND status='Pending Approval'",
+            (now_iso(), rejecter["id"], reason or None, user_id),
+        )
         db.commit()
-    if not cur.rowcount:
-        raise HTTPException(404, "Pending admin request not found.")
-    return {"ok": True, "status": "Rejected"}
+        if not cur.rowcount:
+            raise HTTPException(409, "This request has already been decided.")
+    return {"ok": True, "status": "Rejected", "user": {**dict(target), "status": "Rejected"}}

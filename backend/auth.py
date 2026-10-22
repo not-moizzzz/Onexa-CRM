@@ -112,8 +112,31 @@ def init_auth_db():
             status TEXT NOT NULL CHECK(status IN ('Active','Pending Approval','Rejected','Inactive')),
             created_at TEXT NOT NULL,
             approved_at TEXT,
-            approved_by INTEGER
+            approved_by INTEGER,
+            full_name TEXT,
+            email TEXT,
+            rejected_at TEXT,
+            rejected_by INTEGER,
+            rejection_reason TEXT
         )""")
+        # Safe in-place migration for databases created before registration
+        # approval existed. Existing accounts keep their data and status.
+        existing = {row[1] for row in db.execute("PRAGMA table_info(users)")}
+        for column, ddl in (
+            ("full_name", "TEXT"),
+            ("email", "TEXT"),
+            ("rejected_at", "TEXT"),
+            ("rejected_by", "INTEGER"),
+            ("rejection_reason", "TEXT"),
+        ):
+            if column not in existing:
+                db.execute(f"ALTER TABLE users ADD COLUMN {column} {ddl}")
+        # One account per email address. Partial index so legacy rows without an
+        # email (and the bootstrap admin) are unaffected.
+        db.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS ux_users_email "
+            "ON users(email COLLATE NOCASE) WHERE email IS NOT NULL AND email <> ''"
+        )
         db.commit()
 
 
@@ -140,7 +163,8 @@ def seed_admin():
 
 def current_user(request: Request, *, required=True, admin=False):
     if not settings.auth_enabled:
-        return {"id": "local", "username": "local", "role": "admin", "status": "Active"}
+        return {"id": "local", "username": "local", "full_name": "Local User", "email": None,
+                "role": "admin", "status": "Active"}
     auth = request.headers.get("authorization", "")
     if not auth.lower().startswith("bearer "):
         if required:
@@ -149,7 +173,10 @@ def current_user(request: Request, *, required=True, admin=False):
     claims = decode_token(auth.split(None, 1)[1].strip())
     with con() as db:
         db.row_factory = __import__("sqlite3").Row
-        row = db.execute("SELECT id, username, role, status FROM users WHERE id = ?", (claims["sub"],)).fetchone()
+        row = db.execute(
+            "SELECT id, username, full_name, email, role, status, created_at FROM users WHERE id = ?",
+            (claims["sub"],),
+        ).fetchone()
     if not row or row["status"] != "Active" or row["role"] != claims.get("role"):
         raise HTTPException(403, "This account is not active or its role has changed. Please log in again.")
     user = dict(row)

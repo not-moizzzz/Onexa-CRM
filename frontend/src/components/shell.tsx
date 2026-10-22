@@ -12,6 +12,7 @@ import { Badge, cx, Metric, ProgressBar } from "./ui";
 import { AnimatedNumber } from "./motion";
 import type { Job } from "@/lib/types";
 import { useAuth } from "./auth-provider";
+import { NotificationBell, NotificationsProvider, displayName } from "./notifications";
 
 const NAV: { href: string; label: string; icon: string; section?: string }[] = [
   { href: "/", label: "Dashboard", icon: "▦" },
@@ -87,7 +88,8 @@ export function AppShell({ children }: { children: ReactNode }) {
   const crumbLabel = crumb?.label ?? "Dashboard";
 
   return (
-    <div className="min-h-screen">
+    <NotificationsProvider>
+      <div className="min-h-screen">
       {/* Mobile top bar */}
       <div className="sticky top-0 z-40 flex items-center justify-between bg-brand-950 px-4 py-3 text-white lg:hidden">
         <div className="flex items-center gap-2.5">
@@ -316,22 +318,35 @@ export function AppShell({ children }: { children: ReactNode }) {
             )}
           </nav>
 
-          <div className="mb-5 flex items-center justify-between rounded-xl border border-slate-200 bg-white px-4 py-2.5 shadow-sm">
-            <p className="text-sm font-medium text-brand-900">
+          <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-4 py-2.5 shadow-sm">
+            <p className="min-w-0 text-sm font-medium text-brand-900">
               Signed in as{" "}
-              <span className="font-semibold">{user?.username}</span>
+              <span className="font-semibold" data-testid="signed-in-name">
+                {user ? displayName(user) : ""}
+              </span>
+              {user?.username && (
+                <span
+                  className="ml-2 text-xs font-normal text-slate-500"
+                  data-testid="signed-in-username"
+                >
+                  @{user.username}
+                </span>
+              )}
               <span className="ml-2 rounded-full bg-brand-50 px-2 py-0.5 text-xs capitalize text-brand-700">
                 {user?.role}
               </span>
             </p>
 
-            <button
-              type="button"
-              onClick={signOut}
-              className="text-sm font-medium text-brand-700 hover:underline"
-            >
-              Sign out
-            </button>
+            <div className="flex items-center gap-3">
+              <NotificationBell />
+              <button
+                type="button"
+                onClick={signOut}
+                className="text-sm font-medium text-brand-700 hover:underline"
+              >
+                Sign out
+              </button>
+            </div>
           </div>
 
           {configError && (
@@ -355,7 +370,8 @@ export function AppShell({ children }: { children: ReactNode }) {
           </footer>
         </div>
       </main>
-    </div>
+      </div>
+    </NotificationsProvider>
   );
 }
 

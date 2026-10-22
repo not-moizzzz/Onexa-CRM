@@ -175,11 +175,14 @@ export default function CampaignSetupView({
   }, [loadDrafts]);
 
   // Started from Recent Qualified Leads for a lead that already has a draft:
-  // open that draft instead of showing an empty setup form. Only once, so the
-  // user can still go back to the setup step afterwards.
+  // open that draft instead of showing an empty setup form. Only once, and only
+  // when this view has not written emails itself, so the user can still go back
+  // to the setup step afterwards.
   const autoOpenedDraft = useRef(false);
+  const generatedHere = useRef(false);
   useEffect(() => {
     if (autoOpenedDraft.current) return;
+    if (generatedHere.current) return;
     if (!initialLeadIds?.length) return;
     if (phase !== "setup" || drafts.length === 0) return;
     autoOpenedDraft.current = true;
@@ -238,6 +241,7 @@ export default function CampaignSetupView({
       return;
     }
     setGenerating(true);
+    generatedHere.current = true;
     setGenLeadIds(ids);
     try {
       const j = await api.generateDrafts({

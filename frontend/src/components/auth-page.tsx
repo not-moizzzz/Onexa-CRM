@@ -21,7 +21,9 @@ export function AuthPage({ mode }: { mode: "login" | "signup" }) {
   const router = useRouter();
   const params = useSearchParams();
   const { signIn } = useAuth();
+  const [fullName, setFullName] = useState("");
   const [username, setUsername] = useState("");
+  const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [role, setRole] = useState<"user" | "admin">("user");
   const [showPassword, setShowPassword] = useState(false);
@@ -43,13 +45,20 @@ export function AuthPage({ mode }: { mode: "login" | "signup" }) {
     setMessage("");
     try {
       if (mode === "signup") {
-        await api.register({ username: username.trim(), password, role });
-        if (role === "admin") {
-          setMessage("Admin request submitted. An active administrator must approve it before you can sign in.");
-          setPassword("");
-          return;
-        }
-        await signIn(username.trim(), password);
+        const result = await api.register({
+          full_name: fullName.trim(),
+          username: username.trim(),
+          email: email.trim(),
+          password,
+          role,
+        });
+        // Every new account waits for an administrator, so never sign in here.
+        setMessage(
+          result.message ||
+            "Registration submitted. An administrator must approve your account before you can sign in.",
+        );
+        setPassword("");
+        return;
       } else {
         await signIn(username.trim(), password);
       }
@@ -111,10 +120,32 @@ export function AuthPage({ mode }: { mode: "login" | "signup" }) {
             <p className="mt-2 text-sm leading-6 text-slate-400">
               {isLogin
                 ? "Sign in to continue to your workspace."
-                : "User accounts are ready immediately. Admin accounts require approval."}
+                : "Create an account to request access. An administrator reviews every new registration before it can sign in."}
             </p>
 
             <form onSubmit={submit} className="mt-7 space-y-5">
+              {!isLogin && (
+                <div>
+                  <label htmlFor="full_name" className="block text-sm font-medium text-slate-300">
+                    Full name
+                  </label>
+                  <input
+                    id="full_name"
+                    name="full_name"
+                    type="text"
+                    autoFocus
+                    autoComplete="name"
+                    required
+                    minLength={2}
+                    maxLength={80}
+                    value={fullName}
+                    onChange={(e) => setFullName(e.target.value)}
+                    placeholder="Ayesha Khan"
+                    className="mt-2 w-full rounded-xl border border-white/10 bg-slate-900/60 px-4 py-3 text-sm text-white placeholder:text-slate-500 outline-none transition duration-200 focus:border-indigo-400/60 focus:bg-slate-900/80 focus:ring-4 focus:ring-indigo-500/15"
+                  />
+                </div>
+              )}
+
               <div>
                 <label htmlFor="username" className="block text-sm font-medium text-slate-300">
                   Username
@@ -123,7 +154,7 @@ export function AuthPage({ mode }: { mode: "login" | "signup" }) {
                   id="username"
                   name="username"
                   type="text"
-                  autoFocus
+                  autoFocus={isLogin}
                   autoComplete="username"
                   autoCapitalize="none"
                   spellCheck={false}
@@ -136,6 +167,28 @@ export function AuthPage({ mode }: { mode: "login" | "signup" }) {
                   className="mt-2 w-full rounded-xl border border-white/10 bg-slate-900/60 px-4 py-3 text-sm text-white placeholder:text-slate-500 outline-none transition duration-200 focus:border-indigo-400/60 focus:bg-slate-900/80 focus:ring-4 focus:ring-indigo-500/15"
                 />
               </div>
+
+              {!isLogin && (
+                <div>
+                  <label htmlFor="email" className="block text-sm font-medium text-slate-300">
+                    Email
+                  </label>
+                  <input
+                    id="email"
+                    name="email"
+                    type="email"
+                    autoComplete="email"
+                    autoCapitalize="none"
+                    spellCheck={false}
+                    required
+                    maxLength={254}
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    placeholder="you@company.com"
+                    className="mt-2 w-full rounded-xl border border-white/10 bg-slate-900/60 px-4 py-3 text-sm text-white placeholder:text-slate-500 outline-none transition duration-200 focus:border-indigo-400/60 focus:bg-slate-900/80 focus:ring-4 focus:ring-indigo-500/15"
+                  />
+                </div>
+              )}
 
               <div>
                 <label htmlFor="password" className="block text-sm font-medium text-slate-300">
@@ -186,8 +239,11 @@ export function AuthPage({ mode }: { mode: "login" | "signup" }) {
                     className="mt-2 w-full rounded-xl border border-white/10 bg-slate-900/60 px-4 py-3 text-sm text-white outline-none transition duration-200 focus:border-indigo-400/60 focus:bg-slate-900/80 focus:ring-4 focus:ring-indigo-500/15"
                   >
                     <option value="user">User</option>
-                    <option value="admin">Request administrator access</option>
+                    <option value="admin">Administrator</option>
                   </select>
+                  <p className="mt-1.5 text-xs text-slate-500">
+                    Both account types require administrator approval before first sign-in.
+                  </p>
                 </div>
               )}
 

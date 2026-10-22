@@ -940,14 +940,17 @@ class T09Outreach(unittest.TestCase):
         odb.delete_account_row(aid)
 
     def test_warmup_ramp(self):
-        from datetime import date, timedelta
+        from datetime import datetime, timedelta, timezone
         from mailer.accounts import effective_daily_limit
 
-        start = (date.today() - timedelta(days=3)).isoformat()
+        # The ramp is measured in UTC days, so the fixture must use the UTC date
+        # too; date.today() is local and differs near midnight in UTC+ zones.
+        today = datetime.now(timezone.utc).date()
+        start = (today - timedelta(days=3)).isoformat()
         row = {"daily_limit": 20, "warmup_enabled": 1, "warmup_start_date": start,
                "warmup_start_limit": 5, "warmup_daily_increase": 2}
         self.assertEqual(effective_daily_limit(row), 11)
-        row["warmup_start_date"] = (date.today() - timedelta(days=60)).isoformat()
+        row["warmup_start_date"] = (today - timedelta(days=60)).isoformat()
         self.assertEqual(effective_daily_limit(row), 20)  # never above the account limit
         row["warmup_enabled"] = 0
         self.assertEqual(effective_daily_limit(row), 20)
@@ -1349,8 +1352,16 @@ class T11Robustness(unittest.TestCase):
             self.assertEqual(client.options("/api/stats", headers={"Origin": "http://localhost:3000", "Access-Control-Request-Method": "GET", "Access-Control-Request-Headers": "authorization,content-type"}).status_code, 200)
             self.assertEqual(client.get("/api/stats").status_code, 401)
 
-            user_reg = client.post("/api/auth/register", json={"username": "regular.user", "password": "SecureUserPass123!", "role": "user"})
+            user_reg = client.post("/api/auth/register", json={"full_name": "Regular User", "username": "regular.user", "email": "regular.user@example.com", "password": "SecureUserPass123!", "role": "user"})
             self.assertEqual(user_reg.status_code, 201, user_reg.text)
+            # Every new account waits for an administrator, including role=user.
+            self.assertEqual(user_reg.json()["user"]["status"], "Pending Approval")
+            user_login = client.post("/api/auth/login", json={"username": "regular.user", "password": "SecureUserPass123!"})
+            self.assertEqual(user_login.status_code, 403, user_login.text)
+            self.assertIn("approval", user_login.json()["detail"].lower())
+            # Approve the regular user, then it can sign in and use the CRM.
+            regular_id = user_reg.json()["user"]["id"]
+            self.assertEqual(client.post(f"/api/admin/registration-requests/{regular_id}/approve", headers={"Authorization": f"Bearer {admin_token}"}).status_code, 200)
             user_login = client.post("/api/auth/login", json={"username": "regular.user", "password": "SecureUserPass123!"})
             self.assertEqual(user_login.status_code, 200, user_login.text)
             user_token = user_login.json()["access_token"]
@@ -1358,7 +1369,7 @@ class T11Robustness(unittest.TestCase):
             self.assertEqual(client.get("/api/admin/admin-requests", headers={"Authorization": f"Bearer {user_token}"}).status_code, 403)
             self.assertEqual(client.get("/api/stats", headers={"Authorization": f"Bearer {user_token}"}).status_code, 200)
 
-            request = client.post("/api/auth/register", json={"username": "new.admin", "password": "SecureAdminPass123!", "role": "admin"})
+            request = client.post("/api/auth/register", json={"full_name": "New Admin", "username": "new.admin", "email": "new.admin@example.com", "password": "SecureAdminPass123!", "role": "admin"})
             self.assertEqual(request.status_code, 201, request.text)
             pending_id = request.json()["user"]["id"]
             pending_login = client.post("/api/auth/login", json={"username": "new.admin", "password": "SecureAdminPass123!"})
@@ -1904,3 +1915,208 @@ class T13RecentQualifiedDiscard(unittest.TestCase):
         self.assertIn("Other", b["reasons"])
 
 
+
+
+class T14RegistrationApproval(unittest.TestCase):
+    """Full registration-approval workflow: signup, pending lockout, admin
+    notification listing, approve/reject, duplicate decisions and validation.
+
+    Each test registers its own uniquely named account so the class is order
+    independent and safe to re-run against the shared test database.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        import auth
+        from fastapi.testclient import TestClient
+        from api.main import app
+        import config.settings as cs
+
+        cls.cs = cs
+        cls.auth = auth
+        cls.original_auth_enabled = cs.settings.auth_enabled
+        cls.original_db = cs.settings.database_path
+        object.__setattr__(cs.settings, "database_path", Path(os.environ["DATABASE_PATH"]))
+        object.__setattr__(cs.settings, "auth_enabled", True)
+        auth.init_auth_db()
+        auth.seed_admin()
+        cls.client = TestClient(app)
+        cls.client.__enter__()
+        with auth.con() as c:
+            c.execute("DELETE FROM users WHERE username LIKE 'approval.%'")
+            c.execute(
+                "INSERT INTO users(username,password_hash,role,status,created_at,full_name,email) "
+                "VALUES(?,?,?,?,?,?,?)",
+                ("approval.admin", auth.password_hash("ApprovalAdminPass123!"), "admin", "Active",
+                 "2026-01-01T00:00:00+00:00", "Approval Admin", "approval.admin@example.com"),
+            )
+            c.commit()
+        login = cls.client.post("/api/auth/login", json={"username": "approval.admin", "password": "ApprovalAdminPass123!"})
+        assert login.status_code == 200, login.text
+        cls.admin_headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
+        cls._seq = 0
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.client.__exit__(None, None, None)
+        object.__setattr__(cls.cs.settings, "auth_enabled", cls.original_auth_enabled)
+        object.__setattr__(cls.cs.settings, "database_path", cls.original_db)
+
+    @classmethod
+    def _name(cls, label):
+        cls._seq += 1
+        return f"approval.{label}{cls._seq}"
+
+    def _register(self, username, email=None, full_name="Test Applicant", role="user", password="ApplicantPass123!"):
+        return self.client.post("/api/auth/register", json={
+            "full_name": full_name, "username": username,
+            "email": email or f"{username}@example.com",
+            "password": password, "role": role,
+        })
+
+    def _pending_for(self, username):
+        requests = self.client.get("/api/admin/registration-requests", headers=self.admin_headers).json()["requests"]
+        return [u for u in requests if u["username"] == username]
+
+    def test_01_signup_stores_full_name_email_and_pending_status(self):
+        username = self._name("signup")
+        r = self._register(username, full_name="Ayesha Khan")
+        self.assertEqual(r.status_code, 201, r.text)
+        user = r.json()["user"]
+        self.assertEqual(user["full_name"], "Ayesha Khan")
+        self.assertEqual(user["email"], f"{username}@example.com")
+        self.assertEqual(user["status"], "Pending Approval")
+        self.assertTrue(user["created_at"])
+        body = json.dumps(r.json()).lower()
+        self.assertNotIn("password", body)
+        self.assertNotIn("hash", body)
+        from database.db import rows
+        stored = rows("SELECT full_name,email,status,created_at FROM users WHERE username=?", (username,))[0]
+        self.assertEqual(stored["full_name"], "Ayesha Khan")
+        self.assertEqual(stored["email"], f"{username}@example.com")
+        self.assertEqual(stored["status"], "Pending Approval")
+        self.assertTrue(stored["created_at"])
+
+    def test_02_pending_user_cannot_sign_in_or_call_protected_apis(self):
+        username = self._name("pending")
+        self._register(username)
+        login = self.client.post("/api/auth/login", json={"username": username, "password": "ApplicantPass123!"})
+        self.assertEqual(login.status_code, 403, login.text)
+        self.assertIn("approval", login.json()["detail"].lower())
+        # No token was issued, so protected endpoints stay closed.
+        self.assertEqual(self.client.get("/api/stats").status_code, 401)
+        self.assertEqual(self.client.get("/api/leads").status_code, 401)
+        self.assertEqual(self.client.get("/api/admin/registration-requests").status_code, 401)
+
+    def test_03_admin_lists_pending_newest_first_without_secrets(self):
+        username = self._name("list")
+        self._register(username, full_name="Ayesha Khan")
+        r = self.client.get("/api/admin/registration-requests", headers=self.admin_headers)
+        self.assertEqual(r.status_code, 200, r.text)
+        requests = r.json()["requests"]
+        mine = [u for u in requests if u["username"] == username]
+        self.assertEqual(len(mine), 1)
+        self.assertEqual(mine[0]["full_name"], "Ayesha Khan")
+        self.assertEqual(mine[0]["email"], f"{username}@example.com")
+        self.assertTrue(mine[0]["created_at"])
+        self.assertNotIn("password_hash", mine[0])
+        self.assertNotIn("password", mine[0])
+        stamps = [u["created_at"] for u in requests]
+        self.assertEqual(stamps, sorted(stamps, reverse=True))
+
+    def test_04_non_admin_cannot_view_or_decide(self):
+        username = self._name("nonadmin")
+        self._register(username)
+        pending = self._pending_for(username)[0]
+        self.client.post(f"/api/admin/registration-requests/{pending['id']}/approve", headers=self.admin_headers)
+        login = self.client.post("/api/auth/login", json={"username": username, "password": "ApplicantPass123!"})
+        self.assertEqual(login.status_code, 200, login.text)
+        user_headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
+        self.assertEqual(self.client.get("/api/admin/registration-requests", headers=user_headers).status_code, 403)
+        self.assertEqual(self.client.post(f"/api/admin/registration-requests/{pending['id']}/approve", headers=user_headers).status_code, 403)
+        self.assertEqual(self.client.post(f"/api/admin/registration-requests/{pending['id']}/reject", headers=user_headers, json={}).status_code, 403)
+
+    def test_05_approval_enables_access_and_me_returns_full_name(self):
+        username = self._name("approved")
+        self._register(username, full_name="Ayesha Khan")
+        pending = self._pending_for(username)[0]
+        approved = self.client.post(f"/api/admin/registration-requests/{pending['id']}/approve", headers=self.admin_headers)
+        self.assertEqual(approved.status_code, 200, approved.text)
+        self.assertEqual(approved.json()["user"]["status"], "Active")
+        login = self.client.post("/api/auth/login", json={"username": username, "password": "ApplicantPass123!"})
+        self.assertEqual(login.status_code, 200, login.text)
+        headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
+        me = self.client.get("/api/auth/me", headers=headers)
+        self.assertEqual(me.status_code, 200, me.text)
+        self.assertEqual(me.json()["user"]["full_name"], "Ayesha Khan")
+        self.assertEqual(me.json()["user"]["username"], username)
+        self.assertEqual(self.client.get("/api/stats", headers=headers).status_code, 200)
+        self.assertEqual(self._pending_for(username), [])
+
+    def test_06_duplicate_decision_is_rejected(self):
+        username = self._name("dupe")
+        self._register(username)
+        pending = self._pending_for(username)[0]
+        first = self.client.post(f"/api/admin/registration-requests/{pending['id']}/approve", headers=self.admin_headers)
+        self.assertEqual(first.status_code, 200, first.text)
+        second = self.client.post(f"/api/admin/registration-requests/{pending['id']}/approve", headers=self.admin_headers)
+        self.assertEqual(second.status_code, 409, second.text)
+        reject_after = self.client.post(f"/api/admin/registration-requests/{pending['id']}/reject", headers=self.admin_headers, json={})
+        self.assertEqual(reject_after.status_code, 409, reject_after.text)
+
+    def test_07_rejection_blocks_access_and_records_reason(self):
+        username = self._name("reject")
+        self._register(username, full_name="Rejected Person")
+        pending = self._pending_for(username)[0]
+        rejected = self.client.post(
+            f"/api/admin/registration-requests/{pending['id']}/reject",
+            headers=self.admin_headers, json={"reason": "Not a customer-facing role"},
+        )
+        self.assertEqual(rejected.status_code, 200, rejected.text)
+        self.assertEqual(rejected.json()["status"], "Rejected")
+        login = self.client.post("/api/auth/login", json={"username": username, "password": "ApplicantPass123!"})
+        self.assertEqual(login.status_code, 403, login.text)
+        self.assertIn("rejected", login.json()["detail"].lower())
+        from database.db import rows
+        stored = rows("SELECT status,rejection_reason,rejected_at FROM users WHERE username=?", (username,))[0]
+        self.assertEqual(stored["status"], "Rejected")
+        self.assertEqual(stored["rejection_reason"], "Not a customer-facing role")
+        self.assertTrue(stored["rejected_at"])
+        again = self.client.post(f"/api/admin/registration-requests/{pending['id']}/reject", headers=self.admin_headers, json={})
+        self.assertEqual(again.status_code, 409, again.text)
+
+    def test_08_duplicate_username_and_email_are_rejected(self):
+        username = self._name("dup")
+        self._register(username)
+        same_username = self._register(username, email="other@example.com")
+        self.assertEqual(same_username.status_code, 409, same_username.text)
+        self.assertIn("username", same_username.json()["detail"].lower())
+        same_email = self._register(self._name("dup2"), email=f"{username}@example.com")
+        self.assertEqual(same_email.status_code, 409, same_email.text)
+        self.assertIn("email", same_email.json()["detail"].lower())
+
+    def test_09_input_validation(self):
+        missing_name = self.client.post("/api/auth/register", json={
+            "username": self._name("noname"), "email": "noname@example.com",
+            "password": "ApplicantPass123!", "role": "user"})
+        self.assertEqual(missing_name.status_code, 422)
+        blank_name = self._register(self._name("blank"), full_name="   ")
+        self.assertEqual(blank_name.status_code, 422)
+        bad_email = self._register(self._name("bademail"), email="not-an-email")
+        self.assertEqual(bad_email.status_code, 422)
+        short_password = self._register(self._name("shortpw"), password="short")
+        self.assertEqual(short_password.status_code, 422)
+        bad_username = self._register("no spaces allowed")
+        self.assertEqual(bad_username.status_code, 422)
+
+    def test_10_unknown_request_is_404_and_bad_token_is_401(self):
+        self.assertEqual(self.client.post("/api/admin/registration-requests/999999/approve", headers=self.admin_headers).status_code, 404)
+        self.assertEqual(self.client.post("/api/admin/registration-requests/999999/reject", headers=self.admin_headers, json={}).status_code, 404)
+        self.assertEqual(self.client.get("/api/admin/registration-requests", headers={"Authorization": "Bearer nonsense"}).status_code, 401)
+
+    def test_11_legacy_admin_route_still_works(self):
+        username = self._name("legacy")
+        self._register(username)
+        r = self.client.get("/api/admin/admin-requests", headers=self.admin_headers)
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertIn(username, [u["username"] for u in r.json()["requests"]])

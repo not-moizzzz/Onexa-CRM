@@ -49,7 +49,18 @@ export const API_BASE_URL = (
     : "http://127.0.0.1:8000")
 ).replace(/\/+$/, "");
 
-export type AuthUser = { id: number; username: string; role: "admin" | "user"; status: string };
+export type AuthUser = {
+  id: number;
+  username: string;
+  full_name?: string | null;
+  email?: string | null;
+  role: "admin" | "user";
+  status: string;
+  created_at?: string | null;
+};
+
+/** A registration waiting for an administrator's decision. */
+export type RegistrationRequest = AuthUser & { created_at: string };
 
 export function setAccessToken(token: string | null) {
   try {
@@ -197,7 +208,7 @@ export type DraftPatch = Partial<Pick<Draft, "subject" | "body" | "recipient_typ
 };
 
 export const api = {
-  register: (body: { username: string; password: string; role: "user" | "admin" }) =>
+  register: (body: { full_name: string; username: string; email: string; password: string; role: "user" | "admin" }) =>
     post<{ user: AuthUser; message: string }>("/api/auth/register", body),
   login: async (body: { username: string; password: string }) => {
     const result = await post<{ access_token: string; token_type: string; user: AuthUser }>("/api/auth/login", body);
@@ -206,9 +217,15 @@ export const api = {
   },
   logout: () => setAccessToken(null),
   me: () => get<{ user: AuthUser }>("/api/auth/me"),
-  pendingAdminRequests: () => get<{ requests: (AuthUser & { created_at: string })[] }>("/api/admin/admin-requests"),
-  approveAdmin: (id: number) => post<{ user: AuthUser; message: string }>(`/api/admin/admin-requests/${id}/approve`, {}),
-  rejectAdmin: (id: number) => post<{ ok: boolean; status: string }>(`/api/admin/admin-requests/${id}/reject`, {}),
+  registrationRequests: () =>
+    get<{ requests: RegistrationRequest[] }>("/api/admin/registration-requests"),
+  approveRegistration: (id: number) =>
+    post<{ user: AuthUser; message: string }>(`/api/admin/registration-requests/${id}/approve`, {}),
+  rejectRegistration: (id: number, reason?: string) =>
+    post<{ ok: boolean; status: string; user: AuthUser }>(
+      `/api/admin/registration-requests/${id}/reject`,
+      { reason: reason?.trim() || null },
+    ),
   health: () => get<{ status: string; active_job: Job | null }>("/api/health"),
   config: () => get<PublicConfig>("/api/config"),
   stats: () => get<Stats>("/api/stats"),
