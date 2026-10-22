@@ -309,7 +309,12 @@ export default function LeadGenView() {
 
         <div className="min-w-0 space-y-4">
           <RecentQualifiedLeads
-            onWriteEmail={(lead) => startCampaign([lead], lead.id != null ? [lead.id] : undefined)}
+            onWriteEmail={(leads) =>
+              startCampaign(
+                leads,
+                leads.length === 1 && leads[0].id != null ? [leads[0].id] : undefined,
+              )
+            }
           />
 
           {busy && (

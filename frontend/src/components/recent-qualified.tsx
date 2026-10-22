@@ -13,7 +13,7 @@ import { DataTable } from "./DataTable";
 import type { Column } from "./DataTable";
 import { LeadDrawer } from "./leads";
 import { useToast } from "./toast";
-import { Alert, Badge, Button, Card, Field, inputCls, Modal } from "./ui";
+import { Alert, Badge, Button, Card, cx, Field, inputCls, Modal } from "./ui";
 import { api, ApiError } from "@/lib/api";
 import type { DraftStatus, Lead } from "@/lib/types";
 
@@ -42,14 +42,6 @@ function draftLabel(status: DraftStatus | null | undefined) {
   return DRAFT_LABEL[status] || status;
 }
 
-function websiteText(url: string | null | undefined) {
-  return String(url || "").replace(/^https?:\/\//i, "").replace(/\/$/, "");
-}
-
-function websiteHref(url: string) {
-  return /^https?:\/\//i.test(url) ? url : `https://${url}`;
-}
-
 /**
  * Mirrors the backend rule in outreach.generate_drafts: a draft can only be
  * written for a lead with an address that is VALID or VERIFIED.
@@ -70,8 +62,8 @@ export function RecentQualifiedLeads({
   onWriteEmail,
   refreshKey = 0,
 }: {
-  /** Open the existing campaign workflow for this lead. */
-  onWriteEmail: (lead: Lead) => void;
+  /** Open the existing campaign workflow for these leads. */
+  onWriteEmail: (leads: Lead[]) => void;
   /** Bump to reload (e.g. after a search or a send). */
   refreshKey?: number;
 }) {
@@ -80,6 +72,8 @@ export function RecentQualifiedLeads({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [detail, setDetail] = useState<Lead | null>(null);
+  const [query, setQuery] = useState("");
+  const [selected, setSelected] = useState<Set<number>>(() => new Set());
 
   const [showDiscarded, setShowDiscarded] = useState(false);
   const [discarded, setDiscarded] = useState<Lead[]>([]);
@@ -87,7 +81,9 @@ export function RecentQualifiedLeads({
   const [discardedError, setDiscardedError] = useState<string | null>(null);
   const [restoringId, setRestoringId] = useState<number | null>(null);
 
-  const [discardTarget, setDiscardTarget] = useState<Lead | null>(null);
+  // One or many leads to discard. A single lead is just a one-item list, so
+  // the individual and bulk flows share the same confirmation and API call.
+  const [discardTargets, setDiscardTargets] = useState<Lead[]>([]);
   const [reasons, setReasons] = useState<string[]>(FALLBACK_REASONS);
   const [discardReason, setDiscardReason] = useState(FALLBACK_REASONS[0]);
   const [discardNote, setDiscardNote] = useState("");
@@ -98,6 +94,9 @@ export function RecentQualifiedLeads({
     try {
       const r = await api.recentQualified();
       setLeads(r.leads);
+      // Drop selections for leads that are no longer in the list.
+      const ids = new Set(r.leads.map((l) => l.id as number));
+      setSelected((cur) => new Set([...cur].filter((id) => ids.has(id))));
       setError(null);
     } catch (e) {
       setError(errMsg(e));
@@ -145,26 +144,87 @@ export function RecentQualifiedLeads({
     if (showDiscarded) loadDiscarded();
   }, [showDiscarded, loadDiscarded, refreshKey]);
 
+  // Search only affects what is shown and what "Select all" covers.
+  const filtered = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return leads;
+    return leads.filter((l) =>
+      [l.business_name, l.email, l.website, l.lead_status, l.email_status]
+        .map((v) => String(v || "").toLowerCase())
+        .some((v) => v.includes(q)),
+    );
+  }, [leads, query]);
+
+  const selectedLeads = useMemo(
+    () => leads.filter((l) => selected.has(l.id as number)),
+    [leads, selected],
+  );
+  const allSelected = filtered.length > 0 && filtered.every((l) => selected.has(l.id as number));
+
+  const toggleAll = () => {
+    const ids = filtered.map((l) => l.id as number);
+    setSelected((cur) => {
+      const next = new Set(cur);
+      if (allSelected) ids.forEach((id) => next.delete(id));
+      else ids.forEach((id) => next.add(id));
+      return next;
+    });
+  };
+
+  const toggleOne = (id: number) => {
+    setSelected((cur) => {
+      const next = new Set(cur);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
   const openDiscard = (lead: Lead) => {
-    setDiscardTarget(lead);
+    setDiscardTargets([lead]);
+    setDiscardReason(reasons[0]);
+    setDiscardNote("");
+  };
+
+  const openBulkDiscard = () => {
+    if (!selectedLeads.length) return;
+    setDiscardTargets(selectedLeads);
     setDiscardReason(reasons[0]);
     setDiscardNote("");
   };
 
   const confirmDiscard = async () => {
-    if (!discardTarget?.id) return;
+    const targets = discardTargets.filter((l) => l.id != null);
+    if (!targets.length) return;
     setDiscarding(true);
+    const failed: string[] = [];
     try {
-      await api.discardLead(discardTarget.id, { reason: discardReason, note: discardNote.trim() });
-      toast.success(
-        `${discardTarget.business_name || "Lead"} was discarded. It is kept in the Discarded list and can be restored.`,
-        "Lead discarded",
-      );
-      setDiscardTarget(null);
+      for (const lead of targets) {
+        try {
+          await api.discardLead(lead.id as number, {
+            reason: discardReason,
+            note: discardNote.trim(),
+          });
+        } catch (e) {
+          failed.push(`${lead.business_name || `Lead ${lead.id}`}: ${errMsg(e)}`);
+        }
+      }
+      const done = targets.length - failed.length;
+      if (done > 0) {
+        toast.success(
+          done === 1
+            ? `${targets[0].business_name || "Lead"} was discarded. It is kept in the Discarded list and can be restored.`
+            : `${done} leads were discarded. They are kept in the Discarded list and can be restored.`,
+          done === 1 ? "Lead discarded" : "Leads discarded",
+        );
+      }
+      if (failed.length) {
+        toast.error(failed.join(" · "), "Some leads could not be discarded");
+      }
+      setDiscardTargets([]);
+      setSelected(new Set());
       await load();
       if (showDiscarded) await loadDiscarded();
-    } catch (e) {
-      toast.error(errMsg(e), "Could not discard the lead");
     } finally {
       setDiscarding(false);
     }
@@ -184,88 +244,6 @@ export function RecentQualifiedLeads({
       setRestoringId(null);
     }
   };
-
-  const columns = useMemo<Column<Lead>[]>(
-    () => [
-      {
-        key: "business_name",
-        header: "Company",
-        render: (l) => <span className="font-medium text-slate-900">{l.business_name || "—"}</span>,
-      },
-      {
-        key: "website",
-        header: "Website",
-        render: (l) =>
-          l.website ? (
-            <a
-              href={websiteHref(l.website)}
-              target="_blank"
-              rel="noreferrer"
-              className="break-all text-brand-700 hover:underline"
-              onClick={(e) => e.stopPropagation()}
-            >
-              {websiteText(l.website)}
-            </a>
-          ) : (
-            <span className="text-slate-400">—</span>
-          ),
-      },
-      {
-        key: "lead_status",
-        header: "Qualification",
-        render: (l) => <Badge value={l.lead_status} />,
-        value: (l) => l.lead_status || "",
-      },
-      {
-        key: "email_status",
-        header: "Email",
-        render: (l) =>
-          l.email ? (
-            <div className="space-y-0.5">
-              <span className="block break-all text-slate-700">{l.email}</span>
-              <Badge value={l.email_status} />
-            </div>
-          ) : (
-            <span className="text-slate-400">No email</span>
-          ),        value: (l) => l.email || "",
-      },
-      {
-        key: "draft_status",
-        header: "Email status",
-        render: (l) => (
-          <Badge
-            value={draftLabel(l.draft_status)}
-            title={l.draft_id ? `Draft #${l.draft_id}` : "No email written yet"}
-          />
-        ),
-        value: (l) => draftLabel(l.draft_status),
-      },
-      {
-        key: "actions",
-        header: "Actions",
-        render: (l) => (
-          <div className="flex flex-wrap items-center gap-1.5" onClick={(e) => e.stopPropagation()}>
-            <Button variant="ghost" onClick={() => setDetail(l)} data-testid={`review-lead-${l.id}`}>
-              Review
-            </Button>
-            <Button
-              variant="secondary"
-              onClick={() => onWriteEmail(l)}
-              disabled={!emailUsable(l)}
-              title={emailUsable(l) ? undefined : emailProblem(l)}
-              data-testid={`write-email-${l.id}`}
-            >
-              {l.draft_id ? "Continue email" : "Write email"}
-            </Button>
-            <Button variant="danger" onClick={() => openDiscard(l)} data-testid={`discard-lead-${l.id}`}>
-              Discard
-            </Button>
-          </div>
-        ),
-      },
-    ],
-    [onWriteEmail],
-  );
 
   const discardedColumns = useMemo<Column<Lead>[]>(
     () => [
@@ -317,6 +295,9 @@ export function RecentQualifiedLeads({
     [restoringId],
   );
 
+  const bulkCount = selectedLeads.length;
+  const discardCount = discardTargets.length;
+
   return (
     <>
       <Card
@@ -341,17 +322,141 @@ export function RecentQualifiedLeads({
           </div>
         )}
 
-        <DataTable
-          testId="recent-qualified"
-          columns={columns}
-          rows={leads}
-          rowKey={(l, i) => `${l.id ?? l.business_name}-${i}`}
-          loading={loading}
-          onRowClick={setDetail}
-          searchable
-          searchPlaceholder="Search recent qualified leads…"
-          emptyMessage="No qualified leads are waiting for an email. Run a search above, or check the Discarded list."
+        {/* Selection + bulk actions */}
+        <div className="mb-2 flex flex-wrap items-center gap-2">
+          <label className="flex items-center gap-2 text-xs font-medium text-slate-600">
+            <input
+              type="checkbox"
+              aria-label="Select all recent qualified leads"
+              checked={allSelected}
+              onChange={toggleAll}
+              disabled={!filtered.length}
+              data-testid="select-all-recent"
+            />
+            Select all
+          </label>
+          {bulkCount > 0 && (
+            <span className="text-xs font-medium text-brand-700">{bulkCount} selected</span>
+          )}
+          <div className="ml-auto flex flex-wrap items-center gap-2">
+            <Button
+              variant="secondary"
+              disabled={!bulkCount}
+              onClick={() => onWriteEmail(selectedLeads)}
+              data-testid="bulk-write-email"
+            >
+              Write Email{bulkCount ? ` (${bulkCount})` : ""}
+            </Button>
+            <Button
+              variant="danger"
+              disabled={!bulkCount}
+              onClick={openBulkDiscard}
+              data-testid="bulk-discard"
+            >
+              Discard Selected{bulkCount ? ` (${bulkCount})` : ""}
+            </Button>
+          </div>
+        </div>
+
+        <input
+          className={cx(inputCls, "mb-2 max-w-xs")}
+          placeholder="Search recent qualified leads…"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          aria-label="Search recent qualified leads"
         />
+
+        {/* Compact list rows */}
+        <div
+          data-testid="recent-qualified"
+          className="overflow-hidden rounded-xl border border-slate-200/80"
+        >
+          {loading && leads.length === 0 ? (
+            <p className="px-3 py-6 text-center text-sm text-slate-500">Loading…</p>
+          ) : filtered.length === 0 ? (
+            <p className="px-3 py-6 text-center text-sm text-slate-500">
+              {query
+                ? "No leads match your search."
+                : "No qualified leads are waiting for an email. Run a search above, or check the Discarded list."}
+            </p>
+          ) : (
+            <ul className="divide-y divide-slate-100 bg-white">
+              {filtered.map((l) => {
+                const id = l.id as number;
+                const usable = emailUsable(l);
+                return (
+                  <li
+                    key={id}
+                    className={cx(
+                      "flex items-center gap-2 px-2 py-1.5 text-sm",
+                      selected.has(id) ? "bg-cube-green-light/60" : "hover:bg-brand-50/40",
+                    )}
+                  >
+                    <input
+                      type="checkbox"
+                      aria-label={`Select ${l.business_name || "lead"}`}
+                      checked={selected.has(id)}
+                      onChange={() => toggleOne(id)}
+                      data-testid={`select-lead-${id}`}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setDetail(l)}
+                      className="flex min-w-0 flex-1 items-center gap-2 text-left"
+                      title={l.business_name || undefined}
+                    >
+                      <span className="truncate font-medium text-slate-900">
+                        {l.business_name || "—"}
+                      </span>
+                      <span
+                        className={cx(
+                          "hidden truncate text-xs sm:inline",
+                          usable ? "text-slate-500" : "text-rose-600",
+                        )}
+                        title={usable ? l.email || undefined : emailProblem(l)}
+                      >
+                        {usable ? l.email : l.email ? "Unverified email" : "No email"}
+                      </span>
+                    </button>
+                    <Badge value={l.lead_status} />
+                    <Badge
+                      value={draftLabel(l.draft_status)}
+                      title={l.draft_id ? `Draft #${l.draft_id}` : "No email written yet"}
+                    />
+                    <div className="flex shrink-0 items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => setDetail(l)}
+                        className="rounded px-1.5 py-0.5 text-xs font-medium text-slate-600 hover:bg-slate-100"
+                        data-testid={`review-lead-${id}`}
+                      >
+                        Review
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onWriteEmail([l])}
+                        disabled={!usable}
+                        title={usable ? undefined : emailProblem(l)}
+                        className="rounded px-1.5 py-0.5 text-xs font-medium text-brand-700 hover:bg-brand-50 disabled:cursor-not-allowed disabled:text-slate-400 disabled:hover:bg-transparent"
+                        data-testid={`write-email-${id}`}
+                      >
+                        {l.draft_id ? "Continue" : "Write"}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => openDiscard(l)}
+                        className="rounded px-1.5 py-0.5 text-xs font-medium text-rose-600 hover:bg-rose-50"
+                        data-testid={`discard-lead-${id}`}
+                      >
+                        Discard
+                      </button>
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </div>
 
         {showDiscarded && (
           <div className="mt-6 border-t border-slate-200 pt-5">
@@ -385,26 +490,45 @@ export function RecentQualifiedLeads({
       </Card>
 
       <Modal
-        open={!!discardTarget}
-        title="Discard this lead?"
-        onClose={() => (discarding ? undefined : setDiscardTarget(null))}
+        open={discardCount > 0}
+        title={discardCount === 1 ? "Discard this lead?" : `Discard ${discardCount} leads?`}
+        onClose={() => (discarding ? undefined : setDiscardTargets([]))}
         footer={
           <>
-            <Button variant="ghost" onClick={() => setDiscardTarget(null)} disabled={discarding}>
+            <Button variant="ghost" onClick={() => setDiscardTargets([])} disabled={discarding}>
               Cancel
             </Button>
             <Button variant="danger" loading={discarding} onClick={confirmDiscard} data-testid="confirm-discard">
-              Discard lead
+              {discardCount === 1 ? "Discard lead" : `Discard ${discardCount} leads`}
             </Button>
           </>
         }
       >
         <div className="space-y-4">
           <p>
-            <strong>{discardTarget?.business_name || "This lead"}</strong> will be removed from the qualified and
-            campaign-ready lists and cannot be emailed. It is not deleted — you can restore it later from the
-            Discarded list.
+            {discardCount === 1 ? (
+              <>
+                <strong>{discardTargets[0]?.business_name || "This lead"}</strong> will be removed from the qualified
+                and campaign-ready lists and cannot be emailed.
+              </>
+            ) : (
+              <>
+                <strong>{discardCount} leads</strong> will be removed from the qualified and campaign-ready lists and
+                cannot be emailed.
+              </>
+            )}{" "}
+            They are not deleted — you can restore them later from the Discarded list.
           </p>
+
+          {discardCount > 1 && (
+            <ul className="max-h-40 overflow-auto rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-600">
+              {discardTargets.map((l) => (
+                <li key={l.id} className="truncate">
+                  {l.business_name || `Lead ${l.id}`}
+                </li>
+              ))}
+            </ul>
+          )}
 
           <Field label="Reason" htmlFor="discard-reason">
             <select

@@ -175,10 +175,14 @@ export default function CampaignSetupView({
   }, [loadDrafts]);
 
   // Started from Recent Qualified Leads for a lead that already has a draft:
-  // open that draft instead of showing an empty setup form.
+  // open that draft instead of showing an empty setup form. Only once, so the
+  // user can still go back to the setup step afterwards.
+  const autoOpenedDraft = useRef(false);
   useEffect(() => {
+    if (autoOpenedDraft.current) return;
     if (!initialLeadIds?.length) return;
     if (phase !== "setup" || drafts.length === 0) return;
+    autoOpenedDraft.current = true;
     setPhase("emails");
     setTab(drafts.some((d) => d.status === "APPROVED") ? "APPROVED" : "AWAITING_REVIEW");
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -425,6 +429,22 @@ export default function CampaignSetupView({
                 selectable
                 selected={selectedLeads}
                 onSelectedChange={setSelectedLeads}
+                toolbar={
+                  <label className="flex items-center gap-2 text-xs font-medium text-slate-600">
+                    <input
+                      type="checkbox"
+                      aria-label="Select all recipients"
+                      data-testid="select-all-recipients"
+                      checked={sendable.length > 0 && sendable.every((l) => selectedLeads.has(l.id as number))}
+                      onChange={(e) =>
+                        setSelectedLeads(
+                          e.target.checked ? new Set(sendable.map((l) => l.id as number)) : new Set(),
+                        )
+                      }
+                    />
+                    Select all
+                  </label>
+                }
                 columns={leadColumns({
                   primary: ["business_name", "email", "email_status", "proposal_category", "prospect_fit", "lead_score", "city", "state"],
                 })}
