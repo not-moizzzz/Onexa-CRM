@@ -4,19 +4,18 @@ import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { DataTable } from "@/components/DataTable";
 import {
-  accountLabel,
   ContactBadge,
   DraftEditor,
   FitBadge,
   SendConfirmModal,
   SendResultCard,
   StatusBadge,
-  TONES,
   useDraftSender,
 } from "@/components/drafts";
+import { CampaignSettingsFields } from "@/components/campaign-form";
 import { leadColumns } from "@/components/leads";
 import { JobPanel } from "@/components/shell";
-import { Alert, Badge, Button, Card, cx, Field, inputCls, PageHeader, Toggle } from "@/components/ui";
+import { Alert, Badge, Button, Card, cx, inputCls, PageHeader, Toggle } from "@/components/ui";
 import { useAppState, useJob } from "@/lib/app-state";
 import { api, ApiError } from "@/lib/api";
 import { useToast } from "@/components/toast";
@@ -263,55 +262,25 @@ export default function CampaignView() {
         <div className="space-y-6">
           <Card title="1. Create a campaign" description="Writes one email per selected lead. Nothing is sent.">
             <div className="space-y-4">
-              <Field label="Campaign name (optional)" htmlFor="gen-name" hint="Shown in Campaign History.">
-                <input id="gen-name" className={inputCls} value={campaignName} maxLength={120} placeholder="e.g. Deck builders – Georgia" onChange={(e) => setCampaignName(e.target.value)} />
-              </Field>
-              <Field label="Proposal for the whole campaign" htmlFor="gen-proposal" hint="Chosen once for every email in this campaign.">
-                <select id="gen-proposal" className={inputCls} value={genProposal} onChange={(e) => setGenProposal(e.target.value)}>
-                  <option value="auto">Best match for each lead (picked during qualification)</option>
-                  {proposals.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.id}. {p.category}
-                    </option>
-                  ))}
-                </select>
-              </Field>
-              <Field label="Tone" htmlFor="gen-tone">
-                <select id="gen-tone" className={inputCls} value={genTone} onChange={(e) => setGenTone(e.target.value)}>
-                  {TONES.map((t) => (
-                    <option key={t.key} value={t.key}>
-                      {t.label}
-                    </option>
-                  ))}
-                </select>
-              </Field>
-              <Field label="Send from" htmlFor="gen-account">
-                <select id="gen-account" className={inputCls} value={genAccount} onChange={(e) => setGenAccount(e.target.value ? Number(e.target.value) : "")}>
-                  <option value="">Default account</option>
-                  {accounts.map((a) => (
-                    <option key={a.id} value={a.id} disabled={!a.is_active}>
-                      {accountLabel(a)}
-                      {a.is_default ? " — default" : ""}
-                      {!a.is_active ? " (off)" : ""}
-                    </option>
-                  ))}
-                </select>
-              </Field>
-              <details className="text-sm">
-                <summary className="cursor-pointer text-xs font-medium text-slate-600">More options</summary>
-                <div className="mt-2">
-                  <Field label="Recipient type" htmlFor="gen-type" hint="Auto uses evidence from the address/job title, otherwise your default from Settings.">
-                    <select id="gen-type" className={inputCls} value={genType} onChange={(e) => setGenType(e.target.value)}>
-                      <option value="auto">Auto (per lead)</option>
-                      {recipientTypes.map((t) => (
-                        <option key={t.key} value={t.key}>
-                          {t.label}
-                        </option>
-                      ))}
-                    </select>
-                  </Field>
-                </div>
-              </details>
+              <CampaignSettingsFields
+                value={{
+                  campaignName,
+                  proposal: genProposal,
+                  tone: genTone,
+                  account: genAccount,
+                  recipientType: genType,
+                }}
+                onChange={(patch) => {
+                  if (patch.campaignName !== undefined) setCampaignName(patch.campaignName);
+                  if (patch.proposal !== undefined) setGenProposal(patch.proposal);
+                  if (patch.tone !== undefined) setGenTone(patch.tone);
+                  if (patch.account !== undefined) setGenAccount(patch.account);
+                  if (patch.recipientType !== undefined) setGenType(patch.recipientType);
+                }}
+                proposals={proposals}
+                accounts={accounts}
+                recipientTypes={recipientTypes}
+              />
               <Button className="w-full" onClick={generate} loading={generating || genJob.running} disabled={selectedLeads.size === 0} data-testid="generate-drafts">
                 ✎ Write {selectedLeads.size || ""} email{selectedLeads.size === 1 ? "" : "s"}
               </Button>

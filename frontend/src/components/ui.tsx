@@ -309,6 +309,62 @@ export function PageHeader({ title, description, actions }: { title: string; des
   );
 }
 
+/**
+ * Numbered progress rail for the lead-to-campaign workflow. Steps before the
+ * current one are marked done, the current one is highlighted, and later ones
+ * stay muted so the user always knows where they are.
+ */
+export function Stepper({
+  steps,
+  current,
+  className,
+}: {
+  steps: string[];
+  /** 1-based index of the active step. */
+  current: number;
+  className?: string;
+}) {
+  return (
+    <ol
+      className={cx("flex flex-wrap items-center gap-x-2 gap-y-2 text-sm", className)}
+      aria-label="Workflow progress"
+      data-testid="workflow-stepper"
+    >
+      {steps.map((label, i) => {
+        const n = i + 1;
+        const done = n < current;
+        const active = n === current;
+        return (
+          <li key={label} className="flex items-center gap-2" aria-current={active ? "step" : undefined}>
+            <span
+              className={cx(
+                "flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs font-semibold ring-1 ring-inset",
+                done && "bg-cube-green/15 text-emerald-700 ring-emerald-600/30",
+                active && "bg-brand-700 text-white ring-brand-700",
+                !done && !active && "bg-slate-50 text-slate-400 ring-slate-200",
+              )}
+              aria-hidden="true"
+            >
+              {done ? "✓" : n}
+            </span>
+            <span
+              className={cx(
+                "whitespace-nowrap font-medium",
+                active ? "text-brand-900" : done ? "text-emerald-700" : "text-slate-400",
+              )}
+            >
+              {label}
+            </span>
+            {n < steps.length && (
+              <span className="mx-1 hidden h-px w-6 bg-slate-200 sm:block" aria-hidden="true" />
+            )}
+          </li>
+        );
+      })}
+    </ol>
+  );
+}
+
 export function Modal({
   open,
   title,

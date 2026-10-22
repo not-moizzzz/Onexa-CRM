@@ -1,16 +1,18 @@
 "use client";
 
-import Link from "next/link";
 import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
 import { DataTable } from "@/components/DataTable";
 import type { Column } from "@/components/DataTable";
 import { ExportControls } from "@/components/ExportControls";
 import { LeadDrawer } from "@/components/leads";
-import { Alert, Button, Card, Field, inputCls, Metric, PageHeader, ProgressBar, ScoreBar } from "@/components/ui";
+import { Alert, Button, Card, Field, inputCls, Metric, PageHeader, ProgressBar, ScoreBar, Stepper } from "@/components/ui";
 import { useAppState, useJob } from "@/lib/app-state";
 import { api, ApiError } from "@/lib/api";
 import type { FindQualifyResult, Job, Lead } from "@/lib/types";
+import CampaignSetupView from "./CampaignSetupView";
+
+const WORKFLOW_STEPS = ["Find & Qualify", "Set Up Campaign", "Write Emails"];
 
 const STATUS_LABEL: Record<string, string> = {
   QUALIFIED: "Qualified",
@@ -105,6 +107,9 @@ export default function LeadGenView() {
   const [startError, setStartError] = useState<string | null>(null);
   const [starting, setStarting] = useState(false);
   const [detail, setDetail] = useState<Lead | null>(null);
+  // Step 2/3 live in this same view so the search form, the run and its
+  // results stay mounted (and therefore preserved) when the user goes back.
+  const [step, setStep] = useState<"search" | "campaign">("search");
 
   useEffect(() => {
     api
@@ -171,6 +176,12 @@ export default function LeadGenView() {
   const busy = starting || running;
   const stage = job?.progress?.message || "";
   const failed = job?.status === "failed";
+  const qualifiedLeads = leads.filter((l) => l.lead_status === "QUALIFIED");
+
+  // Step 2: campaign setup + email writing, inside the same workflow.
+  if (step === "campaign") {
+    return <CampaignSetupView key={job?.id} leads={qualifiedLeads} onBack={() => setStep("search")} />;
+  }
 
   return (
     <>
@@ -178,6 +189,7 @@ export default function LeadGenView() {
         title="Find & Qualify Leads"
         description="Search for businesses, collect contact details, verify emails and qualify every lead in one run."
       />
+      <Stepper steps={WORKFLOW_STEPS} current={1} className="mb-6" />
 
       <div className="mt-6 grid gap-6 xl:grid-cols-[380px_1fr]">
         <Card title="New search">
@@ -315,22 +327,37 @@ export default function LeadGenView() {
           )}
 
           {summary && summary.qualified > 0 && (
-            <Alert tone={summary.sendable > 0 ? "success" : "warning"} title="Next step">
-              {summary.sendable > 0 ? (
-                <>
-                  <strong>{summary.sendable}</strong> qualified lead{summary.sendable === 1 ? "" : "s"} with a valid
-                  email {summary.sendable === 1 ? "is" : "are"} ready for a campaign.{" "}
-                  <Link href="/campaigns" className="font-semibold underline" data-testid="next-step-campaign">
-                    Create a campaign from these leads →
-                  </Link>
-                </>
-              ) : (
-                <>
-                  {summary.qualified} lead{summary.qualified === 1 ? "" : "s"} qualified, but none has a valid email
-                  yet, so nothing will appear in Campaigns. Leads need a VALID email to be sendable.
-                </>
-              )}
-            </Alert>
+            <div data-testid="next-step-card">
+              <Card>
+                <div className="flex flex-wrap items-center justify-between gap-4">
+                  <div className="min-w-0">
+                    <p className="text-sm font-semibold text-brand-900">
+                      {summary.qualified} qualified lead{summary.qualified === 1 ? "" : "s"} ready
+                    </p>
+                    <p className="mt-0.5 text-sm text-slate-600">
+                      {summary.sendable > 0 ? (
+                        <>
+                          <strong>{summary.sendable}</strong> of them {summary.sendable === 1 ? "has" : "have"} a valid
+                          email and can receive a campaign.
+                        </>
+                      ) : (
+                        <>
+                          None has a valid email yet, so a campaign would have no recipients. Leads need a VALID email
+                          to be sendable.
+                        </>
+                      )}
+                    </p>
+                  </div>
+                  <Button
+                    onClick={() => setStep("campaign")}
+                    disabled={summary.sendable === 0}
+                    data-testid="create-campaign"
+                  >
+                    Create Campaign →
+                  </Button>
+                </div>
+              </Card>
+            </div>
           )}
 
           {result && (
@@ -342,21 +369,11 @@ export default function LeadGenView() {
                   : "Every business from this run. AI qualification was skipped (no Gemini key); scoring still ran."
               }
               actions={
-                <div className="flex flex-wrap items-center gap-2">
-                  {summary && summary.sendable > 0 && (
-                    <Link
-                      href="/campaigns"
-                      className="inline-flex items-center justify-center gap-2 rounded-lg bg-brand-700 px-4 py-2 text-sm font-semibold text-white shadow-sm transition hover:bg-brand-800"
-                    >
-                      Make a campaign →
-                    </Link>
-                  )}
-                  <ExportControls
-                    defaultScope="qualified"
-                    selectedIds={leads.map((l) => Number(l.id)).filter((n) => Number.isFinite(n))}
-                    compact
-                  />
-                </div>
+                <ExportControls
+                  defaultScope="qualified"
+                  selectedIds={leads.map((l) => Number(l.id)).filter((n) => Number.isFinite(n))}
+                  compact
+                />
               }
             >
               <DataTable
