@@ -2,11 +2,12 @@
 const nextConfig = {
   reactStrictMode: true,
   output: "standalone",
-  // The lead tables were replaced by Campaigns (see docs/OUTREACH_UPGRADE.md).
+  // Legacy URLs from the old multi-page flow now point at the single
+  // Find & Qualify Leads workspace.
   async redirects() {
     return [
-      { source: "/qualified", destination: "/campaigns", permanent: false },
-      { source: "/leads", destination: "/campaigns", permanent: false },
+      { source: "/qualified", destination: "/leads", permanent: false },
+      { source: "/campaigns", destination: "/leads", permanent: false },
     ];
   },
 };

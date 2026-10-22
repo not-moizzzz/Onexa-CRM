@@ -1,11 +1,11 @@
 "use client";
 
-import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { DataTable } from "@/components/DataTable";
 import { Badge, Button, Card, Modal, PageHeader } from "@/components/ui";
 import { useAppState } from "@/lib/app-state";
 import { api, ApiError } from "@/lib/api";
+import { useToast } from "@/components/toast";
 import type { CampaignSummary, DeliverabilityStats, EmailLogRow, History } from "@/lib/types";
 import { formatDate } from "@/lib/format";
 
@@ -21,12 +21,14 @@ function n(c: CampaignSummary, ...statuses: string[]) {
 
 export default function HistoryView() {
   const { dataVersion } = useAppState();
+  const toast = useToast();
   const [data, setData] = useState<History | null>(null);
   const [deliv, setDeliv] = useState<DeliverabilityStats | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [campaign, setCampaign] = useState<string>("");
   const [openRow, setOpenRow] = useState<EmailLogRow | null>(null);
+  const [pauseBusy, setPauseBusy] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -48,6 +50,25 @@ export default function HistoryView() {
 
   const log = useMemo(() => (data?.log || []).filter((r) => !campaign || r.campaign_id === campaign), [data, campaign]);
   const selected = data?.campaigns.find((c) => c.campaign_id === campaign);
+
+  const togglePause = async () => {
+    if (!selected) return;
+    setPauseBusy(true);
+    try {
+      if (selected.paused) {
+        await api.resumeCampaign(selected.campaign_id);
+        toast.success("Campaign resumed. Emails in it can be sent again.", "Campaign resumed");
+      } else {
+        await api.pauseCampaign(selected.campaign_id, "Paused by user.");
+        toast.warning("Campaign paused. No emails in it will be sent until you resume.", "Campaign paused");
+      }
+      await load();
+    } catch (e) {
+      toast.error(e instanceof ApiError ? e.message : String(e), "Could not change the campaign");
+    } finally {
+      setPauseBusy(false);
+    }
+  };
 
   return (
     <>
@@ -109,13 +130,18 @@ export default function HistoryView() {
       <Card
         className="mt-6"
         title={selected ? `Emails — ${selected.name || selected.campaign_id}` : "All emails"}
-        description="Every send attempt and dry run. Emails that were written but not sent yet are on the Campaigns page."
+        description="Every send attempt and dry run. Emails that were written but not sent yet are on the Find & Qualify Leads page."
         actions={
           <>
             {selected && (
-              <Link href="/campaigns" className="text-sm font-medium text-brand-700 hover:underline">
-                Open in Campaigns →
-              </Link>
+              <Button
+                variant="secondary"
+                loading={pauseBusy}
+                onClick={togglePause}
+                data-testid="toggle-campaign-pause"
+              >
+                {selected.paused ? "Resume campaign" : "Pause campaign"}
+              </Button>
             )}
             {campaign && (
               <Button variant="ghost" onClick={() => setCampaign("")}>

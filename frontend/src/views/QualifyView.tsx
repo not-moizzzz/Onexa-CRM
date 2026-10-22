@@ -146,7 +146,7 @@ export default function QualifyView() {
                   </span>
                 ))}
                 {!result.ai_enabled && " AI qualification was skipped (no Gemini key)."}{" "}
-                <Link href="/campaigns" className="font-semibold underline">
+                <Link href="/leads" className="font-semibold underline">
                   Create a campaign from the qualified leads
                 </Link>
               </Alert>

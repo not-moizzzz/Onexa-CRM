@@ -161,6 +161,12 @@ export default function CampaignSetupView({ leads, onBack }: { leads: Lead[]; on
     loadDrafts();
   }, [loadDrafts]);
 
+  // True once this view has written (or tried to write) emails for these
+  // leads. Covers the case where every lead already had an open draft, so no
+  // new campaign id came back but drafts still exist.
+  const hasWritten =
+    !!campaignId || createdIds.length > 0 || (genLeadIds.length > 0 && drafts.length > 0);
+
   const genJob = useJob<GenerateResult>(
     jobIds.drafts,
     (j) => {
@@ -311,7 +317,7 @@ export default function CampaignSetupView({ leads, onBack }: { leads: Lead[]; on
                   idPrefix="setup"
                 />
 
-                {campaignId ? (
+                {hasWritten ? (
                   <>
                     <Alert tone="success" title="Emails already written">
                       This campaign already has emails. Open them to review or send — writing again would create a
@@ -346,6 +352,10 @@ export default function CampaignSetupView({ leads, onBack }: { leads: Lead[]; on
                 )}
               </div>
             </Card>
+
+            {/* Live progress while the emails are being written, so the wait
+                is visible instead of just a spinner on the button. */}
+            <JobPanel job={genJob.job} error={genJob.error} title="Writing emails" />
 
             <Card title="Sending accounts" description="Limits and status for today.">
               {accounts.length === 0 ? (

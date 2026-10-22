@@ -13,23 +13,34 @@ import { api, ApiError } from "@/lib/api";
 import type { CampaignSummary, CrmActive, Lead } from "@/lib/types";
 import { formatDate } from "@/lib/format";
 
-const STEPS = [
-  { href: "/search", n: 1, title: "Find businesses", text: "Search by service, state, county and city.", color: "bg-brand-700" },
-  { href: "/qualify", n: 2, title: "Qualify leads", text: "Read websites, match a proposal, score and AI-qualify.", color: "bg-cube-green" },
-  { href: "/campaigns", n: 3, title: "Create a campaign", text: "Pick leads and one proposal; the AI writes the emails.", color: "bg-cube-yellow" },
-  { href: "/campaigns", n: 4, title: "Confirm & send", text: "Check the ready emails, dry run, then send.", color: "bg-cube-red" },
-];
-
-const ONE_OFF = [
+const WORKFLOW = [
+  {
+    href: "/leads",
+    title: "Find & Qualify Leads",
+    text: "Search businesses, qualify them with AI, write the emails and send the campaign — all in one place.",
+    color: "bg-brand-700",
+    icon: "⌕",
+  },
   {
     href: "/website-outreach",
-    title: "Website-Based Smart Outreach",
-    text: "Analyze a company's website, assess its relevance to US Archit, and generate a context-based email.",
+    title: "Website Outreach",
+    text: "Analyze a company's website and write a context-based email for that one business.",
+    color: "bg-cube-green",
+    icon: "🌐",
   },
   {
     href: "/manual-email",
-    title: "Manual Email Generator",
-    text: "Create a general introduction to US Archit's services using the recipient's email address and any additional details you provide.",
+    title: "Manual Email",
+    text: "Write a general introduction to US Archit's services for a recipient you already know.",
+    color: "bg-cube-yellow",
+    icon: "✎",
+  },
+  {
+    href: "/history",
+    title: "Campaign History",
+    text: "Review every campaign, its emails, deliverability and safety status.",
+    color: "bg-cube-red",
+    icon: "⟲",
   },
 ];
 
@@ -75,26 +86,48 @@ export default function DashboardView() {
         <TriBar className="rounded-none" />
         <div className="flex flex-col gap-6 p-6 sm:flex-row sm:items-center sm:p-8">
           {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src="/cuibex-logo.png" alt="CUIBEX — Innovation. Strategy. Precision" className="h-28 w-28 shrink-0 rounded-xl object-contain sm:h-32 sm:w-32" />
+          <img
+            src="/cuibex-logo.png"
+            alt="CUIBEX — Innovation. Strategy. Precision"
+            className="h-28 w-28 shrink-0 rounded-xl object-contain sm:h-32 sm:w-32"
+          />
           <div className="min-w-0 flex-1">
-            <p className="text-xs font-semibold uppercase tracking-[0.18em] text-cube-green-dark">CUIBEX CRM</p>
-            <h1 className="mt-1 text-2xl font-semibold tracking-tight text-brand-900 sm:text-[28px]">Lead Management & Email Automation</h1>
+            <p className="text-xs font-semibold uppercase tracking-[0.18em] text-cube-green-dark">
+              CUIBEX CRM
+            </p>
+            <h1 className="mt-1 text-2xl font-semibold tracking-tight text-brand-900 sm:text-[28px]">
+              Lead Management &amp; Email Automation
+            </h1>
             <p className="mt-2 max-w-2xl text-sm text-slate-500">
-              Find US construction businesses, qualify them with AI, and send personal, reviewed outreach for US Archit LLC.
+              Find US construction businesses, qualify them with AI, and send personal, reviewed
+              outreach for US Archit LLC.
             </p>
             <div className="mt-4 flex flex-wrap gap-2">
-              <Link href="/search" className="inline-flex items-center rounded-lg bg-brand-700 px-4 py-2 text-sm font-semibold text-white shadow-sm transition hover:bg-brand-800">
-                Find businesses
+              <Link
+                href="/leads"
+                className="inline-flex items-center rounded-lg bg-brand-700 px-4 py-2 text-sm font-semibold text-white shadow-sm transition hover:bg-brand-800"
+              >
+                Find &amp; Qualify Leads
               </Link>
-              <Link href="/campaigns" className="inline-flex items-center rounded-lg bg-white px-4 py-2 text-sm font-semibold text-brand-800 ring-1 ring-inset ring-slate-300 transition hover:bg-brand-50">
-                Campaigns
+              <Link
+                href="/history"
+                className="inline-flex items-center rounded-lg bg-white px-4 py-2 text-sm font-semibold text-brand-800 ring-1 ring-inset ring-slate-300 transition hover:bg-brand-50"
+              >
+                Campaign History
               </Link>
             </div>
           </div>
         </div>
-        <div className="pointer-events-none absolute -right-16 -top-16 h-56 w-56 rounded-full bg-cube-yellow/10" aria-hidden="true" />
-        <div className="pointer-events-none absolute -bottom-20 right-24 h-48 w-48 rounded-full bg-cube-green/10" aria-hidden="true" />
+        <div
+          className="pointer-events-none absolute -right-16 -top-16 h-56 w-56 rounded-full bg-cube-yellow/10"
+          aria-hidden="true"
+        />
+        <div
+          className="pointer-events-none absolute -bottom-20 right-24 h-48 w-48 rounded-full bg-cube-green/10"
+          aria-hidden="true"
+        />
       </section>
+
       <StatsRow />
 
       {error && (
@@ -123,39 +156,34 @@ export default function DashboardView() {
         <ActiveSnapshotCard active={active} loading={active === null && !error} />
       </Reveal>
 
-      <p className="mt-6 text-xs font-semibold uppercase tracking-wider text-slate-500">Bulk campaigns</p>
+      <p className="mt-6 text-xs font-semibold uppercase tracking-wider text-slate-500">
+        Where to go
+      </p>
       <Reveal className="mt-2 grid gap-4 md:grid-cols-2 xl:grid-cols-4">
-        {STEPS.map((s) => (
-          <Link
-            key={s.n}
-            href={s.href}
-            className="group flex gap-3 rounded-2xl border border-slate-200/80 bg-white p-4 shadow-card transition hover:-translate-y-0.5 hover:border-brand-300 hover:shadow-lift"
-          >
-            <span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-sm font-bold text-white ${s.color}`}>{s.n}</span>
-            <span className="min-w-0">
-              <span className="flex items-center gap-1 font-semibold text-brand-900">
-                {s.title}
-                <span className="text-brand-400 transition group-hover:translate-x-0.5" aria-hidden="true">→</span>
-              </span>
-              <span className="mt-0.5 block text-sm text-slate-500">{s.text}</span>
-            </span>
-          </Link>
-        ))}
-      </Reveal>
-
-      <p className="mt-6 text-xs font-semibold uppercase tracking-wider text-slate-500">One email at a time</p>
-      <Reveal className="mt-2 grid gap-4 md:grid-cols-2">
-        {ONE_OFF.map((s) => (
+        {WORKFLOW.map((s) => (
           <Link
             key={s.href}
             href={s.href}
-            className="group rounded-2xl border border-slate-200/80 bg-white p-4 shadow-card transition hover:-translate-y-0.5 hover:border-brand-300 hover:shadow-lift"
+            className="group flex gap-3 rounded-2xl border border-slate-200/80 bg-white p-4 shadow-card transition hover:-translate-y-0.5 hover:border-brand-300 hover:shadow-lift"
           >
-            <span className="flex items-center gap-1 font-semibold text-brand-900">
-              {s.title}
-              <span className="text-brand-400 transition group-hover:translate-x-0.5" aria-hidden="true">→</span>
+            <span
+              className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-sm font-bold text-white ${s.color}`}
+              aria-hidden="true"
+            >
+              {s.icon}
             </span>
-            <span className="mt-0.5 block text-sm text-slate-500">{s.text}</span>
+            <span className="min-w-0">
+              <span className="flex items-center gap-1 font-semibold text-brand-900">
+                {s.title}
+                <span
+                  className="text-brand-400 transition group-hover:translate-x-0.5"
+                  aria-hidden="true"
+                >
+                  →
+                </span>
+              </span>
+              <span className="mt-0.5 block text-sm text-slate-500">{s.text}</span>
+            </span>
           </Link>
         ))}
       </Reveal>
@@ -173,9 +201,18 @@ export default function DashboardView() {
         />
         <div className="mt-4">
           {tab === "status" && (
-            <Card title="Lead status breakdown" description="Current lead_status values in the database">
+            <Card
+              title="Lead status breakdown"
+              description="Current lead_status values in the database"
+            >
               {total === 0 ? (
-                <p className="text-sm text-slate-500">No leads found yet. Use FIND BUSINESSES to start.</p>
+                <p className="text-sm text-slate-500">
+                  No leads found yet. Use{" "}
+                  <Link href="/leads" className="font-semibold text-brand-700 underline">
+                    FIND &amp; QUALIFY LEADS
+                  </Link>{" "}
+                  to start.
+                </p>
               ) : (
                 <ul className="space-y-2">
                   {Object.entries(counts)
@@ -186,9 +223,14 @@ export default function DashboardView() {
                           <Badge value={k} />
                         </span>
                         <div className="h-2 flex-1 rounded-full bg-slate-100">
-                          <div className={`h-2 rounded-full ${STATUS_BAR[k] || "bg-brand-500"}`} style={{ width: `${(v / total) * 100}%` }} />
+                          <div
+                            className={`h-2 rounded-full ${STATUS_BAR[k] || "bg-brand-500"}`}
+                            style={{ width: `${(v / total) * 100}%` }}
+                          />
                         </div>
-                        <span className="w-10 text-right text-sm tabular-nums text-slate-700">{v}</span>
+                        <span className="w-10 text-right text-sm tabular-nums text-slate-700">
+                          {v}
+                        </span>
                       </li>
                     ))}
                 </ul>
@@ -197,7 +239,17 @@ export default function DashboardView() {
           )}
 
           {tab === "campaigns" && (
-            <Card title="Recent campaigns" actions={<Link className="text-sm font-medium text-brand-700 hover:underline" href="/history">View all</Link>}>
+            <Card
+              title="Recent campaigns"
+              actions={
+                <Link
+                  className="text-sm font-medium text-brand-700 hover:underline"
+                  href="/history"
+                >
+                  View all
+                </Link>
+              }
+            >
               {campaigns.length === 0 ? (
                 <p className="text-sm text-slate-500">No campaigns yet.</p>
               ) : (
@@ -221,7 +273,10 @@ export default function DashboardView() {
           )}
 
           {tab === "export" && (
-            <Card title="Export to Excel" description="Downloads a real .xlsx generated by the backend">
+            <Card
+              title="Export to Excel"
+              description="Downloads a real .xlsx generated by the backend"
+            >
               <ExportControls />
             </Card>
           )}

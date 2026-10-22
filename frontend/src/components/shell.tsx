@@ -14,8 +14,8 @@ import type { Job } from "@/lib/types";
 import { useAuth } from "./auth-provider";
 
 const NAV: { href: string; label: string; icon: string; section?: string }[] = [
-  { href: "/", label: "Find & Qualify Leads", icon: "⌕" },
-  { href: "/campaigns", label: "Campaigns", icon: "✉" },
+  { href: "/", label: "Dashboard", icon: "▦" },
+  { href: "/leads", label: "Find & Qualify Leads", icon: "⌕" },
   { href: "/website-outreach", label: "Website Outreach", icon: "🌐" },
   { href: "/manual-email", label: "Manual Email", icon: "✎" },
   { href: "/history", label: "Campaign History", icon: "⟲" },
