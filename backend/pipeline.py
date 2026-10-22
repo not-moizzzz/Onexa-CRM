@@ -154,11 +154,17 @@ def qualify_leads(keyword, state, city,
     )
 
     # Fix: never re-process already-sent leads (see module docstring).
-    leads = [l for l in batch_leads if int(l.get("email_sent") or 0) != 1]
+    # Manually discarded leads are left alone too: a discard is a decision
+    # about the business, so a later search must not silently revive it.
+    leads = [
+        l for l in batch_leads
+        if int(l.get("email_sent") or 0) != 1
+        and str(l.get("lead_status") or "").upper() != "DISCARDED"
+    ]
     skipped_sent = len(batch_leads) - len(leads)
 
     if skipped_sent:
-        log(f"Skipping {skipped_sent} lead(s) that were already emailed.")
+        log(f"Skipping {skipped_sent} lead(s) that were already emailed or discarded.")
 
     scraper = WebsiteScraper()
 
@@ -225,6 +231,12 @@ def qualify_leads(keyword, state, city,
 
         stage("Verifying email addresses...")
         lead["lead_score"], lead["lead_status"] = score(lead, keyword, state, city)
+
+        # Stamp when this lead became qualified, so the Recent Qualified
+        # Leads list can order by "most recently qualified first" instead of
+        # by an unrelated later edit.
+        if lead["lead_status"] == "QUALIFIED":
+            lead["qualified_at"] = now_iso()
 
         # ------------------------------------------------
         # AI QUALIFICATION

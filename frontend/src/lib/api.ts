@@ -224,6 +224,14 @@ export const api = {
   qualifiedLeads: () => get<{ leads: Lead[] }>("/api/leads/qualified"),
   sendableLeads: () => get<{ leads: Lead[] }>("/api/leads/sendable"),
   lead: (id: number) => get<Lead>(`/api/leads/${id}`),
+  recentQualified: (limit = 50) =>
+    get<{ leads: Lead[] }>(`/api/leads/recent-qualified?limit=${limit}`),
+  discardedLeads: (limit = 200) =>
+    get<{ leads: Lead[] }>(`/api/leads/discarded?limit=${limit}`),
+  discardLead: (id: number, body: { reason?: string; note?: string }) =>
+    post<Lead>(`/api/leads/${id}/discard`, body),
+  restoreLead: (id: number) => post<Lead>(`/api/leads/${id}/restore`, {}),
+  discardReasons: () => get<{ reasons: string[] }>("/api/leads/discard-reasons"),
 
   searchBusinesses: (req: SearchRequest) => post<SearchResult>("/api/leads/search", req),
   findAndQualify: (req: SearchRequest) =>

@@ -1711,3 +1711,196 @@ class T12EmailSafety(unittest.TestCase):
         odb.update_account_row(aid, {"consecutive_failures": 0, "cooldown_until": None,
                                      "pause_kind": None, "paused_at": None})
 
+
+class T13RecentQualifiedDiscard(unittest.TestCase):
+    """
+    Recent Qualified Leads + manual discard.
+
+    "Recently qualified" means qualified and not actually emailed yet, across
+    every search. Discarding must never delete a lead: it hides it from the
+    active lists, records why, and can be undone.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        from models.lead import normalize
+
+        cls.leads = {}
+        seed = [
+            ("RQ Alpha Deck", "rq.alpha@rq.test", "QUALIFIED", 88),
+            ("RQ Bravo Deck", "rq.bravo@rq.test", "QUALIFIED", 77),
+            ("RQ Charlie Deck", "rq.charlie@rq.test", "READY", 66),
+            ("RQ Delta Deck", "rq.delta@rq.test", "QUALIFIED", 55),
+        ]
+        db.upsert_leads([
+            normalize({"business_name": n, "email": e, "email_status": "VALID",
+                       "lead_status": s, "lead_score": sc, "website": "https://rq.test"},
+                      "Test")
+            for n, e, s, sc in seed
+        ])
+        for n, e, _s, _sc in seed:
+            row = db.rows("SELECT id FROM leads WHERE email = ?", (e,))[0]
+            cls.leads[e] = row["id"]
+
+    def recent(self):
+        s, b, _ = call("GET", "/api/leads/recent-qualified?limit=200")
+        self.assertEqual(s, 200, b)
+        return {l["email"]: l for l in b["leads"] if l.get("email", "").startswith("rq.")}
+
+    def discarded(self):
+        s, b, _ = call("GET", "/api/leads/discarded?limit=1000")
+        self.assertEqual(s, 200, b)
+        return {l["email"]: l for l in b["leads"] if l.get("email", "").startswith("rq.")}
+
+    def test_01_qualified_unsent_leads_are_listed(self):
+        recent = self.recent()
+        self.assertEqual(set(recent), {"rq.alpha@rq.test", "rq.bravo@rq.test",
+                                       "rq.charlie@rq.test", "rq.delta@rq.test"})
+        # Draft status is attached so the UI can show writing progress.
+        for lead in recent.values():
+            self.assertIn("draft_status", lead)
+            self.assertIn("draft_id", lead)
+
+    def test_02_dry_run_does_not_remove_a_lead(self):
+        email = "rq.delta@rq.test"
+        db.log_email("RQ-DRY", self.leads[email], "RQ Delta Deck", email,
+                     "Dry run", "x", "DRY RUN", "", True)
+        self.assertIn(email, self.recent())
+
+    def test_03_real_send_removes_a_lead(self):
+        email = "rq.delta@rq.test"
+        db.log_email("RQ-LIVE", self.leads[email], "RQ Delta Deck", email,
+                     "Sent", "x", "SENT", "", False)
+        # A real send also marks the lead itself (see pipeline.send_campaign).
+        with db.con() as c:
+            c.execute("UPDATE leads SET email_sent = 1 WHERE id = ?", (self.leads[email],))
+            c.commit()
+        self.assertNotIn(email, self.recent())
+
+    def test_04_discard_hides_but_keeps_the_lead(self):
+        email = "rq.bravo@rq.test"
+        lead_id = self.leads[email]
+
+        s, lead, _ = call("POST", f"/api/leads/{lead_id}/discard",
+                          {"reason": "Irrelevant business", "note": "Wrong niche"})
+        self.assertEqual(s, 200, lead)
+        self.assertEqual(lead["lead_status"], "DISCARDED")
+        self.assertEqual(lead["previous_status"], "QUALIFIED")
+        self.assertEqual(lead["discard_reason"], "Irrelevant business")
+
+        # Gone from the active lists, still present in the database.
+        self.assertNotIn(email, self.recent())
+        _, sendable, _ = call("GET", "/api/leads/sendable")
+        self.assertNotIn(email, {l["email"] for l in sendable["leads"]})
+        self.assertIsNotNone(db.rows("SELECT id FROM leads WHERE id = ?", (lead_id,)))
+
+        # Listed for review with the reason from the audit row.
+        row = self.discarded()[email]
+        self.assertEqual(row["discard_reason_log"], "Irrelevant business")
+        self.assertEqual(row["discard_note"], "Wrong niche")
+        self.assertEqual(row["previous_status"], "QUALIFIED")
+
+        history = db.get_discard_history(lead_id)
+        self.assertEqual(len(history), 1)
+        self.assertIsNone(history[0]["restored_at"])
+
+    def test_05_discarded_lead_cannot_be_emailed(self):
+        email = "rq.bravo@rq.test"
+        lead_id = self.leads[email]
+
+        s, job, _ = call("POST", "/api/drafts/generate", {"lead_ids": [lead_id]})
+        self.assertEqual(s, 202, job)
+        res = wait_job(job["id"])["result"]
+        self.assertEqual(res["created_count"], 0, res)
+        self.assertIn("discarded", res["skipped"][0]["reason"].lower())
+
+    def test_06_restore_returns_the_previous_status(self):
+        email = "rq.bravo@rq.test"
+        lead_id = self.leads[email]
+
+        s, lead, _ = call("POST", f"/api/leads/{lead_id}/restore", {})
+        self.assertEqual(s, 200, lead)
+        self.assertEqual(lead["lead_status"], "QUALIFIED")
+        self.assertEqual(lead["discard_reason"], "")
+        self.assertEqual(lead["previous_status"], "")
+
+        self.assertIn(email, self.recent())
+        self.assertNotIn(email, self.discarded())
+
+        history = db.get_discard_history(lead_id)
+        self.assertEqual(len(history), 1)
+        self.assertIsNotNone(history[0]["restored_at"])
+
+    def test_07_discard_refuses_an_already_emailed_lead(self):
+        email = "rq.delta@rq.test"
+        s, b, _ = call("POST", f"/api/leads/{self.leads[email]}/discard",
+                       {"reason": "Other"})
+        self.assertEqual(s, 409, b)
+        self.assertIn("already emailed", b["detail"])
+
+    def test_08_restore_refuses_a_suppressed_address(self):
+        from database import outreach_db as odb
+
+        email = "rq.charlie@rq.test"
+        lead_id = self.leads[email]
+        s, _, _ = call("POST", f"/api/leads/{lead_id}/discard", {"reason": "Other"})
+        self.assertEqual(s, 200)
+
+        odb.add_suppression(email, "unsubscribed")
+        try:
+            s, b, _ = call("POST", f"/api/leads/{lead_id}/restore", {})
+            self.assertEqual(s, 409, b)
+            self.assertIn("suppression", b["detail"].lower())
+            self.assertEqual(db.rows("SELECT lead_status FROM leads WHERE id = ?", (lead_id,))[0]["lead_status"],
+                             "DISCARDED")
+        finally:
+            odb.remove_suppression(email)
+
+        s, lead, _ = call("POST", f"/api/leads/{lead_id}/restore", {})
+        self.assertEqual(s, 200, lead)
+        self.assertEqual(lead["lead_status"], "READY")
+
+    def test_09_repeated_search_keeps_the_discard(self):
+        from models.lead import normalize
+
+        email = "rq.alpha@rq.test"
+        lead_id = self.leads[email]
+        s, _, _ = call("POST", f"/api/leads/{lead_id}/discard", {"reason": "Unsuitable outreach"})
+        self.assertEqual(s, 200)
+
+        # The same business turns up in a later search, without an id.
+        db.upsert_leads([normalize({"business_name": "RQ Alpha Deck (renamed)",
+                                    "email": email, "email_status": "VALID",
+                                    "lead_status": "QUALIFIED", "lead_score": 91,
+                                    "website": "https://rq.test"}, "Test")])
+
+        rows = db.rows("SELECT id, lead_status, business_name FROM leads WHERE email = ?", (email,))
+        self.assertEqual(len(rows), 1, rows)          # no duplicate row
+        self.assertEqual(rows[0]["id"], lead_id)      # same lead
+        self.assertEqual(rows[0]["lead_status"], "DISCARDED")
+        self.assertEqual(rows[0]["business_name"], "RQ Alpha Deck (renamed)")
+        self.assertNotIn(email, self.recent())
+
+        s, lead, _ = call("POST", f"/api/leads/{lead_id}/restore", {})
+        self.assertEqual(s, 200, lead)
+        self.assertEqual(lead["lead_status"], "QUALIFIED")
+
+    def test_10_unknown_lead_is_404(self):
+        s, _, _ = call("POST", "/api/leads/999999/discard", {"reason": "Other"})
+        self.assertEqual(s, 404)
+        s, _, _ = call("POST", "/api/leads/999999/restore", {})
+        self.assertEqual(s, 404)
+
+    def test_11_reason_is_required_and_bounded(self):
+        email = "rq.alpha@rq.test"
+        s, _, _ = call("POST", f"/api/leads/{self.leads[email]}/discard",
+                       {"reason": "x" * 201})
+        self.assertEqual(s, 422)
+
+    def test_12_reasons_endpoint_matches_the_backend(self):
+        s, b, _ = call("GET", "/api/leads/discard-reasons")
+        self.assertEqual(s, 200, b)
+        self.assertEqual(b["reasons"], list(db.DISCARD_REASONS))
+        self.assertIn("Other", b["reasons"])
+
+

@@ -30,7 +30,9 @@ FIELDS = (
 EXTRA_FIELDS = (
     "recipient_type recipient_type_source recipient_type_evidence "
     "prospect_fit fit_reason proposal_id proposal_category proposal_lines "
-    "search_batch"
+    "search_batch "
+    # Recent-qualified list + manual discard (see lead_discards below).
+    "qualified_at discard_reason discarded_at previous_status"
 ).split()
 
 FIELDS = FIELDS + EXTRA_FIELDS
@@ -89,6 +91,26 @@ def init_db():
                     c.execute(f"ALTER TABLE leads ADD COLUMN {col} TEXT")
             _migrated.add(str(DB))
 
+        # Append-only audit of manual discards. A lead is never deleted; its
+        # lead_status becomes DISCARDED and this table keeps why, when and
+        # what it was before, so it can be reviewed and restored.
+        c.execute(
+            """
+            CREATE TABLE IF NOT EXISTS lead_discards (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                lead_id INTEGER,
+                business_name TEXT,
+                email TEXT,
+                reason TEXT,
+                note TEXT,
+                previous_status TEXT,
+                created_at TEXT,
+                restored_at TEXT
+            )
+            """
+        )
+        c.execute("CREATE INDEX IF NOT EXISTS ix_discards_lead ON lead_discards(lead_id)")
+
         c.commit()
 
 
@@ -117,6 +139,30 @@ def upsert_leads(leads):
             # (only if unsent) and keep the same id.
             lead_id = lead.get("id")
             replaced_id = None
+
+            # A manual discard is a decision about the business, not about one
+            # search. If the same address is found again, keep the discard and
+            # refresh the stored details in place (same row id, so the audit
+            # trail in lead_discards still points at it).
+            if not lead_id:
+                email_key = str(lead.get("email") or "").strip().lower()
+                if email_key:
+                    kept = c.execute(
+                        """
+                        SELECT id, discard_reason, discarded_at, previous_status
+                        FROM leads
+                        WHERE lower(trim(email)) = ?
+                        AND UPPER(COALESCE(lead_status, '')) = 'DISCARDED'
+                        ORDER BY id DESC LIMIT 1
+                        """,
+                        (email_key,),
+                    ).fetchone()
+                    if kept:
+                        lead_id = kept[0]
+                        lead["lead_status"] = "DISCARDED"
+                        lead["discard_reason"] = kept[1] or ""
+                        lead["discarded_at"] = kept[2] or ""
+                        lead["previous_status"] = kept[3] or ""
 
             if lead_id:
                 cur = c.execute(
@@ -728,3 +774,168 @@ def update_lead_fields(lead_id, fields):
             (*fields.values(), int(lead_id)),
         )
         c.commit()
+
+
+# -------------------------------------------------------------
+# RECENT QUALIFIED LEADS
+#
+# Qualified leads that have not actually been emailed yet, across every
+# search (not just the latest batch). "Emailed" is decided from persisted
+# history: leads.email_sent, or a SENT row in email_log for the same lead or
+# address. Dry runs never count. Discarded leads are excluded.
+# -------------------------------------------------------------
+
+def get_recent_qualified(limit=50):
+    """Qualified, not-yet-emailed leads, most recently qualified first."""
+    init_db()
+    init_email_log()
+    return rows(
+        """
+        SELECT l.*
+        FROM leads l
+        WHERE UPPER(COALESCE(l.lead_status, '')) IN ('QUALIFIED', 'READY')
+        AND COALESCE(NULLIF(l.email_sent, ''), 0) = 0
+        AND NOT EXISTS (
+            SELECT 1 FROM email_log e
+            WHERE e.status = 'SENT'
+            AND (
+                e.lead_id = l.id
+                OR (
+                    TRIM(COALESCE(l.email, '')) != ''
+                    AND lower(trim(e.email)) = lower(trim(l.email))
+                )
+            )
+        )
+        ORDER BY COALESCE(NULLIF(l.qualified_at, ''), l.updated_at, l.created_at) DESC,
+                 l.id DESC
+        LIMIT ?
+        """,
+        (int(limit),),
+    )
+
+
+# -------------------------------------------------------------
+# MANUAL DISCARD / RESTORE
+#
+# Discarding never deletes a lead. It sets lead_status = DISCARDED (which
+# every active list already filters out) and records an audit row.
+# -------------------------------------------------------------
+
+DISCARD_REASONS = (
+    "Irrelevant business",
+    "Poor-quality contact",
+    "Incorrect information",
+    "Unsuitable outreach",
+    "Other",
+)
+
+
+def discard_lead(lead_id, reason="", note=""):
+    """Mark a lead as discarded (kept, not deleted) and record why."""
+    init_db()
+    lead_id = int(lead_id)
+    with con() as c:
+        c.row_factory = sqlite3.Row
+        lead = c.execute("SELECT * FROM leads WHERE id = ?", (lead_id,)).fetchone()
+        if not lead:
+            raise LookupError("Lead not found")
+        if int(lead["email_sent"] or 0) == 1:
+            raise ValueError("This lead was already emailed, so it is no longer in the active lists.")
+        if str(lead["lead_status"] or "").upper() == "DISCARDED":
+            return dict(lead)
+
+        previous = lead["lead_status"] or ""
+        now = now_iso()
+        c.execute(
+            "UPDATE leads SET lead_status = 'DISCARDED', discard_reason = ?, "
+            "discarded_at = ?, previous_status = ?, updated_at = ? WHERE id = ?",
+            (str(reason or "")[:200], now, previous, now, lead_id),
+        )
+        c.execute(
+            "INSERT INTO lead_discards "
+            "(lead_id, business_name, email, reason, note, previous_status, created_at) "
+            "VALUES (?,?,?,?,?,?,?)",
+            (lead_id, lead["business_name"] or "", lead["email"] or "",
+             str(reason or "")[:200], str(note or "")[:1000], previous, now),
+        )
+        c.commit()
+        return dict(c.execute("SELECT * FROM leads WHERE id = ?", (lead_id,)).fetchone())
+
+
+def restore_lead(lead_id):
+    """Undo a discard, unless the address is suppressed."""
+    init_db()
+    lead_id = int(lead_id)
+    with con() as c:
+        c.row_factory = sqlite3.Row
+        lead = c.execute("SELECT * FROM leads WHERE id = ?", (lead_id,)).fetchone()
+        if not lead:
+            raise LookupError("Lead not found")
+        if str(lead["lead_status"] or "").upper() != "DISCARDED":
+            raise ValueError("This lead is not discarded.")
+
+        email = str(lead["email"] or "").strip().lower()
+        # The suppression table belongs to the outreach schema; it may not
+        # exist yet on a fresh database, so only check it when present.
+        has_suppression = c.execute(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'suppression'"
+        ).fetchone()
+        if email and has_suppression:
+            domain = "@" + email.split("@", 1)[1] if "@" in email else email
+            sup = c.execute(
+                "SELECT value FROM suppression WHERE value = ? OR value = ? LIMIT 1",
+                (email, domain),
+            ).fetchone()
+            if sup:
+                raise ValueError(
+                    f"This address is on the suppression list ({sup['value']}), so it cannot be restored."
+                )
+
+        previous = str(lead["previous_status"] or "").upper()
+        if previous not in ("QUALIFIED", "READY", "REVIEW", "NEW", "REJECTED"):
+            previous = "QUALIFIED"
+
+        now = now_iso()
+        c.execute(
+            "UPDATE leads SET lead_status = ?, discard_reason = '', discarded_at = '', "
+            "previous_status = '', updated_at = ? WHERE id = ?",
+            (previous, now, lead_id),
+        )
+        c.execute(
+            "UPDATE lead_discards SET restored_at = ? "
+            "WHERE lead_id = ? AND restored_at IS NULL",
+            (now, lead_id),
+        )
+        c.commit()
+        return dict(c.execute("SELECT * FROM leads WHERE id = ?", (lead_id,)).fetchone())
+
+
+def get_discarded(limit=200):
+    """Discarded leads, most recently discarded first, with their reason."""
+    init_db()
+    return rows(
+        """
+        SELECT l.*, d.reason AS discard_reason_log, d.note AS discard_note,
+               d.created_at AS discard_logged_at
+        FROM leads l
+        LEFT JOIN lead_discards d
+          ON d.id = (
+              SELECT id FROM lead_discards
+              WHERE lead_id = l.id AND restored_at IS NULL
+              ORDER BY id DESC LIMIT 1
+          )
+        WHERE UPPER(COALESCE(l.lead_status, '')) = 'DISCARDED'
+        ORDER BY COALESCE(NULLIF(l.discarded_at, ''), l.updated_at) DESC, l.id DESC
+        LIMIT ?
+        """,
+        (int(limit),),
+    )
+
+
+def get_discard_history(lead_id):
+    """Every discard/restore event for one lead, newest first."""
+    init_db()
+    return rows(
+        "SELECT * FROM lead_discards WHERE lead_id = ? ORDER BY id DESC",
+        (int(lead_id),),
+    )

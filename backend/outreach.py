@@ -241,7 +241,9 @@ def generate_drafts(lead_ids, sender_account_id=None, recipient_type=None,
         reason = None
         h = history.get(email.lower(), {"state": "new"})
         already = int(lead.get("email_sent") or 0) == 1 or h["state"] == "previously_contacted"
-        if not email:
+        if str(lead.get("lead_status") or "").upper() == "DISCARDED":
+            reason = "Lead was discarded. Restore it before writing an email."
+        elif not email:
             reason = "No email address."
         elif odb.is_suppressed(email):
             reason = "Address is on the suppression list."
@@ -494,6 +496,11 @@ def check(d):
     sup = odb.is_suppressed(email)
     if sup:
         problems.append(f"Recipient is on the suppression list ({sup['value']}).")
+    # A discarded lead must never be emailed, even if a draft already exists.
+    if d.get("lead_id"):
+        lead_rows = get_by_ids([d["lead_id"]])
+        if lead_rows and str(lead_rows[0].get("lead_status") or "").upper() == "DISCARDED":
+            problems.append("This lead was discarded. Restore it before sending.")
     h = odb.contact_history([email]).get(email, {"state": "new"})
     if h["state"] == "previously_contacted":
         msg = f"This address was already emailed ({h['sent_count']}x, last {str(h['last_sent_at'] or '')[:10]})."

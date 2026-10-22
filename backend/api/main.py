@@ -22,17 +22,22 @@ from fastapi.responses import JSONResponse, Response  # noqa: E402
 
 from config.settings import settings  # noqa: E402
 from database.db import (  # noqa: E402
+    DISCARD_REASONS,
     get_all,
     get_by_ids,
     get_by_status,
     get_by_search_batch,
+    get_discarded,
     get_email_log,
+    get_recent_qualified,
     get_sendable,
     get_sent_leads,
     init_db,
     init_email_log,
     init_search_runs,
     latest_search_run,
+    discard_lead,
+    restore_lead,
     stats,
 )
 from exports.excel_exporter import SCOPES, export_xlsx  # noqa: E402
@@ -43,10 +48,10 @@ from api import jobs  # noqa: E402
 from api.crm_routes import router as crm_router  # noqa: E402
 from api.outreach_routes import router as outreach_router  # noqa: E402
 from api.workflow_routes import router as workflow_router  # noqa: E402
-from api.schemas import QualifyRequest, SearchRequest, SendRequest  # noqa: E402
+from api.schemas import DiscardRequest, QualifyRequest, SearchRequest, SendRequest  # noqa: E402
 from config import app_settings  # noqa: E402
 from database.crm_db import init_crm  # noqa: E402
-from database.outreach_db import campaign_overview, init_outreach  # noqa: E402
+from database.outreach_db import campaign_overview, drafts_for_leads, init_outreach  # noqa: E402
 from mailer import accounts  # noqa: E402
 import auth  # noqa: E402
 from api.auth_routes import router as auth_router, admin_router  # noqa: E402
@@ -213,6 +218,7 @@ STATUS_GROUPS = {
     "rejected": ["REJECTED"],
     "new": ["NEW"],
     "sent": ["SENT"],
+    "discarded": ["DISCARDED"],
 }
 
 
@@ -239,6 +245,73 @@ def list_sendable():
 @app.get("/api/leads/sent")
 def list_sent():
     return {"leads": get_sent_leads()}
+
+
+# ------------------------------------------------------------
+# Recent qualified leads + manual discard
+#
+# Declared before /api/leads/{lead_id} so the static paths win.
+# ------------------------------------------------------------
+
+@app.get("/api/leads/recent-qualified")
+def recent_qualified(limit: int = Query(50, ge=1, le=200)):
+    """
+    Qualified leads that have not actually been emailed yet, across every
+    search. Each row carries the status of its latest email draft so the UI
+    can show writing/sending progress without a second request.
+    """
+    leads = get_recent_qualified(limit=limit)
+
+    # One row per business: repeated searches can leave the same address in
+    # more than one row, and the list must not show it twice.
+    seen, unique = set(), []
+    for l in leads:
+        key = (str(l.get("email") or "").strip().lower()
+               or f"{str(l.get('business_name') or '').strip().lower()}|{str(l.get('website') or '').strip().lower()}")
+        if key in seen:
+            continue
+        seen.add(key)
+        unique.append(l)
+
+    drafts = drafts_for_leads([l["id"] for l in unique])
+    for l in unique:
+        d = drafts.get(l["id"])
+        l["draft_id"] = d["id"] if d else None
+        l["draft_status"] = d["status"] if d else None
+        l["draft_campaign_id"] = d.get("campaign_id") if d else None
+    return {"leads": unique}
+
+
+@app.get("/api/leads/discarded")
+def list_discarded(limit: int = Query(200, ge=1, le=1000)):
+    """Discarded leads (kept, not deleted) so they can be reviewed or restored."""
+    return {"leads": get_discarded(limit=limit)}
+
+
+@app.get("/api/leads/discard-reasons")
+def discard_reasons():
+    """The canonical discard reasons, so the UI never drifts from the backend."""
+    return {"reasons": list(DISCARD_REASONS)}
+
+
+@app.post("/api/leads/{lead_id}/discard")
+def discard(lead_id: int, req: DiscardRequest):
+    try:
+        return discard_lead(lead_id, reason=req.reason, note=req.note)
+    except LookupError as e:
+        raise HTTPException(404, str(e))
+    except ValueError as e:
+        raise HTTPException(409, str(e))
+
+
+@app.post("/api/leads/{lead_id}/restore")
+def restore(lead_id: int):
+    try:
+        return restore_lead(lead_id)
+    except LookupError as e:
+        raise HTTPException(404, str(e))
+    except ValueError as e:
+        raise HTTPException(409, str(e))
 
 
 @app.post("/api/leads/search")

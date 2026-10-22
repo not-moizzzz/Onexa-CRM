@@ -44,3 +44,8 @@ class SendRequest(BaseModel):
 class ExportQuery(BaseModel):
     scope: str = "qualified"
     ids: Optional[List[int]] = None
+
+
+class DiscardRequest(BaseModel):
+    reason: str = Field("", max_length=200, description="Why the lead is being discarded.")
+    note: str = Field("", max_length=1000, description="Optional free-text detail.")

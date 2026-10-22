@@ -245,6 +245,22 @@ def active_draft_for_lead(lead_id):
     return _decode_draft(r[0]) if r else None
 
 
+def drafts_for_leads(lead_ids):
+    """{lead_id: latest draft} for the given leads (any status)."""
+    ids = [int(i) for i in lead_ids if i is not None]
+    if not ids:
+        return {}
+    marks = ",".join("?" for _ in ids)
+    found = _rows(
+        f"SELECT * FROM email_drafts WHERE lead_id IN ({marks}) ORDER BY id DESC",
+        ids,
+    )
+    out = {}
+    for d in found:
+        out.setdefault(d["lead_id"], _decode_draft(d))
+    return out
+
+
 def update_draft(draft_id, fields, only_if_status=None):
     """
     Update a draft. With only_if_status, the update only happens when the

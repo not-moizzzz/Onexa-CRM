@@ -6,6 +6,7 @@ import { DataTable } from "@/components/DataTable";
 import type { Column } from "@/components/DataTable";
 import { ExportControls } from "@/components/ExportControls";
 import { LeadDrawer } from "@/components/leads";
+import { RecentQualifiedLeads } from "@/components/recent-qualified";
 import { Alert, Button, Card, Field, inputCls, Metric, PageHeader, ProgressBar, ScoreBar, Stepper } from "@/components/ui";
 import { useAppState, useJob } from "@/lib/app-state";
 import { api, ApiError } from "@/lib/api";
@@ -110,6 +111,10 @@ export default function LeadGenView() {
   // Step 2/3 live in this same view so the search form, the run and its
   // results stay mounted (and therefore preserved) when the user goes back.
   const [step, setStep] = useState<"search" | "campaign">("search");
+  // Leads handed to the campaign step. Normally the qualified leads from the
+  // current run; when started from Recent Qualified Leads it is that one lead.
+  const [campaignLeads, setCampaignLeads] = useState<Lead[]>([]);
+  const [campaignLeadIds, setCampaignLeadIds] = useState<number[] | undefined>(undefined);
 
   useEffect(() => {
     api
@@ -180,8 +185,21 @@ export default function LeadGenView() {
 
   // Step 2: campaign setup + email writing, inside the same workflow.
   if (step === "campaign") {
-    return <CampaignSetupView key={job?.id} leads={qualifiedLeads} onBack={() => setStep("search")} />;
+    return (
+      <CampaignSetupView
+        key={job?.id}
+        leads={campaignLeads}
+        initialLeadIds={campaignLeadIds}
+        onBack={() => setStep("search")}
+      />
+    );
   }
+
+  const startCampaign = (leadsToUse: Lead[], initialIds?: number[]) => {
+    setCampaignLeads(leadsToUse);
+    setCampaignLeadIds(initialIds);
+    setStep("campaign");
+  };
 
   return (
     <>
@@ -290,6 +308,10 @@ export default function LeadGenView() {
         </Card>
 
         <div className="min-w-0 space-y-4">
+          <RecentQualifiedLeads
+            onWriteEmail={(lead) => startCampaign([lead], lead.id != null ? [lead.id] : undefined)}
+          />
+
           {busy && (
             <Card>
               <div className="space-y-3">
@@ -349,7 +371,7 @@ export default function LeadGenView() {
                     </p>
                   </div>
                   <Button
-                    onClick={() => setStep("campaign")}
+                    onClick={() => startCampaign(qualifiedLeads)}
                     disabled={summary.sendable === 0}
                     data-testid="create-campaign"
                   >

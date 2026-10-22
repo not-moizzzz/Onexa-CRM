@@ -43,7 +43,20 @@ function isSendable(l: Lead) {
   );
 }
 
-export default function CampaignSetupView({ leads, onBack }: { leads: Lead[]; onBack: () => void }) {
+export default function CampaignSetupView({
+  leads,
+  onBack,
+  initialLeadIds,
+}: {
+  leads: Lead[];
+  onBack: () => void;
+  /**
+   * Leads to look up existing drafts for on mount. Used when the workflow is
+   * started from Recent Qualified Leads: if that lead already has a draft we
+   * open it instead of asking the user to write a duplicate.
+   */
+  initialLeadIds?: number[];
+}) {
   const { dryRun, setDryRun, config, jobIds, setJobId } = useAppState();
   const toast = useToast();
   const maxRun = config?.max_emails_per_run ?? 100;
@@ -76,7 +89,7 @@ export default function CampaignSetupView({ leads, onBack }: { leads: Lead[]; on
   // Leads we asked to write for. Needed when generation skips every lead
   // because an open draft already exists: there is no new campaign id then,
   // so we still have to find and show those existing drafts.
-  const [genLeadIds, setGenLeadIds] = useState<number[]>([]);
+  const [genLeadIds, setGenLeadIds] = useState<number[]>(initialLeadIds || []);
 
   const [drafts, setDrafts] = useState<Draft[]>([]);
   const [draftsLoading, setDraftsLoading] = useState(false);
@@ -160,6 +173,16 @@ export default function CampaignSetupView({ leads, onBack }: { leads: Lead[]; on
   useEffect(() => {
     loadDrafts();
   }, [loadDrafts]);
+
+  // Started from Recent Qualified Leads for a lead that already has a draft:
+  // open that draft instead of showing an empty setup form.
+  useEffect(() => {
+    if (!initialLeadIds?.length) return;
+    if (phase !== "setup" || drafts.length === 0) return;
+    setPhase("emails");
+    setTab(drafts.some((d) => d.status === "APPROVED") ? "APPROVED" : "AWAITING_REVIEW");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialLeadIds, drafts.length, phase]);
 
   // True once this view has written (or tried to write) emails for these
   // leads. Covers the case where every lead already had an open draft, so no

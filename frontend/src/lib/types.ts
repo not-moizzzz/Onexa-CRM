@@ -41,6 +41,19 @@ export interface Lead {
   proposal_id?: string | null;
   proposal_category?: string | null;
   proposal_lines?: string | string[] | null;
+  // Recent-qualified list + manual discard (see database/db.py)
+  qualified_at?: string | null;
+  discard_reason?: string | null;
+  discarded_at?: string | null;
+  previous_status?: string | null;
+  /** Latest email draft for this lead, added by /api/leads/recent-qualified. */
+  draft_id?: number | null;
+  draft_status?: DraftStatus | null;
+  draft_campaign_id?: string | null;
+  /** Discard audit fields added by /api/leads/discarded. */
+  discard_reason_log?: string | null;
+  discard_note?: string | null;
+  discard_logged_at?: string | null;
   // Present only in QUALIFY results (not persisted, same as the original)
   proposal_lead_quality?: string;
   proposal_lead_quality_score?: number;
