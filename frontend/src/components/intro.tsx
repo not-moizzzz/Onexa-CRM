@@ -14,6 +14,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { CuibexMark } from "./brand";
 import { cx } from "./ui";
 
@@ -83,6 +84,13 @@ export function IntroGate({ children, speed = 1 }: { children: ReactNode; speed?
     };
   }, [reveal, clearTimers, speed]);
 
+  useEffect(() => {
+    if (!active) return;
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => { document.body.style.overflow = previousOverflow; };
+  }, [active]);
+
   return (
     <>
       <div className="app-root">{children}</div>
@@ -93,7 +101,8 @@ export function IntroGate({ children, speed = 1 }: { children: ReactNode; speed?
 
 function IntroOverlay({ leaving, speed, onSkip }: { leaving: boolean; speed: number; onSkip: () => void }) {
   const d = (ms: number) => `${Math.round(ms / speed)}ms`;
-  return (
+  if (typeof document === "undefined") return null;
+  return createPortal((
     <div
       role="dialog"
       aria-modal="true"
@@ -170,5 +179,5 @@ function IntroOverlay({ leaving, speed, onSkip }: { leaving: boolean; speed: num
         Skip intro
       </button>
     </div>
-  );
+  ), document.body);
 }

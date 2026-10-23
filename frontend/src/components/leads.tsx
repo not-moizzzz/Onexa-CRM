@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect } from "react";
+import { createPortal } from "react-dom";
 import type { Column } from "./DataTable";
 import { Badge, ScoreBar } from "./ui";
 import type { Lead } from "@/lib/types";
@@ -121,24 +122,42 @@ export const proposalColumns: Column<Lead>[] = [
 
 export function LeadDrawer({ lead, onClose, generated }: { lead: Lead | null; onClose: () => void; generated?: { subject: string; body: string; status: string; created_at: string } | null }) {
   useEffect(() => {
+    if (!lead) return;
+    const previousOverflow = document.body.style.overflow;
+    const previousHtmlOverflow = document.documentElement.style.overflow;
+    const previousPaddingRight = document.body.style.paddingRight;
+    const scrollbarWidth = window.innerWidth - document.documentElement.clientWidth;
+    document.body.classList.add("popup-open");
+    document.body.style.overflow = "hidden";
+    document.documentElement.style.overflow = "hidden";
+    if (scrollbarWidth > 0) document.body.style.paddingRight = `${scrollbarWidth}px`;
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
     window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      document.body.style.overflow = previousOverflow;
+      document.documentElement.style.overflow = previousHtmlOverflow;
+      document.body.style.paddingRight = previousPaddingRight;
+      document.body.classList.remove("popup-open");
+    };
+  }, [lead, onClose]);
 
   if (!lead) return null;
+  const portalTarget = typeof document !== "undefined" ? document.body : null;
+  if (!portalTarget) return null;
   const ai = parseAiAnalysis(lead.ai_analysis);
   const elig = sendEligibility(lead);
   const extraKeys = Object.keys(lead).filter((k) => !LEAD_FIELDS.includes(k as keyof Lead));
 
-  return (
-    <div className="fixed inset-0 z-40 flex justify-end bg-slate-900/30" onClick={onClose}>
+  return createPortal((
+    <div data-popup-overlay="lead-drawer" className="fixed inset-0 z-[1000] flex items-stretch justify-end overflow-hidden overscroll-contain bg-slate-900/30" onClick={onClose}>
       <aside
-        className="h-full w-full max-w-xl overflow-y-auto bg-white shadow-2xl"
+        data-popup-drawer
+        className="flex h-full max-h-screen min-h-0 w-full max-w-xl flex-col overflow-hidden overscroll-contain bg-white shadow-2xl"
         onClick={(e) => e.stopPropagation()}
         aria-label="Lead details"
       >
-        <div className="sticky top-0 flex items-start justify-between gap-4 border-b border-slate-200 bg-white px-6 py-4">
+        <div className="z-10 shrink-0 flex items-start justify-between gap-4 border-b border-slate-200 bg-white px-6 py-4">
           <div>
             <h3 className="text-lg font-semibold text-slate-900">{lead.business_name || "Lead"}</h3>
             <div className="mt-1 flex flex-wrap gap-1.5">
@@ -152,7 +171,7 @@ export function LeadDrawer({ lead, onClose, generated }: { lead: Lead | null; on
           </button>
         </div>
 
-        <div className="space-y-6 px-6 py-5 text-sm">
+        <div className="min-h-0 flex-1 space-y-6 overflow-y-auto overscroll-contain px-6 py-5 text-sm">
           {!elig.eligible && Number(lead.email_sent || 0) !== 1 && (
             <div className="rounded-lg bg-slate-50 p-3 text-xs text-slate-600">
               <p className="mb-1 font-semibold text-slate-700">Not eligible for sending:</p>
@@ -202,5 +221,5 @@ export function LeadDrawer({ lead, onClose, generated }: { lead: Lead | null; on
         </div>
       </aside>
     </div>
-  );
+  ), portalTarget);
 }

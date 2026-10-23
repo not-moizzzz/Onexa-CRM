@@ -51,6 +51,37 @@ body.intro-active {
   overflow: hidden;
 }
 
+body.popup-open {
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+
+[role="dialog"] {
+  overscroll-behavior: contain;
+}
+
+/* Explicit viewport bounds keep dialogs centered/aligned even in browsers
+   whose dynamic viewport-height units are unavailable or misreported. */
+[data-popup-overlay] {
+  position: fixed !important;
+  inset: 0 !important;
+  z-index: 50;
+}
+
+[data-popup-modal] {
+  width: min(90vw, 72rem);
+  max-width: 90vw;
+  max-height: 90vh;
+  max-height: 90dvh;
+  margin: auto;
+}
+
+[data-popup-drawer] {
+  height: 100%;
+  max-height: 100vh;
+  max-height: 100dvh;
+}
+
 /*
  * Intro lifecycle. An inline script in layout.tsx sets data-intro on <html>
  * before first paint, so the app is hidden (and the page is dark) from the

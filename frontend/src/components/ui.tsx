@@ -2,6 +2,7 @@
 
 import { useEffect } from "react";
 import type { ButtonHTMLAttributes, ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { TriBar } from "./brand";
 
 export function cx(...parts: (string | false | null | undefined)[]) {
@@ -381,28 +382,52 @@ export function Modal({
   footer?: ReactNode;
   size?: "md" | "xl";
 }) {
-  if (!open) return null;
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-brand-950/50 p-4 backdrop-blur-[2px]" onClick={onClose}>
+  const portalTarget = typeof document !== "undefined" ? document.body : null;
+  useEffect(() => {
+    if (!open) return;
+    const previousOverflow = document.body.style.overflow;
+    const previousHtmlOverflow = document.documentElement.style.overflow;
+    const previousPaddingRight = document.body.style.paddingRight;
+    const scrollbarWidth = window.innerWidth - document.documentElement.clientWidth;
+    document.body.classList.add("popup-open");
+    document.body.style.overflow = "hidden";
+    document.documentElement.style.overflow = "hidden";
+    if (scrollbarWidth > 0) document.body.style.paddingRight = `${scrollbarWidth}px`;
+    return () => {
+      document.body.style.overflow = previousOverflow;
+      document.documentElement.style.overflow = previousHtmlOverflow;
+      document.body.style.paddingRight = previousPaddingRight;
+      document.body.classList.remove("popup-open");
+    };
+  }, [open]);
+
+  if (!open || !portalTarget) return null;
+  return createPortal((
+    <div
+      data-popup-overlay="modal"
+      className="fixed inset-0 z-[1000] flex items-center justify-center overflow-hidden overscroll-contain bg-brand-950/50 p-3 backdrop-blur-[2px] sm:p-4"
+      onClick={onClose}
+    >
       <div
         role="dialog"
+        data-popup-modal
         aria-modal="true"
         aria-label={title}
         className={cx(
-          "flex max-h-[92vh] w-full flex-col overflow-hidden rounded-2xl bg-white shadow-lift",
+          "flex max-h-[90vh] max-h-[90dvh] w-full max-w-[90vw] min-h-0 flex-col overflow-hidden overscroll-contain rounded-2xl bg-white shadow-lift",
           size === "xl" ? "max-w-6xl" : "max-w-lg",
         )}
         onClick={(e) => e.stopPropagation()}
       >
         <TriBar className="rounded-none" />
-        <div className="border-b border-slate-100 px-5 py-4">
+        <div className="shrink-0 border-b border-slate-100 px-5 py-4">
           <h3 className="text-base font-semibold text-brand-900">{title}</h3>
         </div>
-        <div className="min-h-0 overflow-y-auto px-5 py-4 text-sm text-slate-700">{children}</div>
-        {footer && <div className="flex justify-end gap-2 border-t border-slate-100 bg-slate-50/70 px-5 py-3">{footer}</div>}
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 py-4 text-sm text-slate-700">{children}</div>
+        {footer && <div className="shrink-0 border-t border-slate-100 bg-slate-50/70 px-5 py-3"><div className="flex justify-end gap-2">{footer}</div></div>}
       </div>
     </div>
-  );
+  ), portalTarget);
 }
 
 /**
@@ -491,32 +516,49 @@ export function Drawer({
 }) {
   useEffect(() => {
     if (!open) return;
+    const previousOverflow = document.body.style.overflow;
+    const previousHtmlOverflow = document.documentElement.style.overflow;
+    const previousPaddingRight = document.body.style.paddingRight;
+    const scrollbarWidth = window.innerWidth - document.documentElement.clientWidth;
+    document.body.classList.add("popup-open");
+    document.body.style.overflow = "hidden";
+    document.documentElement.style.overflow = "hidden";
+    if (scrollbarWidth > 0) document.body.style.paddingRight = `${scrollbarWidth}px`;
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
     window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      document.body.style.overflow = previousOverflow;
+      document.documentElement.style.overflow = previousHtmlOverflow;
+      document.body.style.paddingRight = previousPaddingRight;
+      document.body.classList.remove("popup-open");
+    };
   }, [open, onClose]);
 
   if (!open) return null;
   const w = width === "xl" ? "max-w-3xl" : width === "lg" ? "max-w-2xl" : "max-w-xl";
-  return (
-    <div className="fixed inset-0 z-50 flex justify-end bg-brand-950/40 backdrop-blur-[2px]" onClick={onClose}>
+  const portalTarget = typeof document !== "undefined" ? document.body : null;
+  if (!portalTarget) return null;
+  return createPortal((
+    <div data-popup-overlay="drawer" className="fixed inset-0 z-[1000] flex items-stretch justify-end overflow-hidden overscroll-contain bg-brand-950/40 backdrop-blur-[2px]" onClick={onClose}>
       <aside
         role="dialog"
+        data-popup-drawer
         aria-modal="true"
         aria-label={typeof title === "string" ? title : "Details"}
-        className={cx("flex h-full w-full flex-col bg-white shadow-lift", w)}
+        className={cx("flex h-full max-h-screen min-h-0 w-full flex-col overflow-hidden overscroll-contain bg-white shadow-lift", w)}
         onClick={(e) => e.stopPropagation()}
       >
         <TriBar className="rounded-none" />
-        <div className="flex items-start justify-between gap-4 border-b border-slate-100 px-5 py-4">
+        <div className="shrink-0 flex items-start justify-between gap-4 border-b border-slate-100 px-5 py-4">
           <h3 className="text-base font-semibold text-brand-900">{title}</h3>
           <button onClick={onClose} className="rounded p-1 text-slate-500 hover:bg-slate-100" aria-label="Close">
             ✕
           </button>
         </div>
-        <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4 text-sm text-slate-700">{children}</div>
-        {footer && <div className="flex justify-end gap-2 border-t border-slate-100 bg-slate-50/70 px-5 py-3">{footer}</div>}
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 py-4 text-sm text-slate-700">{children}</div>
+        {footer && <div className="shrink-0 border-t border-slate-100 bg-slate-50/70 px-5 py-3"><div className="flex justify-end gap-2">{footer}</div></div>}
       </aside>
     </div>
-  );
+  ), portalTarget);
 }
