@@ -77,6 +77,8 @@ export default function WebsiteOutreachView() {
 
   useEffect(() => {
     loadRecent();
+    const extracted = new URLSearchParams(window.location.search).get("extractUrls");
+    if (extracted) setBulkUrls(extracted);
   }, [loadRecent, dataVersion]);
 
   const show = (r: WebsiteResult) => {

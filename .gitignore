@@ -40,3 +40,6 @@ Thumbs.db
 # Editor / local tooling
 .vscode/
 backend/package-lock.json
+
+# Playwright browser binaries (installed locally)
+backend/.playwright-browsers/

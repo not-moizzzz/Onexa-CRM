@@ -48,6 +48,7 @@ from api import jobs  # noqa: E402
 from api.crm_routes import router as crm_router  # noqa: E402
 from api.outreach_routes import router as outreach_router  # noqa: E402
 from api.workflow_routes import router as workflow_router  # noqa: E402
+from api.extractor_routes import router as extractor_router  # noqa: E402
 from api.schemas import DiscardRequest, QualifyRequest, SearchRequest, SendRequest  # noqa: E402
 from config import app_settings  # noqa: E402
 from database.crm_db import init_crm  # noqa: E402
@@ -64,6 +65,8 @@ async def lifespan(_app):
     init_search_runs()
     init_outreach()
     init_crm()
+    from extractor.database import init_extractor
+    init_extractor()
     accounts.ensure_env_account()
     auth.seed_admin()
     yield
@@ -78,6 +81,7 @@ app = FastAPI(
 
 app.include_router(outreach_router)
 app.include_router(workflow_router)
+app.include_router(extractor_router)
 app.include_router(crm_router)
 app.include_router(auth_router)
 app.include_router(admin_router)
@@ -526,6 +530,10 @@ def get_job(job_id: str):
     j = jobs.get_job(job_id)
     if not j:
         raise HTTPException(404, "Job not found (the backend may have restarted).")
+    if j.get("type") == "website_extractor":
+        # Extractor failures are summarized in the public error field; do not
+        # return the shared runner's traceback logs for this job type.
+        return {key: value for key, value in j.items() if key not in {"logs", "params", "result"}}
     return j
 
 

@@ -56,6 +56,8 @@ py -m venv .venv
 .\.venv\Scripts\Activate.ps1
 python -m pip install --upgrade pip
 pip install -r requirements.txt
+$env:PLAYWRIGHT_BROWSERS_PATH = "$PWD\.playwright-browsers"
+python -m playwright install chromium
 python run_api.py --reload
 ```
 
@@ -187,13 +189,40 @@ if you want both local and production origins to be allowed from that server.
 ```powershell
 cd backend
 .\.venv\Scripts\Activate.ps1
-python -m unittest -v tests.test_api
+python -m unittest -v tests.test_api tests.test_extractor
 ```
 
 The tests start the real API on a temporary database. Only Foursquare,
 Gemini, the prospect websites and the SMTP server are replaced with local
 fakes, so no email is sent and no API quota is used. To type-check the
 frontend, run `npm run typecheck` in `frontend`.
+
+## Business Website Extractor directory adapters
+
+The extractor returns HTTP 422 for an unregistered directory domain. The
+previous implementation accepted only the synthetic directory.cuibex.test
+search URL; that is the precise reason real directory URLs were rejected.
+The built-in demo adapter uses local HTML fixtures and never contacts a
+directory or claims its sample URLs are live findings.
+
+Only adapters registered in backend/extractor/adapters.py can be selected.
+The default allowlist is demo. EXTRACTOR_ENABLED_ADAPTERS can enable
+registered adapters by name. Limits are configured with
+EXTRACTOR_MAX_PAGES (default 5), EXTRACTOR_MAX_PROFILES (default 25), and
+EXTRACTOR_PAGE_TIMEOUT_MS (default 15000).
+
+A real adapter must define exact hostnames, page selectors, pagination, and
+profile website-link extraction in code; confirm its terms and obtain any
+required written authorization before setting its access_authorized flag
+and enabling its name. Adding a domain to an environment variable alone does
+not make it supported. Houzz is explicitly denied in URL validation and has
+no registered adapter. Directory requests and redirects are constrained to
+the adapter host, DNS results must be public, and external page navigation is
+never used for the extracted company URLs. Tests mock all live navigation.
+
+No authorized live directory adapter is currently registered, so the sample
+URL remains the only working source until a specific permitted source has been
+reviewed and its adapter implemented.
 
 ## Environment variables
 

@@ -15,3 +15,6 @@ pydantic>=2.7,<3
 cryptography>=42
 
 # Auth uses stdlib scrypt and HMAC JWTs; no additional auth package needed.
+
+# Permitted browser-based directory adapters
+playwright>=1.48,<2

@@ -18,6 +18,8 @@ import type {
   DraftResult,
   DraftStatus,
   EmailOptions,
+  ExtractorJob,
+  ExtractorHistoryItem,
   ExportScope,
   FindQualifyResult,
   GenerateResult,
@@ -331,6 +333,18 @@ export const api = {
 
   // --- Website-Based Smart Outreach / Manual Email Generator ---
   emailOptions: () => get<EmailOptions>("/api/email-options"),
+  startExtractor: (url: string) => post<ExtractorJob>("/api/business-website-extractor/jobs", { url }),
+  extractorJob: (id: string) => get<ExtractorJob>(`/api/business-website-extractor/jobs/${id}`),
+  extractorHistory: () => get<{ items: ExtractorHistoryItem[] }>("/api/business-website-extractor/history"),
+  markExtractorOutreach: (urls: string[]) => post<{ count: number }>("/api/business-website-extractor/handoff", { urls }),
+  async exportExtractorCsv(runId?: string): Promise<void> {
+    const suffix = runId ? `?run_id=${encodeURIComponent(runId)}` : "";
+    const res = await fetch(`${API_BASE_URL}/api/business-website-extractor/export.csv${suffix}`, { headers: authHeaders(), cache: "no-store" });
+    if (!res.ok) throw new ApiError(res.status, `CSV export failed (HTTP ${res.status}).`);
+    const blob = await res.blob(); const href = URL.createObjectURL(blob); const a = document.createElement("a");
+    a.href = href; a.download = "cuibex_extracted_company_urls.csv"; document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(href), 10_000);
+  },
   analyzeWebsite: (url: string, notes = "") => post<WebsiteResult>("/api/website-outreach/analyze", { url, notes }),
   analyzeWebsites: (urls: string[]) => post<WebsiteBatchResult>("/api/website-outreach/analyze-batch", { urls }),
   createWebsiteDraftsBatch: (body: { lead_ids: number[]; tone?: string; instructions?: string; sender_account_id?: number | null }) =>

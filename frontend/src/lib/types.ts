@@ -158,6 +158,37 @@ export interface Job<R = unknown> {
   finished_at: string | null;
 }
 
+export interface ExtractorResult {
+  company_url: string;
+  extraction_status: string;
+  outreach_status: string;
+  is_duplicate: number;
+}
+
+export interface ExtractorStats {
+  profiles_inspected: number;
+  eligible_urls_found: number;
+  duplicate_urls_skipped: number;
+  profiles_without_website: number;
+  failed_profiles: number;
+  results: ExtractorResult[];
+}
+
+export interface ExtractorJob {
+  id: string;
+  run_id: string;
+  status: JobStatus;
+  progress: { current: number; total: number; message: string };
+  error?: string | null;
+  stats: ExtractorStats;
+}
+
+export interface ExtractorHistoryItem {
+  company_url: string;
+  first_seen_at: string;
+  extraction_status: string;
+  outreach_status: string;
+}
 export interface SearchRequest {
   keyword: string;
   country: string;
