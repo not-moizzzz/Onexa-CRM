@@ -128,6 +128,36 @@ def analyze_website(url, notes="", ai_factory=None, session=None):
     return {"lead": lead, "analysis": analysis, "open_draft": _open_draft(lead["id"])}
 
 
+def analyze_websites(urls, ai_factory=None, session_factory=None):
+    """Analyze many submitted URLs independently; one bad site never aborts the batch."""
+    results, seen = [], set()
+    for raw in urls:
+        raw = str(raw or "").strip()
+        try:
+            normalized = website_analyzer.normalize_url(raw)
+            key = site_key(normalized)
+            if key in seen:
+                results.append({"url": normalized, "status": "duplicate", "error": "Duplicate website URL in this batch."})
+                continue
+            seen.add(key)
+            session = session_factory() if session_factory else None
+            try:
+                site = website_analyzer.fetch_site(normalized, session=session)
+            finally:
+                if session is not None:
+                    session.close()
+            analysis = website_relevance.assess(outreach._ai_client(ai_factory), site)
+            lead = _save_analysis(site, analysis)
+            result = {"lead": lead, "analysis": analysis, "open_draft": _open_draft(lead["id"])}
+            results.append({"url": normalized, "status": "ok", **result})
+        except website_analyzer.UrlError as exc:
+            results.append({"url": raw, "status": "error", "error": str(exc)})
+        except Exception as exc:  # independent websites should fail independently
+            results.append({"url": raw, "status": "error", "error": str(exc)[:300] or type(exc).__name__})
+    return {"results": results, "total": len(results),
+            "relevant": sum(1 for r in results if r.get("status") == "ok" and website_relevance.effective_decision(r["analysis"]) == "relevant")}
+
+
 def _save_analysis(site, a):
     decision = a["decision"]
     lead = find_lead_by_website(site.get("final_url")) or find_lead_by_website(site.get("url"))
@@ -270,6 +300,68 @@ def create_website_draft(lead_id, recipient_email, service_id=None, tone="", ins
         "context": ctx,
     })
     return {"draft": outreach.get_draft(draft["id"]), "existing": False}
+
+
+def create_verified_website_draft(lead_id, tone="", instructions="", sender_account_id=None, ai_factory=None):
+    """Bulk helper: use only a website-found address validated as VALID."""
+    lead = _lead(lead_id)
+    a = _analysis(lead)
+    if website_relevance.effective_decision(a) != "relevant":
+        raise OutreachError("The website is not currently marked relevant.")
+    raw_email = str(lead.get("email") or "").strip().lower()
+    if not raw_email or str(lead.get("email_status") or "").upper() not in ("VALID", "VERIFIED"):
+        raise OutreachError("No verified website email address is available.")
+    email = _check_email(raw_email)
+    return create_website_draft(lead_id, email, a.get("recommended_service_id"), tone,
+                                instructions, sender_account_id, ai_factory)
+
+
+def create_verified_website_drafts_batch(lead_ids, tone="", instructions="", sender_account_id=None):
+    """Create one standard reviewable draft per eligible lead; isolate errors per row."""
+    if len(lead_ids) > 50:
+        raise OutreachError("At most 50 websites can be drafted in one batch.")
+    tone = _check_tone(tone)
+    results, seen = [], set()
+    for lead_id in lead_ids:
+        try:
+            lid = int(lead_id)
+            if lid in seen:
+                results.append({"lead_id": lid, "status": "skipped", "reason": "Duplicate lead selection."})
+                continue
+            seen.add(lid)
+            lead = _lead(lid)
+            batch_analysis = _analysis(lead)
+            batch_email = str(lead.get("email") or "").strip().lower()
+            email_error = ""
+            if not batch_email or str(lead.get("email_status") or "").upper() not in ("VALID", "VERIFIED"):
+                email_error = "No verified website email address is available."
+            else:
+                try:
+                    _check_email(batch_email)
+                except OutreachError as exc:
+                    email_error = str(exc)
+            if website_relevance.effective_decision(batch_analysis) != "relevant":
+                results.append({"lead_id": lid, "status": "skipped", "reason": "Website is not marked relevant."})
+                continue
+            if email_error:
+                results.append({"lead_id": lid, "status": "skipped", "reason": email_error})
+                continue
+            existing = odb.active_draft_for_lead(lid)
+            if existing:
+                if existing.get("source") in ("ai", "template") and (existing.get("context") or {}).get("kind") == "website":
+                    results.append({"lead_id": lid, "status": "existing", "draft": outreach.get_draft(existing["id"])})
+                else:
+                    results.append({"lead_id": lid, "status": "skipped", "reason": "This lead already has an active draft from another workflow."})
+                continue
+            result = create_verified_website_draft(lid, tone, instructions, sender_account_id)
+            results.append({"lead_id": lid, "status": "existing" if result["existing"] else "created",
+                            "draft": result["draft"]})
+        except Exception as exc:  # continue to other selected websites
+            results.append({"lead_id": lead_id, "status": "skipped", "reason": str(exc)[:400]})
+    return {"results": results,
+            "created": sum(r["status"] == "created" for r in results),
+            "existing": sum(r["status"] == "existing" for r in results),
+            "skipped": sum(r["status"] == "skipped" for r in results)}
 
 
 def recent_website(limit=50):

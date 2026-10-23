@@ -40,6 +40,10 @@ class AnalyzeIn(BaseModel):
     notes: str = Field("", max_length=2000)
 
 
+class AnalyzeManyIn(BaseModel):
+    urls: list[str] = Field(..., min_length=1, max_length=50)
+
+
 class OverrideIn(BaseModel):
     decision: Optional[Literal["relevant", "not_relevant"]] = None  # None = remove the override
     note: str = Field("", max_length=500)
@@ -53,30 +57,32 @@ class WebsiteDraftIn(BaseModel):
     sender_account_id: Optional[int] = None
 
 
+class BulkWebsiteDraftIn(BaseModel):
+    lead_ids: list[int] = Field(..., min_length=1, max_length=50)
+    tone: str = ""
+    instructions: str = Field("", max_length=1000)
+    sender_account_id: Optional[int] = None
+
+
 @router.post("/api/website-outreach/analyze")
 def website_analyze(req: AnalyzeIn):
     return _call(wf.analyze_website, req.url, req.notes)
 
 
+@router.post("/api/website-outreach/analyze-batch")
+def website_analyze_batch(req: AnalyzeManyIn):
+    return wf.analyze_websites(req.urls)
+
+
+@router.post("/api/website-outreach/drafts-batch")
+def website_drafts_batch(req: BulkWebsiteDraftIn):
+    return _call(wf.create_verified_website_drafts_batch,
+                 req.lead_ids, req.tone, req.instructions, req.sender_account_id)
+
+
 @router.get("/api/website-outreach/recent")
 def website_recent():
     return {"items": wf.recent_website()}
-
-
-@router.get("/api/website-outreach/{lead_id}")
-def website_get(lead_id: int):
-    return _call(wf.get_website_lead, lead_id)
-
-
-@router.post("/api/website-outreach/{lead_id}/override")
-def website_override(lead_id: int, req: OverrideIn):
-    return _call(wf.override_decision, lead_id, req.decision, req.note)
-
-
-@router.post("/api/website-outreach/{lead_id}/draft")
-def website_draft(lead_id: int, req: WebsiteDraftIn):
-    return _call(wf.create_website_draft, lead_id, req.recipient_email, req.service_id, req.tone,
-                 req.instructions, req.sender_account_id)
 
 
 # ------------------------------------------------------------
@@ -104,3 +110,20 @@ def manual_draft(req: ManualDraftIn):
 @router.get("/api/manual-email/recent")
 def manual_recent():
     return {"drafts": wf.recent_manual()}
+
+
+# Keep static/special website routes before the lead_id catch-all.
+@router.get("/api/website-outreach/{lead_id}")
+def website_get(lead_id: int):
+    return _call(wf.get_website_lead, lead_id)
+
+
+@router.post("/api/website-outreach/{lead_id}/override")
+def website_override(lead_id: int, req: OverrideIn):
+    return _call(wf.override_decision, lead_id, req.decision, req.note)
+
+
+@router.post("/api/website-outreach/{lead_id}/draft")
+def website_draft(lead_id: int, req: WebsiteDraftIn):
+    return _call(wf.create_website_draft, lead_id, req.recipient_email, req.service_id, req.tone,
+                 req.instructions, req.sender_account_id)

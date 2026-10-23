@@ -338,7 +338,7 @@ def _validate(data, existing=None):
         elif not existing:
             raise AccountError("Enter the password (or App Password) for this account.")
     elif any(k in data and data[k] not in (None, "") for k in
-             ("smtp_host", "smtp_port", "username", "password", "from_email")):
+             ("smtp_host", "smtp_port", "username", "password", "from_email", "from_name", "sender_title")):
         raise AccountError("The .env account's connection settings come from .env. "
                            "Edit .env, or add a new account here instead.")
 

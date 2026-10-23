@@ -39,6 +39,8 @@ import type {
   Stats,
   WebsiteRecent,
   WebsiteResult,
+  WebsiteBatchResult,
+  WebsiteDraftBatchResult,
 } from "./types";
 
 export const API_BASE_URL = (
@@ -330,6 +332,9 @@ export const api = {
   // --- Website-Based Smart Outreach / Manual Email Generator ---
   emailOptions: () => get<EmailOptions>("/api/email-options"),
   analyzeWebsite: (url: string, notes = "") => post<WebsiteResult>("/api/website-outreach/analyze", { url, notes }),
+  analyzeWebsites: (urls: string[]) => post<WebsiteBatchResult>("/api/website-outreach/analyze-batch", { urls }),
+  createWebsiteDraftsBatch: (body: { lead_ids: number[]; tone?: string; instructions?: string; sender_account_id?: number | null }) =>
+    post<WebsiteDraftBatchResult>("/api/website-outreach/drafts-batch", body),
   websiteLead: (leadId: number) => get<WebsiteResult>(`/api/website-outreach/${leadId}`),
   websiteRecent: () => get<{ items: WebsiteRecent[] }>("/api/website-outreach/recent"),
   overrideWebsite: (leadId: number, decision: "relevant" | "not_relevant" | null, note = "") =>

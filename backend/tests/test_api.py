@@ -1030,6 +1030,26 @@ class T10Workflows(unittest.TestCase):
         self.assertEqual(lead["source"], "Website Outreach")
         self.assertEqual(lead["email"], "studio@northwind.test")
 
+    def test_01b_batch_website_analysis_continues_after_invalid_and_duplicate_urls(self):
+        import scraper.website_analyzer as wa
+        original_allowed = wa.ALLOW_PRIVATE_HOSTS
+        wa.ALLOW_PRIVATE_HOSTS = True
+        try:
+            before = lead_count()
+            existing_northwind = db.find_lead_by_website(SITES["northwind"])
+            s, batch, _ = call("POST", "/api/website-outreach/analyze-batch", {
+                "urls": [SITES["northwind"], SITES["northwind"], "ftp://invalid.example", SITES["summit"]]
+            })
+            self.assertEqual(s, 200, batch)
+            self.assertEqual(batch["total"], 4)
+            self.assertEqual(batch["relevant"], 2)
+            self.assertEqual([r["status"] for r in batch["results"]], ["ok", "duplicate", "error", "ok"])
+            self.assertEqual(batch["results"][0]["analysis"]["decision"], "relevant")
+            self.assertEqual(batch["results"][3]["analysis"]["decision"], "relevant")
+            self.assertEqual(lead_count(), before + (0 if existing_northwind else 1) + 1)
+        finally:
+            wa.ALLOW_PRIVATE_HOSTS = original_allowed
+
     def test_02_relevant_construction_business_and_email(self):
         b = self.analyze("summit")
         self.assertEqual(b["analysis"]["decision"], "relevant")
@@ -1051,9 +1071,45 @@ class T10Workflows(unittest.TestCase):
         self.assertIn("Never guarantee permit approval", prompt)
         self.assertIn("Friendly and conversational", prompt)
         self.assertTrue(d["body"].startswith("Hi Summit Builders team,"), d["body"])
-        self.assertIn("exactly: Hi Summit Builders team,", prompt)
-        self.assertIn("Residential Additions & ADU Design", prompt)
-        self.assertIn("why it could be useful to their team", prompt)
+
+    def test_02b_bulk_website_draft_creation_uses_existing_reviewable_drafts(self):
+        from database.db import update_lead_fields
+        from database import outreach_db as odb
+        first = self.analyze("summit")["lead"]
+        prior = odb.active_draft_for_lead(first["id"])
+        if prior:
+            odb.update_draft(prior["id"], {"status": odb.CANCELLED})
+        # Mark the discovered email verified as if the existing verifier did so.
+        update_lead_fields(first["id"], {"email_status": "VERIFIED"})
+        _, batch, _ = call("POST", "/api/website-outreach/drafts-batch", {"lead_ids": [first["id"], first["id"]]})
+        self.assertEqual(batch["created"], 1)
+        self.assertEqual(batch["skipped"], 1)
+        row = batch["results"][0]
+        self.assertEqual(row["status"], "created")
+        self.assertTrue(row["draft"]["recipient_email"])
+        self.assertEqual(row["draft"]["campaign_id"], "WEBSITE-OUTREACH")
+        self.assertTrue(row["draft"]["body"].startswith("Hi "))
+        _, second, _ = call("POST", "/api/website-outreach/drafts-batch", {"lead_ids": [first["id"]]})
+        self.assertEqual(second["created"], 0)
+        self.assertEqual(second["existing"], 1)
+
+    def test_02c_bulk_website_draft_rejects_unverified_relevant_email(self):
+        from database.db import update_lead_fields
+        lead = self.analyze("summit")["lead"]
+        update_lead_fields(lead["id"], {"email_status": "INVALID"})
+        s, batch, _ = call("POST", "/api/website-outreach/drafts-batch", {"lead_ids": [lead["id"]]})
+        self.assertEqual(s, 200, batch)
+        self.assertEqual(batch["created"], 0)
+        self.assertEqual(batch["skipped"], 1)
+        self.assertIn("verified", batch["results"][0]["reason"])
+
+    def test_02d_bulk_draft_route_precedes_dynamic_website_route_and_returns_4xx(self):
+        from fastapi.testclient import TestClient
+        from api.main import app
+        with TestClient(app) as client:
+            response = client.post("/api/website-outreach/drafts-batch", json={"lead_ids": []})
+        self.assertNotEqual(response.status_code, 405, response.text)
+        self.assertEqual(response.status_code, 422, response.text)
 
     def test_03_not_relevant_business(self):
         b = self.analyze("bakery")

@@ -595,6 +595,28 @@ export interface WebsiteResult {
   open_draft: { id: number; status: DraftStatus } | null;
 }
 
+export interface WebsiteBatchRow {
+  url: string;
+  status: "ok" | "error" | "duplicate";
+  error?: string;
+  lead?: Lead;
+  analysis?: WebsiteAnalysis;
+  open_draft?: { id: number; status: DraftStatus } | null;
+}
+
+export interface WebsiteBatchResult {
+  results: WebsiteBatchRow[];
+  total: number;
+  relevant: number;
+}
+
+export interface WebsiteDraftBatchResult {
+  results: { lead_id: number; status: "created" | "existing" | "skipped"; draft?: Draft; reason?: string }[];
+  created: number;
+  existing: number;
+  skipped: number;
+}
+
 export interface WebsiteRecent {
   lead_id: number;
   business_name: string;
