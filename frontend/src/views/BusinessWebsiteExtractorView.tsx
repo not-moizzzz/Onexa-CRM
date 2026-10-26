@@ -45,7 +45,7 @@ export default function BusinessWebsiteExtractorView() {
   const progress = job?.progress;
 
   return <div className="space-y-6">
-    <PageHeader title="Business Website Extractor" description="Collect public company website links from permitted business directories, then review them in Website Outreach." />
+    <PageHeader title="Directory leads" description="Collect public company website links from permitted business directories, then review them in Website Outreach." />
     <Alert tone="warning" title="Only the built-in directory demo is enabled">At the moment, the extractor runs against local sample pages and accepts {DEMO_DIRECTORY_URL}. Other directory URLs are rejected because no permitted live-directory adapter is enabled yet. Houzz is disabled until access is authorized.</Alert>
     {error && <Alert tone="error" title="Could not complete the request">{error}</Alert>}
     <Card title="Start an extraction" description="Run the built-in directory sample. Live directories need an enabled, permitted adapter.">

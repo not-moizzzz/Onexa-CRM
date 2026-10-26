@@ -222,7 +222,7 @@ export default function LeadGenView() {
   return (
     <>
       <PageHeader
-        title="Find & Qualify Leads"
+        title="Google leads"
         description="Search for businesses, collect contact details, verify emails and qualify every lead in one run."
       />
       <Stepper steps={WORKFLOW_STEPS} current={1} className="mb-6" />

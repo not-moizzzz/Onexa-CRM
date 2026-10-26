@@ -16,8 +16,8 @@ import { NotificationBell, NotificationsProvider, displayName } from "./notifica
 
 const NAV: { href: string; label: string; icon: string; section?: string }[] = [
   { href: "/", label: "Dashboard", icon: "▦" },
-  { href: "/leads", label: "Find Businesses & Leads", icon: "⌕" },
-  { href: "/business-website-extractor", label: "Business Website Extractor", icon: "↗" },
+  { href: "/leads", label: "Google leads", icon: "⌕" },
+  { href: "/business-website-extractor", label: "Directory leads", icon: "↗" },
   { href: "/website-outreach", label: "Website Outreach", icon: "🌐" },
   { href: "/manual-email", label: "Manual Email", icon: "✎" },
   { href: "/history", label: "Campaign History", icon: "⟲" },
