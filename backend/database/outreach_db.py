@@ -370,6 +370,37 @@ def update_draft(draft_id, fields, only_if_status=None):
     return _exec(sql, params).rowcount > 0
 
 
+def cancel_draft(draft_id):
+    """Atomically cancel an unsent draft and its pending campaign queue job."""
+    now = now_iso()
+    init_outreach()
+    with con() as c:
+        c.row_factory = sqlite3.Row
+        c.execute("BEGIN IMMEDIATE")
+        row = c.execute("SELECT status FROM email_drafts WHERE id=?", (int(draft_id),)).fetchone()
+        if not row:
+            c.rollback()
+            raise LookupError(f"Draft {draft_id} not found.")
+        if row["status"] in (SENT, SENDING):
+            c.rollback()
+            raise ValueError(f"A {row['status'].lower()} draft can't be cancelled.")
+        changed = c.execute(
+            "UPDATE email_drafts SET status=?,error='Cancelled by user.',updated_at=? "
+            "WHERE id=? AND status IN (?,?,?,?,?)",
+            (CANCELLED, now, int(draft_id), DRAFT, AWAITING_REVIEW, APPROVED, FAILED, CANCELLED),
+        ).rowcount
+        if not changed:
+            c.rollback()
+            raise ValueError("Draft changed while it was being cancelled. Refresh and try again.")
+        c.execute(
+            "UPDATE campaign_queue_jobs SET status='CANCELLED',error='Draft cancelled by user.', "
+            "updated_at=?,claim_token=NULL,claimed_at=NULL WHERE draft_id=? AND status IN ('PENDING','RETRYING')",
+            (now, int(draft_id)),
+        )
+        c.commit()
+    return get_draft(draft_id)
+
+
 def draft_counts():
     out = {s: 0 for s in ALL_STATES}
     for r in _rows("SELECT status, COUNT(*) AS n FROM email_drafts GROUP BY status"):

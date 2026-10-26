@@ -248,8 +248,8 @@ export function DraftEditor({
           <div className="flex w-full flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap gap-2">
               {editable && (
-                <Button variant="ghost" onClick={() => run("cancel", () => api.cancelDraft(draft.id), "Email cancelled; it will not be sent.")} loading={busy === "cancel"}>
-                  Don’t send this email
+                <Button variant="ghost" onClick={() => { if (window.confirm(`Discard the email to ${draft.recipient_email}? It will not be sent. You can reopen it later.`)) void run("cancel", () => api.cancelDraft(draft.id), "Email discarded and removed from the pending queue."); }} loading={busy === "cancel"} disabled={!!busy}>
+                  Discard email
                 </Button>
               )}
               {(draft.status === "FAILED" || draft.status === "CANCELLED") && (

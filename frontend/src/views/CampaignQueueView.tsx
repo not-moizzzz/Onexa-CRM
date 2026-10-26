@@ -1,9 +1,9 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Alert, Badge, Button, Card, Metric, PageHeader, ProgressBar, Spinner } from "@/components/ui";
-import { DraftEditor } from "@/components/drafts";
+import { DraftEditor, SendConfirmModal, SendResultCard, useDraftSender } from "@/components/drafts";
 import { api, ApiError } from "@/lib/api";
 import { formatDate } from "@/lib/format";
 import type { CampaignQueueItem, CampaignQueueResponse, Draft, Proposal, RecipientType, SenderAccount } from "@/lib/types";
@@ -20,9 +20,14 @@ export default function CampaignQueueView() {
   const [loading, setLoading] = useState(true);
   const [campaignDrafts, setCampaignDrafts] = useState<Draft[]>([]);
   const [editorId, setEditorId] = useState<number | null>(null);
+  const [confirmDrafts, setConfirmDrafts] = useState<Draft[] | null>(null);
+  const [detailsLoading, setDetailsLoading] = useState(false);
+  const [draftBusy, setDraftBusy] = useState<number | null>(null);
+  const [notice, setNotice] = useState("");
   const [accounts, setAccounts] = useState<SenderAccount[]>([]);
   const [proposals, setProposals] = useState<Proposal[]>([]);
   const [recipientTypes, setRecipientTypes] = useState<RecipientType[]>([]);
+  const detailsRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     Promise.all([api.accounts(), api.proposals(), api.recipientTypes()])
@@ -54,9 +59,12 @@ export default function CampaignQueueView() {
     }
   }, [selected?.id]);
 
+  const sender = useDraftSender(() => { void load(); });
+
   const selectCampaign = async (campaign: CampaignQueueItem) => {
     setSelected(campaign);
     setCampaignDrafts([]);
+    setDetailsLoading(true);
     try {
       const [detail, draftResult] = await Promise.all([
         api.campaignQueueDetail(campaign.id),
@@ -64,8 +72,11 @@ export default function CampaignQueueView() {
       ]);
       setSelected(detail);
       setCampaignDrafts(draftResult.drafts);
+      window.requestAnimationFrame(() => detailsRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }));
     } catch (e) {
       setError(message(e));
+    } finally {
+      setDetailsLoading(false);
     }
   };
 
@@ -75,12 +86,30 @@ export default function CampaignQueueView() {
     if (!ids.length) return;
     setBusy(selected.id);
     try {
-      await api.approveMany(ids);
+      const result = await api.approveMany(ids);
+      setNotice(result.failed.length
+        ? `${result.approved.length} marked ready. ${result.failed.length} need attention: ${result.failed.map((f) => f.reason).join(" · ")}`
+        : `${result.approved.length} email${result.approved.length === 1 ? "" : "s"} marked ready to send.`);
       await load();
     } catch (e) {
       setError(message(e));
     } finally {
       setBusy("");
+    }
+  };
+
+  const discardDraft = async (draft: Draft) => {
+    if (!window.confirm(`Discard the email to ${draft.recipient_email}? It will not be sent. You can reopen it later.`)) return;
+    setDraftBusy(draft.id);
+    setError("");
+    try {
+      await api.cancelDraft(draft.id);
+      setNotice(`Email to ${draft.recipient_email} was discarded and removed from the pending queue.`);
+      await load();
+    } catch (e) {
+      setError(message(e));
+    } finally {
+      setDraftBusy(null);
     }
   };
 
@@ -123,6 +152,8 @@ export default function CampaignQueueView() {
       />
 
       {error && <div className="mb-5"><Alert tone="error" title="Could not update campaign queue">{error}</Alert></div>}
+      {notice && <div className="mb-5"><Alert tone="success" onClose={() => setNotice("")}>{notice}</Alert></div>}
+      {sender.error && <div className="mb-5"><Alert tone="error" title="Could not queue this email">{sender.error}</Alert></div>}
       <div className="mb-6 grid grid-cols-2 gap-3 md:grid-cols-4 xl:grid-cols-7">
         <Card><Metric label="Campaigns" value={totals?.campaigns ?? "—"} hint={`${totals?.active ?? 0} active or paused`} /></Card>
         <Card><Metric label="Queued jobs" value={totals?.queued ?? "—"} hint={`${totals?.processing ?? 0} processing`} /></Card>
@@ -152,21 +183,24 @@ export default function CampaignQueueView() {
                   {c.status === "PAUSED" && <Button className="px-2.5 py-1.5 text-xs" disabled={busy === c.id} onClick={() => void action(c.id, "resume")}>Resume</Button>}
                   {["QUEUED", "RUNNING"].includes(c.status) && <Button className="px-2.5 py-1.5 text-xs" variant="secondary" disabled={busy === c.id} onClick={() => void action(c.id, "pause")}>Pause</Button>}
                   {active(c.status) && <Button className="px-2.5 py-1.5 text-xs" variant="danger" disabled={busy === c.id} onClick={() => void action(c.id, "cancel")}>Cancel</Button>}
-                  <Button className="px-2.5 py-1.5 text-xs" variant="ghost" onClick={() => setSelected(c)}>Details</Button>
+                  <Button className="px-2.5 py-1.5 text-xs" variant="ghost" onClick={() => void selectCampaign(c)}>Details</Button>
                 </div></td>
               </tr>)}
             </tbody>
           </table></div>}
       </Card>
 
-      {selected && <Card className="mt-6" title={selected.name || selected.id} description={`Created ${formatDate(selected.created_at)} · Started ${formatDate(selected.started_at)} · Completed ${formatDate(selected.completed_at)}`} actions={<div className="flex gap-2">{campaignDrafts.some((d) => d.status === "AWAITING_REVIEW" || d.status === "DRAFT") && <Button variant="success" disabled={busy === selected.id} onClick={() => void approveCampaignDrafts()}>Mark all safe emails ready</Button>}<Button variant="ghost" onClick={() => { setSelected(null); setCampaignDrafts([]); }}>Close</Button></div>}>
+      {selected && <div ref={detailsRef} id="campaign-queue-details" className="scroll-mt-6"><Card className="mt-6" title={selected.name || selected.id} description={`Created ${formatDate(selected.created_at)} · Started ${formatDate(selected.started_at)} · Completed ${formatDate(selected.completed_at)}`} actions={<div className="flex gap-2">{campaignDrafts.some((d) => d.status === "AWAITING_REVIEW" || d.status === "DRAFT") && <Button variant="success" disabled={busy === selected.id} loading={busy === selected.id} onClick={() => void approveCampaignDrafts()}>Mark all safe emails ready</Button>}<Button variant="ghost" onClick={() => { setSelected(null); setCampaignDrafts([]); }}>Close</Button></div>}>
         <div className="mb-5 grid grid-cols-2 gap-3 md:grid-cols-5">
           <Metric label="Recipients" value={selected.jobs_total} /><Metric label="Accepted" value={selected.accepted} /><Metric label="Delivered confirmed" value={selected.delivered} /><Metric label="Bounced" value={selected.bounced} /><Metric label="Failed" value={selected.failed} />
         </div>
-        {campaignDrafts.length > 0 && <div className="mt-6"><h3 className="mb-2 font-semibold">Campaign emails ({campaignDrafts.length})</h3><div className="-mx-5 overflow-x-auto"><table className="min-w-[680px] w-full text-sm"><thead><tr className="border-b border-slate-100 text-left text-xs uppercase tracking-wide text-slate-500"><th className="px-5 py-2">Recipient</th><th className="px-3 py-2">Subject</th><th className="px-3 py-2">Status</th><th className="px-5 py-2">Action</th></tr></thead><tbody className="divide-y divide-slate-100">{campaignDrafts.map((d) => <tr key={d.id}><td className="px-5 py-2.5"><p>{d.business_name || d.recipient_name}</p><p className="text-xs text-slate-500">{d.recipient_email}</p></td><td className="max-w-xs truncate px-3 py-2.5">{d.subject}</td><td className="px-3 py-2.5"><Badge value={d.status} /></td><td className="px-5 py-2.5"><Button className="px-2.5 py-1 text-xs" variant="secondary" onClick={() => setEditorId(d.id)}>Preview / edit</Button></td></tr>)}</tbody></table></div></div>}
-        {selected.jobs?.length ? <div className="mt-6 -mx-5 overflow-x-auto"><h3 className="mb-2 px-5 font-semibold">Queue history</h3><table className="min-w-[720px] w-full text-sm"><thead><tr className="border-b border-slate-100 text-left text-xs uppercase tracking-wide text-slate-500"><th className="px-5 py-2">Recipient</th><th className="px-3 py-2">Status</th><th className="px-3 py-2">Attempts</th><th className="px-3 py-2">Updated</th><th className="px-5 py-2">Details</th></tr></thead><tbody className="divide-y divide-slate-100">{selected.jobs.map((j) => <tr key={j.id}><td className="px-5 py-2.5"><p className="break-all font-medium">{j.recipient_name || j.business_name || j.recipient_email}</p><p className="break-all text-xs text-slate-500">{j.recipient_email}</p></td><td className="px-3 py-2.5"><Badge value={j.status} /></td><td className="px-3 py-2.5">{j.attempts}</td><td className="px-3 py-2.5">{formatDate(j.updated_at)}</td><td className="max-w-sm break-words px-5 py-2.5 text-xs text-rose-700">{j.error || (j.accepted_at ? `Accepted ${formatDate(j.accepted_at)}` : "—")}</td></tr>)}</tbody></table></div> : campaignDrafts.length === 0 && <p className="mt-5 text-sm text-slate-500">{selected.generation_error || selected.generation_message || "No emails are available for this campaign yet."}</p>}
-      </Card>}
-      <DraftEditor draftId={editorId} onClose={() => setEditorId(null)} onChanged={() => void load()} onSendNow={() => {}} showSendNow={false} accounts={accounts} proposals={proposals} recipientTypes={recipientTypes} />
+        {detailsLoading ? <div className="mt-5 flex items-center gap-2 text-sm text-slate-500"><Spinner className="h-4 w-4" /> Loading campaign emails…</div> : campaignDrafts.length > 0 && <div className="mt-6"><h3 className="mb-2 font-semibold">Campaign emails ({campaignDrafts.length})</h3><div className="-mx-5 overflow-x-auto"><table className="min-w-[760px] w-full text-sm"><thead><tr className="border-b border-slate-100 text-left text-xs uppercase tracking-wide text-slate-500"><th className="px-5 py-2">Recipient</th><th className="px-3 py-2">Subject</th><th className="px-3 py-2">Status</th><th className="px-5 py-2">Actions</th></tr></thead><tbody className="divide-y divide-slate-100">{campaignDrafts.map((d) => <tr key={d.id}><td className="px-5 py-2.5"><p>{d.business_name || d.recipient_name}</p><p className="text-xs text-slate-500">{d.recipient_email}</p></td><td className="max-w-xs truncate px-3 py-2.5">{d.subject}</td><td className="px-3 py-2.5"><Badge value={d.status} /></td><td className="px-5 py-2.5"><div className="flex flex-wrap gap-2"><Button className="px-2.5 py-1 text-xs" variant="secondary" onClick={() => setEditorId(d.id)}>Review / edit</Button>{["DRAFT", "AWAITING_REVIEW", "APPROVED"].includes(d.status) && <Button className="px-2.5 py-1 text-xs" variant="danger" loading={draftBusy === d.id} disabled={draftBusy != null || busy === selected.id} onClick={() => void discardDraft(d)}>Discard email</Button>}</div></td></tr>)}</tbody></table></div></div>}
+        {selected.jobs?.length ? <div className="mt-6 -mx-5 overflow-x-auto"><h3 className="mb-2 px-5 font-semibold">Queue history</h3><table className="min-w-[720px] w-full text-sm"><thead><tr className="border-b border-slate-100 text-left text-xs uppercase tracking-wide text-slate-500"><th className="px-5 py-2">Recipient</th><th className="px-3 py-2">Status</th><th className="px-3 py-2">Attempts</th><th className="px-3 py-2">Updated</th><th className="px-5 py-2">Details</th></tr></thead><tbody className="divide-y divide-slate-100">{selected.jobs.map((j) => <tr key={j.id}><td className="px-5 py-2.5"><p className="break-all font-medium">{j.recipient_name || j.business_name || j.recipient_email}</p><p className="break-all text-xs text-slate-500">{j.recipient_email}</p></td><td className="px-3 py-2.5"><Badge value={j.status} /></td><td className="px-3 py-2.5">{j.attempts}</td><td className="px-3 py-2.5">{formatDate(j.updated_at)}</td><td className="max-w-sm break-words px-5 py-2.5 text-xs text-rose-700">{j.error || (j.accepted_at ? `Accepted ${formatDate(j.accepted_at)}` : "—")}</td></tr>)}</tbody></table></div> : !detailsLoading && campaignDrafts.length === 0 && <p className="mt-5 text-sm text-slate-500">{selected.generation_error || selected.generation_message || "No emails are available for this campaign yet."}</p>}
+      </Card></div>}
+      <DraftEditor draftId={editorId} onClose={() => setEditorId(null)} onChanged={() => void load()} onSendNow={(draft) => { setEditorId(null); setConfirmDrafts([draft]); }} accounts={accounts} proposals={proposals} recipientTypes={recipientTypes} />
+      <SendConfirmModal drafts={confirmDrafts} accounts={accounts} dryRun={sender.dryRun} onCancel={() => setConfirmDrafts(null)} onRemove={(id) => setConfirmDrafts((items) => (items || []).filter((item) => item.id !== id))} onConfirm={(ids) => { setConfirmDrafts(null); sender.start(ids); }} />
+      {sender.job.job && <div className="mt-6"><Card title="Email queue request" description={sender.job.job.status === "running" || sender.job.job.status === "queued" ? "Adding the selected email to the campaign queue…" : `Queue request ${sender.job.job.status}.`}><div className="flex items-center gap-3"><Badge value={sender.job.job.status} />{(sender.job.job.status === "running" || sender.job.job.status === "queued") && <Spinner className="h-4 w-4" />}</div></Card></div>}
+      {sender.result && <div className="mt-6"><SendResultCard result={sender.result} /></div>}
     </>
   );
 }

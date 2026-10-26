@@ -619,10 +619,10 @@ def approve_many(draft_ids):
 
 
 def cancel(draft_id):
-    d = _get(draft_id)
-    if d["status"] in (odb.SENT, odb.SENDING):
-        raise OutreachError(f"A {d['status'].lower()} draft can't be cancelled.")
-    odb.update_draft(draft_id, {"status": odb.CANCELLED}, only_if_status=(odb.DRAFT, odb.AWAITING_REVIEW, odb.APPROVED, odb.FAILED))
+    try:
+        odb.cancel_draft(draft_id)
+    except ValueError as e:
+        raise OutreachError(str(e)) from e
     return get_draft(draft_id)
 
 

@@ -155,8 +155,9 @@ class CampaignQueueTests(unittest.TestCase):
     def test_pause_during_generation_releases_worker_for_another_campaign(self):
         a = odb.create_campaign_execution("A", {"lead_ids": [1, 2]})
         b = odb.create_campaign_execution("B", {"lead_ids": [3]})
-        claim_a = odb.claim_campaign_execution()
-        claim_b = odb.claim_campaign_execution()
+        claims = [odb.claim_campaign_execution(), odb.claim_campaign_execution()]
+        claim_a = next(claim for claim in claims if claim["campaign_id"] == a["id"])
+        claim_b = next(claim for claim in claims if claim["campaign_id"] == b["id"])
         entered = threading.Event()
         continue_a = threading.Event()
 
@@ -190,6 +191,32 @@ class CampaignQueueTests(unittest.TestCase):
         detail = odb.campaign_queue_detail(self.campaign["id"])
         self.assertEqual(detail["dry_run"], 1)
         self.assertEqual(detail["status"], "COMPLETED")
+
+    def test_discarding_draft_cancels_its_queue_job_and_worker_skips_it(self):
+        draft = self.add_draft()
+        odb.queue_campaign(self.campaign["id"], dry_run=True)
+        job = odb.claim_queue_job()
+        self.assertIsNotNone(job)
+
+        import outreach
+        cancelled = outreach.cancel(draft["id"])
+        self.assertEqual(cancelled["status"], odb.CANCELLED)
+        with patch.object(campaign_queue.outreach, "send_drafts") as send:
+            campaign_queue._process(job)
+        send.assert_not_called()
+        detail = odb.campaign_queue_detail(self.campaign["id"])
+        self.assertEqual(detail["jobs"][0]["status"], "CANCELLED")
+
+    def test_discarding_unclaimed_approved_draft_removes_it_from_pending_queue(self):
+        draft = self.add_draft()
+        odb.queue_campaign(self.campaign["id"], dry_run=False)
+
+        import outreach
+        outreach.cancel(draft["id"])
+
+        self.assertIsNone(odb.claim_queue_job())
+        detail = odb.campaign_queue_detail(self.campaign["id"])
+        self.assertEqual(detail["jobs"][0]["status"], "CANCELLED")
 
     def test_temporary_refusal_is_scheduled_for_retry(self):
         draft = self.add_draft()

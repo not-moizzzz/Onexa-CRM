@@ -145,7 +145,9 @@ def _process(job):
                              "Campaign cancelled." if campaign.get("cancelled") else "Campaign paused.")
         return
     if draft.get("status") != odb.APPROVED:
-        odb.finish_queue_job(job_id, token, "FAILED", f"Draft is {draft.get('status')}, not APPROVED.")
+        cancelled = draft.get("status") == odb.CANCELLED
+        odb.finish_queue_job(job_id, token, "CANCELLED" if cancelled else "FAILED",
+                             "Draft cancelled by user." if cancelled else f"Draft is {draft.get('status')}, not APPROVED.")
         return
 
     dry = bool(job["dry_run"])
@@ -177,6 +179,16 @@ def _process(job):
         if campaign.get("paused"):
             odb.finish_queue_job(job_id, token, "RETRYING", "Campaign paused.", retry_after=60)
             return
+        # A user may discard the draft while this worker waits for a shared
+        # rate slot. Recheck immediately before handing it to the sender.
+        draft = odb.get_draft(draft_id)
+        if not draft or draft.get("status") != odb.APPROVED:
+            cancelled = not draft or draft.get("status") == odb.CANCELLED
+            odb.finish_queue_job(
+                job_id, token, "CANCELLED" if cancelled else "FAILED",
+                "Draft cancelled by user." if cancelled else f"Draft is {draft.get('status')}, not APPROVED.",
+            )
+            return
 
         result = outreach.send_drafts([draft_id], dry)
         row = next((r for r in result.get("results", []) if r.get("draft_id") == draft_id), None)
@@ -192,6 +204,11 @@ def _process(job):
                 "Send attempt did not complete.",
             )
             reason = str(reason or "Send failed.")
+            latest_draft = odb.get_draft(draft_id)
+            if ("draft is cancelled" in reason.lower()
+                    or (latest_draft and latest_draft.get("status") == odb.CANCELLED)):
+                odb.finish_queue_job(job_id, token, "CANCELLED", reason)
+                return
             if "limit reached" in reason.lower() or "paused until" in reason.lower():
                 # The provider/account/global cap is temporary; retain the job and
                 # try again the next day after quota reset/cooldown.
