@@ -48,7 +48,7 @@ from config.settings import settings
 from database import outreach_db as odb
 from database.db import campaign_exists, get_by_ids, log_email, update_lead_fields
 from mailer import accounts
-from mailer.smtp_sender import SMTPMailer, is_permanent_recipient_error
+from mailer.smtp_sender import SMTPMailer, is_permanent_recipient_error, is_safe_temporary_rejection
 from mailer.templates import load_template
 from proposal_engine import load_proposals
 from utils.helpers import campaign_id, now_iso
@@ -206,7 +206,7 @@ def _ai_notes(lead):
 
 def generate_drafts(lead_ids, sender_account_id=None, recipient_type=None,
                     progress: Callable = _noop, log: Callable = _noop, ai_factory=None,
-                    proposal_id=None, campaign_name="", tone=""):
+                    proposal_id=None, campaign_name="", tone="", campaign_id=None):
     """
     Create one draft per lead in a new campaign.
 
@@ -223,7 +223,9 @@ def generate_drafts(lead_ids, sender_account_id=None, recipient_type=None,
         forced_proposal = _proposals_by_id().get(str(proposal_id))
         if not forced_proposal:
             raise OutreachError("Unknown proposal.")
-    campaign = None
+    campaign = odb.get_campaign(campaign_id) if campaign_id else None
+    if campaign_id and not campaign:
+        raise OutreachError("Campaign no longer exists.")
 
     leads = get_by_ids([int(i) for i in lead_ids])
     found = {l["id"] for l in leads}
@@ -260,55 +262,63 @@ def generate_drafts(lead_ids, sender_account_id=None, recipient_type=None,
             log(f"Skipped {name}: {reason}")
             continue
 
-        if forced_type:
-            rtype, rsource, evidence = forced_type, "user", "Chosen by you when generating drafts"
-            update_lead_fields(lead["id"], {"recipient_type": rtype, "recipient_type_source": "user",
-                                            "recipient_type_evidence": evidence})
-        elif recipient_strategy.normalize_type(lead.get("recipient_type")):
-            rtype = lead["recipient_type"]
-            rsource = lead.get("recipient_type_source") or "default"
-            evidence = lead.get("recipient_type_evidence") or ""
-        else:
-            rtype, rsource, evidence = recipient_strategy.decide(lead, lead.get("ai_analysis"), s["default_recipient_type"])
-            update_lead_fields(lead["id"], {"recipient_type": rtype, "recipient_type_source": rsource,
-                                            "recipient_type_evidence": evidence})
-        lead["recipient_type"] = rtype
-
         if campaign is None:
             label = forced_proposal.get("category") if forced_proposal else "Matched proposal per lead"
             campaign = odb.create_campaign(
                 str(campaign_name or "").strip() or f"{label} - {now_iso()[:10]}", "bulk",
                 str(proposal_id) if forced_proposal else "", forced_proposal.get("category", "") if forced_proposal else "")
             log(f"Campaign {campaign['id']}: {campaign['name']}")
+        claim = odb.claim_draft_generation(lead["id"], campaign["id"])
+        if not claim:
+            skipped.append({"lead_id": lead["id"], "business": name,
+                            "reason": "A draft already exists or another campaign is preparing this lead."})
+            log(f"Skipped {name}: a draft already exists or is being prepared by another campaign.")
+            continue
+        try:
+            if forced_type:
+                rtype, rsource, evidence = forced_type, "user", "Chosen by you when generating drafts"
+                update_lead_fields(lead["id"], {"recipient_type": rtype, "recipient_type_source": "user",
+                                                "recipient_type_evidence": evidence})
+            elif recipient_strategy.normalize_type(lead.get("recipient_type")):
+                rtype = lead["recipient_type"]
+                rsource = lead.get("recipient_type_source") or "default"
+                evidence = lead.get("recipient_type_evidence") or ""
+            else:
+                rtype, rsource, evidence = recipient_strategy.decide(lead, lead.get("ai_analysis"), s["default_recipient_type"])
+                update_lead_fields(lead["id"], {"recipient_type": rtype, "recipient_type_source": rsource,
+                                                "recipient_type_evidence": evidence})
+            lead["recipient_type"] = rtype
 
-        pid = str(proposal_id) if forced_proposal else str(lead.get("proposal_id") or "")
-        category = forced_proposal.get("category", "") if forced_proposal else (lead.get("proposal_category") or "")
-        log(f"Generating draft for {name} -> {email}")
-        subject, body, source, ai_error = build_content(lead, rtype, pid, account_id, ai, tone=tone)
-        ctx = _context(lead, rtype, rsource, evidence, pid, h)
-        ctx.update(kind="bulk", tone=tone or "")
-        draft = new_draft({
-            "lead_id": lead["id"],
-            "recipient_email": email,
-            "recipient_name": recipient_name(lead),
-            "business_name": name,
-            "website": lead.get("website") or "",
-            "recipient_type": rtype,
-            "proposal_id": pid,
-            "proposal_category": category,
-            "sender_account_id": account_id,
-            "campaign_id": campaign["id"],
-            "generated_subject": subject,
-            "generated_body": body,
-            "subject": subject,
-            "body": body,
-            "source": source,
-            "error": ai_error,
-            "context": ctx,
-        })
-        created.append(draft["id"])
-        if ai_error:
-            log(f"  {ai_error}")
+            pid = str(proposal_id) if forced_proposal else str(lead.get("proposal_id") or "")
+            category = forced_proposal.get("category", "") if forced_proposal else (lead.get("proposal_category") or "")
+            log(f"Generating draft for {name} -> {email}")
+            subject, body, source, ai_error = build_content(lead, rtype, pid, account_id, ai, tone=tone)
+            ctx = _context(lead, rtype, rsource, evidence, pid, h)
+            ctx.update(kind="bulk", tone=tone or "")
+            draft = new_draft({
+                "lead_id": lead["id"],
+                "recipient_email": email,
+                "recipient_name": recipient_name(lead),
+                "business_name": name,
+                "website": lead.get("website") or "",
+                "recipient_type": rtype,
+                "proposal_id": pid,
+                "proposal_category": category,
+                "sender_account_id": account_id,
+                "campaign_id": campaign["id"],
+                "generated_subject": subject,
+                "generated_body": body,
+                "subject": subject,
+                "body": body,
+                "source": source,
+                "error": ai_error,
+                "context": ctx,
+            })
+            created.append(draft["id"])
+            if ai_error:
+                log(f"  {ai_error}")
+        finally:
+            odb.release_draft_generation(claim)
 
     progress(len(leads), len(leads), "Done")
     ready = sum(1 for i in created if odb.get_draft(i)["status"] == odb.APPROVED)
@@ -733,6 +743,10 @@ def send_drafts(draft_ids, dry: bool, progress: Callable = _noop, log: Callable 
             skip(d, did, f"Draft is {d['status']}, not APPROVED.")
             continue
         cid = campaign_for(d)
+        campaign = odb.get_campaign(cid)
+        if campaign and campaign.get("cancelled"):
+            skip(d, did, "Campaign was cancelled.")
+            continue
         paused = odb.campaign_pause_reason(cid)
         if paused:
             skip(d, did, f"Campaign is paused: {paused}")
@@ -746,8 +760,10 @@ def send_drafts(draft_ids, dry: bool, progress: Callable = _noop, log: Callable 
         if reason:
             skip(d, did, f"Sending account: {reason}")
             continue
-        if global_limit and sent_global >= global_limit:
-            skip(d, did, f"Global daily limit reached ({global_limit} today).")
+        is_gmail = str((row or {}).get("provider") or "").lower() == "gmail" or "gmail.com" in str((row or {}).get("smtp_host") or "").lower()
+        account_global_limit = min(global_limit or 500, 500) if is_gmail else global_limit
+        if account_global_limit and sent_global >= account_global_limit:
+            skip(d, did, f"Global daily limit reached ({account_global_limit} today).")
             continue
         if campaign_limit and odb.campaign_sent_since(cid, day_start) >= campaign_limit:
             skip(d, did, f"Campaign daily limit reached ({campaign_limit} today).")
@@ -797,6 +813,7 @@ def send_drafts(draft_ids, dry: bool, progress: Callable = _noop, log: Callable 
         except Exception as e:  # noqa: BLE001
             kind, message, cooldown = accounts.record_send_error(acc_id, e, password=conn.get("password"))
             permanent = is_permanent_recipient_error(e)
+            retryable = is_safe_temporary_rejection(e)
             if permanent:
                 # A permanent rejection must never be retried: suppress the
                 # address centrally and mark the lead as bounced.
@@ -806,13 +823,15 @@ def send_drafts(draft_ids, dry: bool, progress: Callable = _noop, log: Callable 
                               f"Permanent rejection for {to} in campaign {cid}: {message}")
                 log(f"Permanent bounce: {to} added to the suppression list.")
                 _maybe_pause_campaign(cid, log)
-            odb.update_draft(did, {"status": odb.FAILED, "error": message, "campaign_id": cid})
+            odb.update_draft(did, {"status": odb.APPROVED if retryable else odb.FAILED,
+                                   "error": message, "campaign_id": cid})
             log_email(cid, d["lead_id"], d["business_name"], to, subject, body, f"FAILED: {message}",
                       traceback.format_exc(), False, draft_id=did, sender_account_id=acc_id,
                       sender_email=conn.get("from_email"))
             out["results"].append({"draft_id": did, "lead_id": d["lead_id"], "business": d["business_name"],
                                    "email": to, "subject": subject, "body": body, "status": f"FAILED: {message}",
-                                   "error_kind": kind, "permanent": permanent})
+                                   "error_kind": kind, "permanent": permanent, "retryable": retryable,
+                                   "retry_after": int(cooldown or 0)})
             log(f"FAILED: {message}")
             continue
 

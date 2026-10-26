@@ -155,6 +155,63 @@ opening, value and call to action per type live in one file:
   opt-out line and your postal address (CAN-SPAM). Add people who opt out to
   the **Do-not-email list**.
 
+### Campaign queue
+
+Campaigns started from the lead workflow are persisted before work begins.
+Each campaign worker runs the complete existing draft-generation pass for the
+campaign's full recipient list; recipients are never split into separate
+campaigns or user-facing chunks. Four preparation workers allow campaigns to
+generate in parallel by default. Review and edit remain campaign-scoped. Once
+approved, each recipient is stored as one send-queue job linked to the same
+campaign. Sending remains bounded by a shared rate lease and provider limits.
+Campaigns can be paused, resumed or cancelled independently, and the queue
+page polls progress and recipient history every three seconds.
+
+The queue and rate leases live in the existing SQLite database. Startup
+migrations add queue tables and campaign lifecycle timestamps without
+replacing lead, draft or email-log data. Workers claim jobs transactionally
+and use shared rate leases. The default maximum is one message start every ten
+seconds, in addition to the existing sender-account minimum delay and daily
+limits. Tune the worker with these backend environment variables:
+
+```text
+CAMPAIGN_PREP_WORKER_CONCURRENCY=4
+CAMPAIGN_WORKER_CONCURRENCY=4
+CAMPAIGN_SEND_RATE_PER_SECOND=0.1
+CAMPAIGN_QUEUE_MAX_ATTEMPTS=5
+CAMPAIGN_QUEUE_POLL_SECONDS=2
+```
+
+The configured rate is capped at one message start per second and does not
+override account or provider quotas. Explicit SMTP 4xx rejections and
+connection failures known to happen before message submission can retry with
+backoff. A crash after a draft entered `SENDING` is ambiguous: the queue marks
+it failed and will not replay it automatically. Check the sender's Sent folder
+before manually retrying it. SMTP acceptance is recorded separately from
+delivery; this app has no provider delivery webhook, so delivered counts stay
+zero unless a future integration confirms them.
+
+The current `.env` SMTP host is `smtp.gmail.com`. Google documents a
+500-message/day limit for personal Gmail and 2,000/day for most Workspace
+accounts. Until the mailbox type and tenant quotas are confirmed, the CRM
+applies a conservative 500/day global ceiling to Gmail sends. This SMTP
+account cannot be assumed to support 50,000/day. Google's requirements for
+senders exceeding 5,000 messages/day to Gmail also call for SPF, DKIM and
+DMARC alignment; the Settings DNS check is diagnostic and does not configure
+those records for you.
+
+For Render, the worker runs in the same API service as the web app so the
+initial SQLite queue and API share one database file. Configure a persistent
+disk on the backend service and set `DATABASE_PATH` beneath its mount path
+(for example `/var/data/leads.db`). The repository does not contain the live
+Render service configuration, so confirm the disk and path in the Render
+Dashboard before deploying; a default ephemeral filesystem loses the queue
+and CRM data on restart/deploy. A Render disk is available to only one service
+instance, so do not scale this SQLite deployment horizontally or attach the
+same database to a separate worker. Before that step, migrate to shared
+PostgreSQL and deploy a dedicated worker. No Redis/Celery dependency or paid
+queue was added for this single-instance stage.
+
 Security: the API requires JWT authentication for CRM endpoints. User accounts
 are active on registration; admin accounts remain pending until approved by an
 active administrator. Set `JWT_SECRET` to a random value of at least 32
@@ -163,6 +220,12 @@ private `.env` before first startup. The bootstrap username defaults to
 `darkknight`. If `JWT_SECRET` is omitted, the backend creates a private
 `backend/data/.jwt_secret` file. Never expose the API without HTTPS and an
 appropriate network boundary.
+
+If the configured bootstrap admin already exists but its stored password hash
+does not match `BOOTSTRAP_ADMIN_PASSWORD`, that configured secret can recover
+only that active admin account at sign-in. A successful recovery immediately
+re-hashes the supplied password in the database. Other users and inactive
+accounts cannot use this recovery path.
 
 ## Docker (optional)
 
@@ -189,7 +252,7 @@ if you want both local and production origins to be allowed from that server.
 ```powershell
 cd backend
 .\.venv\Scripts\Activate.ps1
-python -m unittest -v tests.test_api tests.test_extractor
+python -m unittest -v tests.test_api tests.test_extractor tests.test_campaign_queue
 ```
 
 The tests start the real API on a temporary database. Only Foursquare,
@@ -247,8 +310,12 @@ browser (`GET /api/config` returns only non-secret values and true/false flags).
 | POST | `/api/leads/qualify` | QUALIFY LEADS (background job, 202) |
 | GET | `/api/leads/export?scope=qualified\|all\|sendable\|sent[&ids=]` | Real `.xlsx` download |
 | POST | `/api/campaigns/send` | SEND (background job, 202; live needs `confirm_live_send`) |
+| POST | `/api/drafts/send` | Add selected approved drafts to the persistent queue |
 | GET | `/api/campaigns/history`, `/api/campaigns/{id}/log` | Sending history |
+| GET | `/api/campaigns/queue`, `/api/campaigns/{id}/queue` | Persistent queue progress and recipient jobs |
+| POST | `/api/campaigns/{id}/start`, `/pause`, `/resume`, `/cancel` | Campaign queue controls |
 | GET | `/api/jobs`, `/api/jobs/{id}` | Job progress / result |
 
-Only one data-changing job (search, qualify or send) runs at a time. A second
-one gets HTTP 409, so double-clicks cannot start two campaigns.
+Search and qualification still use the existing serialized job runner. Draft
+sends now persist to the campaign queue and return after enqueueing; workers
+can advance separate campaigns without holding the dashboard request open.

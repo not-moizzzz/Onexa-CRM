@@ -21,6 +21,7 @@ const NAV: { href: string; label: string; icon: string; section?: string }[] = [
   { href: "/website-outreach", label: "Website Outreach", icon: "🌐" },
   { href: "/manual-email", label: "Manual Email", icon: "✎" },
   { href: "/history", label: "Campaign History", icon: "⟲" },
+  { href: "/campaign-queue", label: "Campaign Queue", icon: "✉" },
   { href: "/crm", label: "CRM Overview", icon: "▤", section: "CRM Analytics" },
   { href: "/crm/campaigns", label: "Campaign Metrics", icon: "▥" },
   { href: "/crm/calendar", label: "Active & Archive", icon: "▩" },

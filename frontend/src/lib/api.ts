@@ -3,6 +3,8 @@
 import type {
   AppSettings,
   CampaignSummary,
+  CampaignQueueResponse,
+  CampaignQueueItem,
   CrmActive,
   CrmCalendar,
   CrmCampaign,
@@ -325,6 +327,13 @@ export const api = {
   dnsCheck: (id: number) => get<DnsCheck>(`/api/sender-accounts/${id}/dns`),
 
   history: () => get<History>("/api/campaigns/history"),
+  campaignQueue: () => get<CampaignQueueResponse>("/api/campaigns/queue"),
+  campaignQueueDetail: (cid: string) => get<CampaignQueueItem>(`/api/campaigns/${encodeURIComponent(cid)}/queue`),
+  startCampaign: (cid: string, dry_run: boolean, confirm_live_send = false) =>
+    post<CampaignQueueItem>(`/api/campaigns/${encodeURIComponent(cid)}/start`, { dry_run, confirm_live_send }),
+  prepareCampaign: (body: { lead_ids: number[]; sender_account_id: number | null; recipient_type: string; proposal_id: string; campaign_name: string; tone: string }) =>
+    post<{ campaign_id: string; status: string; created_at: string; generation_total: number }>("/api/campaigns/prepare", body),
+  cancelCampaign: (cid: string) => post<CampaignQueueItem>(`/api/campaigns/${encodeURIComponent(cid)}/cancel`, {}),
   deliverability: () => get<DeliverabilityStats>("/api/deliverability"),
   pauseCampaign: (cid: string, reason = "") =>
     post<CampaignSummary>(`/api/campaigns/${encodeURIComponent(cid)}/pause`, { reason }),

@@ -176,7 +176,8 @@ def deliverability():
     stats = odb.deliverability_stats(day_start)
     sent = stats["sent"]
     bounces = stats["permanent_bounces"]
-    stats["bounce_rate"] = round((bounces / sent) * 100, 3) if sent else 0.0
+    attempted = int(stats.get("attempted") or 0)
+    stats["bounce_rate"] = round((bounces / attempted) * 100, 3) if attempted else 0.0
     stats["thresholds"] = {
         "spam_rate_warning": 0.10,
         "spam_rate_critical": 0.30,
@@ -195,19 +196,82 @@ class CampaignPauseIn(BaseModel):
     reason: str = Field("", max_length=300)
 
 
+class CampaignQueueStartIn(BaseModel):
+    dry_run: Optional[bool] = None
+    confirm_live_send: bool = False
+
+
+@router.get("/api/campaigns/queue")
+def campaigns_queue():
+    items = odb.campaign_queue_overview()
+    return {
+        "campaigns": items,
+        "totals": {
+            "campaigns": len(items),
+            "active": sum(1 for c in items if c.get("status") in ("QUEUED", "PREPARING", "READY_TO_SEND", "AWAITING_REVIEW", "RUNNING", "PAUSED")),
+            "queued": sum(int(c.get("jobs_pending") or 0) + (1 if c.get("execution_status") == "PENDING" else 0) for c in items),
+            "processing": sum(int(c.get("jobs_processing") or 0) + (1 if c.get("execution_status") == "PROCESSING" else 0) for c in items),
+            "processed": sum(int(c.get("processed") or 0) for c in items),
+            "accepted": sum(int(c.get("accepted") or 0) for c in items),
+            "delivered": 0,
+            "bounced": sum(int(c.get("bounced") or 0) for c in items),
+            "failed": sum(int(c.get("failed") or 0) for c in items),
+        },
+        "delivery_note": "SMTP acceptance is not delivery confirmation; this app has no provider delivery webhooks configured.",
+    }
+
+
+@router.get("/api/campaigns/{cid}/queue")
+def campaign_queue_detail(cid: str):
+    result = odb.campaign_queue_detail(cid)
+    if not result:
+        raise HTTPException(404, "Campaign not found.")
+    return result
+
+
+@router.post("/api/campaigns/{cid}/start", status_code=202)
+def campaign_queue_start(cid: str, req: CampaignQueueStartIn):
+    campaign = odb.get_campaign(cid)
+    if not campaign:
+        raise HTTPException(404, "Campaign not found.")
+    dry = app_settings.get_all()["default_dry_run"] if req.dry_run is None else req.dry_run
+    if not dry and not req.confirm_live_send:
+        raise HTTPException(400, "Live sending requires confirm_live_send=true.")
+    try:
+        return odb.queue_campaign(cid, dry_run=dry)
+    except ValueError as exc:
+        raise HTTPException(409, str(exc))
+
+
+@router.post("/api/campaigns/{cid}/cancel")
+def campaign_queue_cancel(cid: str):
+    result = odb.cancel_campaign_queue(cid)
+    if not result:
+        raise HTTPException(404, "Campaign not found.")
+    return result
+
+
 @router.post("/api/campaigns/{cid}/pause")
 def campaign_pause(cid: str, req: CampaignPauseIn):
-    if not odb.get_campaign(cid):
+    campaign = odb.get_campaign(cid)
+    if not campaign:
         raise HTTPException(404, "Campaign not found.")
+    if campaign.get("cancelled") or campaign.get("status") in ("COMPLETED", "COMPLETED_WITH_ERRORS"):
+        raise HTTPException(409, "This campaign is no longer active.")
     return odb.pause_campaign(cid, req.reason or "Paused by user.")
 
 
 @router.post("/api/campaigns/{cid}/resume")
 def campaign_resume(cid: str, req: CampaignPauseIn):
-    if not odb.get_campaign(cid):
+    campaign = odb.get_campaign(cid)
+    if not campaign:
         raise HTTPException(404, "Campaign not found.")
+    if campaign.get("cancelled"):
+        raise HTTPException(409, "A cancelled campaign cannot be resumed.")
+    if not campaign.get("paused"):
+        raise HTTPException(409, "This campaign is not paused.")
     odb.resume_campaign(cid)
-    return odb.get_campaign(cid)
+    return odb.campaign_queue_detail(cid) or odb.get_campaign(cid)
 
 
 # ============================================================
@@ -332,6 +396,30 @@ class GenerateIn(BaseModel):
     tone: str = ""
 
 
+@router.post("/api/campaigns/prepare", status_code=202)
+def campaign_prepare(req: GenerateIn):
+    """Queue one complete campaign-generation workflow and return immediately."""
+    if req.recipient_type and req.recipient_type != "auto" and not recipient_strategy.normalize_type(req.recipient_type):
+        raise HTTPException(400, "Unknown recipient type.")
+    if req.sender_account_id:
+        _call(accounts.get_account, req.sender_account_id, False)
+    if req.proposal_id not in (None, "", "auto") and str(req.proposal_id) not in {str(p.get("id")) for p in load_proposals()}:
+        raise HTTPException(400, "Unknown proposal.")
+    if req.tone and req.tone not in TONES:
+        raise HTTPException(400, f"tone must be one of {', '.join(TONES)}")
+    payload = req.model_dump()
+    payload["lead_ids"] = list(dict.fromkeys(payload["lead_ids"]))
+    try:
+        campaign = odb.create_campaign_execution(
+            payload["campaign_name"], payload,
+            proposal_id=payload.get("proposal_id") or "",
+        )
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+    return {"campaign_id": campaign["id"], "status": campaign["status"],
+            "created_at": campaign["created_at"], "generation_total": campaign["generation_total"]}
+
+
 class DraftPatch(BaseModel):
     subject: Optional[str] = None
     body: Optional[str] = None
@@ -401,10 +489,29 @@ def drafts_send(req: SendDraftsIn):
     try:
         return jobs.start_job(
             "send", req.model_dump(),
-            lambda progress, log: outreach.send_drafts(req.draft_ids, req.dry_run, progress=progress, log=log),
+            lambda progress, log: _queue_selected_drafts(req.draft_ids, req.dry_run),
         )
     except jobs.JobBusy as e:
         return _busy(e)
+
+
+def _queue_selected_drafts(draft_ids, dry_run):
+    queued = odb.queue_selected_drafts(draft_ids, dry_run=dry_run)
+    campaigns = queued["campaigns"]
+    cids = [c["id"] for c in campaigns]
+    selected = queued["queued_draft_ids"]
+    skipped = queued["skipped"]
+    return {
+        "dry_run": bool(dry_run),
+        "campaign_id": cids[0] if cids else None,
+        "campaign_ids": cids,
+        "draft_ids": selected,
+        "results": [],
+        "skipped": skipped,
+        "summary": {"sent": 0, "dry_run": 0, "failed": 0, "skipped": len(skipped), "queued": len(selected)},
+        "message": (f"Queued {len(selected)} email job(s) across {len(cids)} campaign(s). Track progress in Campaign Queue."
+                    if selected else f"Nothing queued. {len(skipped)} draft(s) were skipped."),
+    }
 
 
 @router.get("/api/drafts/{draft_id}")

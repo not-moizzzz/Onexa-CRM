@@ -7,6 +7,7 @@ email fields, the pending-request listing, and the approve/reject decisions.
 """
 
 import asyncio
+import hmac
 import re
 import sqlite3
 
@@ -116,12 +117,37 @@ async def register(req: SignupIn):
 
 @router.post("/login")
 def login(req: LoginIn):
+    username = req.username.strip()
     with con() as db:
         db.row_factory = sqlite3.Row
-        row = db.execute("SELECT * FROM users WHERE username = ?", (req.username.strip(),)).fetchone()
-    if not row or not auth.verify_password(req.password, row["password_hash"]):
+        row = db.execute("SELECT * FROM users WHERE username = ?", (username,)).fetchone()
+    if not row:
         raise HTTPException(401, "Invalid username or password.")
     user = dict(row)
+    password_ok = auth.verify_password(req.password, user["password_hash"])
+    # The bootstrap password is a recovery credential for the configured
+    # bootstrap admin only. If it matches, immediately rotate the stored hash
+    # to the supplied password so an old environment value cannot remain a
+    # permanent second password after recovery.
+    bootstrap_username = auth.settings.bootstrap_admin_username.strip()
+    bootstrap_password = auth.settings.bootstrap_admin_password
+    bootstrap_recovery = (
+        not password_ok
+        and bootstrap_password
+        and user["username"].casefold() == bootstrap_username.casefold()
+        and user["role"] == "admin"
+        and user["status"] == "Active"
+        and hmac.compare_digest(req.password, bootstrap_password)
+    )
+    if bootstrap_recovery:
+        replacement_hash = auth.password_hash(req.password)
+        with con() as db:
+            db.execute("UPDATE users SET password_hash = ? WHERE id = ?", (replacement_hash, user["id"]))
+            db.commit()
+        user["password_hash"] = replacement_hash
+        password_ok = True
+    if not password_ok:
+        raise HTTPException(401, "Invalid username or password.")
     if user["status"] != "Active":
         if user["status"] == "Pending Approval":
             raise HTTPException(403, "Your account is awaiting administrator approval.")

@@ -90,6 +90,7 @@ export function DraftEditor({
   accounts,
   proposals,
   recipientTypes,
+  showSendNow = true,
 }: {
   draftId: number | null;
   onClose: () => void;
@@ -98,6 +99,7 @@ export function DraftEditor({
   accounts: SenderAccount[];
   proposals: Proposal[];
   recipientTypes: RecipientType[];
+  showSendNow?: boolean;
 }) {
   const [draft, setDraft] = useState<Draft | null>(null);
   const [subject, setSubject] = useState("");
@@ -270,7 +272,7 @@ export function DraftEditor({
                   Mark ready to send
                 </Button>
               )}
-              {editable && (
+              {editable && showSendNow && (
                 <Button variant="danger" onClick={sendNow} loading={busy === "approve"}>
                   Send…
                 </Button>
@@ -742,6 +744,10 @@ export function useDraftSender(onDone?: () => void) {
       const r = j.result;
       if (r) {
         const s = r.summary;
+        if (s.queued != null) {
+          toast.info(`${s.queued} email job${s.queued === 1 ? "" : "s"} added to the campaign queue.`, "Added to queue");
+          return;
+        }
         const detail = r.dry_run
           ? `${s.dry_run} would be sent · ${s.failed} failed · ${s.skipped} skipped.`
           : `${s.sent} sent · ${s.failed} failed · ${s.skipped} skipped.`;
@@ -777,10 +783,10 @@ export function useDraftSender(onDone?: () => void) {
 export function SendResultCard({ result }: { result: DraftSendResult }) {
   const [open, setOpen] = useState<DraftSendRow | null>(null);
   return (
-    <Card title={result.dry_run ? "Dry run result" : "Send result"} description={result.message}>
+    <Card title={result.summary.queued != null ? "Added to queue" : result.dry_run ? "Dry run result" : "Send result"} description={result.message}>
       <div className="space-y-4" data-testid="send-result">
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-          <Metric label="Sent" value={result.summary.sent} tone="good" />
+          <Metric label={result.summary.queued != null ? "Queued" : "Sent"} value={result.summary.queued ?? result.summary.sent} tone="good" />
           <Metric label="Dry run" value={result.summary.dry_run} />
           <Metric label="Failed" value={result.summary.failed} tone={result.summary.failed ? "bad" : "default"} />
           <Metric label="Skipped" value={result.summary.skipped} tone={result.summary.skipped ? "warn" : "default"} />

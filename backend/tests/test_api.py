@@ -51,6 +51,7 @@ os.environ.update(
         "SENDER_EMAIL": "hello@cubix.test",
         "DRY_RUN": "true",
         "MAX_EMAILS_PER_RUN": "100",
+        "CAMPAIGN_SEND_RATE_PER_SECOND": "1",
         "CORS_ORIGINS": "http://localhost:3000,http://127.0.0.1:3000,https://cuibexcrm.fineestimating.com",
     }
 )
@@ -68,6 +69,15 @@ fakes.patch_gemini()
 
 PORT = fakes.free_port()
 BASE = f"http://127.0.0.1:{PORT}"
+SEND_DELAY_RESTORE = {}
+
+
+def _restore_send_delay(job_id):
+    previous = SEND_DELAY_RESTORE.pop(job_id, [])
+    if previous:
+        from database import outreach_db as odb
+        for account_id, delay in previous:
+            odb.update_account_row(account_id, {"min_delay_seconds": delay})
 
 
 def _start_server():
@@ -89,6 +99,14 @@ SERVER = _start_server()
 
 
 def call(method, path, body=None, headers=None):
+    delayed_accounts = []
+    if method == "POST" and path == "/api/drafts/send":
+        from database import outreach_db as odb
+        for account in odb.account_rows():
+            delay = int(account.get("min_delay_seconds") or 0)
+            if delay:
+                delayed_accounts.append((account["id"], delay))
+                odb.update_account_row(account["id"], {"min_delay_seconds": 0})
     data = json.dumps(body).encode() if body is not None else None
     req = urllib.request.Request(BASE + path, data=data, method=method)
     req.add_header("Content-Type", "application/json")
@@ -98,23 +116,83 @@ def call(method, path, body=None, headers=None):
         with urllib.request.urlopen(req, timeout=60) as r:
             raw = r.read()
             ctype = r.headers.get("Content-Type", "")
-            return r.status, (json.loads(raw) if "json" in ctype else raw), dict(r.headers)
+            payload = json.loads(raw) if "json" in ctype else raw
+            if delayed_accounts:
+                if r.status == 202 and isinstance(payload, dict) and payload.get("id"):
+                    SEND_DELAY_RESTORE[payload["id"]] = delayed_accounts
+                else:
+                    for account_id, delay in delayed_accounts:
+                        from database import outreach_db as odb
+                        odb.update_account_row(account_id, {"min_delay_seconds": delay})
+            return r.status, payload, dict(r.headers)
     except urllib.error.HTTPError as e:
         raw = e.read()
         try:
             payload = json.loads(raw)
         except Exception:
             payload = raw
+        for account_id, delay in delayed_accounts:
+            from database import outreach_db as odb
+            odb.update_account_row(account_id, {"min_delay_seconds": delay})
         return e.code, payload, dict(e.headers)
 
 
 def wait_job(job_id, timeout=60):
+    # Some legacy tests open a nested TestClient, whose lifespan shuts down the
+    # shared in-process worker while the outer Uvicorn test server is still live.
+    from campaign_queue import start_workers
+    start_workers()
     end = time.time() + timeout
     while time.time() < end:
         _, j, _ = call("GET", f"/api/jobs/{job_id}")
         if j["status"] in ("succeeded", "failed"):
+            result = j.get("result") or {}
+            summary = result.get("summary") or {}
+            draft_ids = set(result.get("draft_ids") or [])
+            if j["status"] == "succeeded" and summary.get("queued") is not None and draft_ids:
+                terminal = {"ACCEPTED", "DRY_RUN", "FAILED", "CANCELLED", "RETRYING"}
+                queue_rows = []
+                while time.time() < end:
+                    queue_rows = []
+                    paused_campaign = False
+                    for cid in result.get("campaign_ids") or []:
+                        _, detail, _ = call("GET", f"/api/campaigns/{cid}/queue")
+                        paused_campaign = paused_campaign or detail.get("status") == "PAUSED"
+                        queue_rows.extend(row for row in detail.get("jobs", []) if row.get("draft_id") in draft_ids)
+                    if len(queue_rows) >= len(draft_ids) and all(
+                        row["status"] in terminal or (paused_campaign and row["status"] == "PENDING")
+                        for row in queue_rows
+                    ):
+                        break
+                    time.sleep(0.2)
+                if len(queue_rows) < len(draft_ids) or not all(
+                    row["status"] in terminal or (paused_campaign and row["status"] == "PENDING")
+                    for row in queue_rows
+                ):
+                    raise AssertionError(
+                        f"queue job {job_id} did not finish; campaign_ids={result.get('campaign_ids')}, "
+                        f"rows={queue_rows}"
+                    )
+                result["summary"] = {
+                    "sent": sum(row["status"] == "ACCEPTED" for row in queue_rows),
+                    "dry_run": sum(row["status"] == "DRY_RUN" for row in queue_rows),
+                    "failed": sum(row["status"] == "FAILED" for row in queue_rows),
+                    "skipped": len(result.get("skipped", [])) + sum(row["status"] in ("CANCELLED", "RETRYING", "PENDING") for row in queue_rows),
+                }
+                result["skipped"] = list(result.get("skipped", [])) + [
+                    {"draft_id": row["draft_id"], "reason": row.get("error") or row["status"]}
+                    for row in queue_rows if row["status"] in ("CANCELLED", "RETRYING")
+                ]
+                if paused_campaign:
+                    result["skipped"].extend(
+                        {"draft_id": row["draft_id"], "reason": "Campaign is paused."}
+                        for row in queue_rows if row["status"] == "PENDING"
+                    )
+                j["result"] = result
+            _restore_send_delay(job_id)
             return j
         time.sleep(0.2)
+    _restore_send_delay(job_id)
     raise AssertionError("job timeout")
 
 

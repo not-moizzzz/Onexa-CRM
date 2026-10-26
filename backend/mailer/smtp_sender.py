@@ -175,6 +175,13 @@ def _smtp_codes(exc):
         for v in errors.values():
             if isinstance(v, tuple) and isinstance(v[0], int):
                 codes.append(v[0])
+    # smtplib.SMTPRecipientsRefused stores recipient refusals in `recipients`.
+    # Its exception does not expose them through `smtp_errors`.
+    recipients = getattr(exc, "recipients", None)
+    if isinstance(recipients, dict):
+        for value in recipients.values():
+            if isinstance(value, tuple) and value and isinstance(value[0], int):
+                codes.append(value[0])
     return codes
 
 
@@ -184,8 +191,25 @@ def is_permanent_recipient_error(exc):
     (5xx on RCPT). Those addresses must never be retried.
     """
     if isinstance(exc, smtplib.SMTPRecipientsRefused):
+        codes = _smtp_codes(exc)
+        return bool(codes) and any(c >= 500 for c in codes)
+    return False
+
+
+def is_safe_temporary_rejection(exc):
+    """An explicit temporary SMTP refusal means the server did not accept the message."""
+    codes = _smtp_codes(exc)
+    if codes and all(400 <= code < 500 for code in codes) and isinstance(
+        exc, (smtplib.SMTPRecipientsRefused, smtplib.SMTPDataError)
+    ):
         return True
-    return any(c >= 500 for c in _smtp_codes(exc)) and isinstance(exc, smtplib.SMTPException)
+    # The connection helper tags errors raised before the SMTP transaction
+    # starts. A disconnect after DATA has no such tag and remains ambiguous.
+    phase = getattr(exc, "smtp_phase", "")
+    return phase in ("connect", "login", "starttls") and isinstance(
+        exc, (smtplib.SMTPConnectError, smtplib.SMTPServerDisconnected,
+              socket.timeout, TimeoutError, ConnectionError, OSError)
+    )
 
 
 def classify_error(exc):

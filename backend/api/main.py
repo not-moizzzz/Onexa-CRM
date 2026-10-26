@@ -52,7 +52,8 @@ from api.extractor_routes import router as extractor_router  # noqa: E402
 from api.schemas import DiscardRequest, QualifyRequest, SearchRequest, SendRequest  # noqa: E402
 from config import app_settings  # noqa: E402
 from database.crm_db import init_crm  # noqa: E402
-from database.outreach_db import campaign_overview, drafts_for_leads, init_outreach  # noqa: E402
+from database.outreach_db import (campaign_overview, drafts_for_leads, init_outreach,
+                                  recover_campaign_executions, recover_queue_jobs)  # noqa: E402
 from mailer import accounts  # noqa: E402
 import auth  # noqa: E402
 from api.auth_routes import router as auth_router, admin_router  # noqa: E402
@@ -69,7 +70,14 @@ async def lifespan(_app):
     init_extractor()
     accounts.ensure_env_account()
     auth.seed_admin()
-    yield
+    from campaign_queue import start_workers, stop_workers
+    recover_campaign_executions()
+    recover_queue_jobs()
+    start_workers()
+    try:
+        yield
+    finally:
+        stop_workers()
 
 
 app = FastAPI(

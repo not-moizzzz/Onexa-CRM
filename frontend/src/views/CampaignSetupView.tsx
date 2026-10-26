@@ -7,6 +7,7 @@
 // api.sendDrafts, DraftEditor, SendConfirmModal and useDraftSender.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
 import { DataTable } from "@/components/DataTable";
 import { CampaignSettingsFields } from "@/components/campaign-form";
 import { ContactBadge, DraftEditor, SendConfirmModal, SendResultCard, StatusBadge, useDraftSender } from "@/components/drafts";
@@ -58,6 +59,7 @@ export default function CampaignSetupView({
   initialLeadIds?: number[];
 }) {
   const { dryRun, setDryRun, config, jobIds, setJobId } = useAppState();
+  const router = useRouter();
   const toast = useToast();
   const maxRun = config?.max_emails_per_run ?? 100;
 
@@ -244,7 +246,7 @@ export default function CampaignSetupView({
     generatedHere.current = true;
     setGenLeadIds(ids);
     try {
-      const j = await api.generateDrafts({
+      await api.prepareCampaign({
         lead_ids: ids,
         sender_account_id: settings.account === "" ? null : settings.account,
         recipient_type: settings.recipientType,
@@ -252,8 +254,8 @@ export default function CampaignSetupView({
         campaign_name: settings.campaignName.trim(),
         tone: settings.tone,
       });
-      myJobId.current = j.id;
-      setJobId("drafts", j.id);
+      toast.success(`${ids.length} recipient${ids.length === 1 ? "" : "s"} added. Email preparation is running in the background.`, "Campaign started");
+      router.push("/campaign-queue");
     } catch (e) {
       if (e instanceof ApiError && e.status === 409 && e.activeJob) {
         setGenError(`Another operation (${e.activeJob.type}) is already running. Wait for it to finish.`);
@@ -319,7 +321,7 @@ export default function CampaignSetupView({
       <>
         <PageHeader
           title="Set Up Campaign"
-          description="Review the qualified leads from your search, choose how the emails should be written, then write them. Nothing is sent yet."
+          description="Choose recipients and campaign settings. Start preparation in the background, then review or edit the complete campaign from Campaign Queue."
           actions={
             <Button variant="secondary" onClick={onBack} data-testid="back-to-search">
               ← Back to Find &amp; Qualify Leads
@@ -367,7 +369,7 @@ export default function CampaignSetupView({
                       disabled={selectedLeads.size === 0}
                       data-testid="write-emails"
                     >
-                      ✎ Write {selectedLeads.size || ""} email{selectedLeads.size === 1 ? "" : "s"}
+                      Start campaign for {selectedLeads.size || ""} recipient{selectedLeads.size === 1 ? "" : "s"}
                     </Button>
                     {selectedLeads.size === 0 && (
                       <p className="text-xs text-slate-500">Tick at least one recipient in the list.</p>

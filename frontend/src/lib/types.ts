@@ -326,6 +326,76 @@ export interface CampaignSummary {
   paused_by_failures?: boolean;
 }
 
+export type QueueJobStatus = "PENDING" | "PROCESSING" | "RETRYING" | "ACCEPTED" | "DRY_RUN" | "FAILED" | "CANCELLED";
+
+export interface CampaignQueueJob {
+  id: number;
+  campaign_id: string;
+  draft_id: number;
+  recipient_email: string;
+  status: QueueJobStatus;
+  dry_run: number;
+  attempts: number;
+  created_at: string;
+  updated_at: string;
+  claimed_at: string | null;
+  accepted_at: string | null;
+  error: string | null;
+  subject?: string;
+  business_name?: string;
+  recipient_name?: string;
+  message_id?: string | null;
+}
+
+export interface CampaignQueueItem {
+  id: string;
+  name: string;
+  kind: CampaignKind;
+  status: string;
+  created_at: string;
+  started_at: string | null;
+  completed_at: string | null;
+  paused: boolean;
+  cancelled: boolean;
+  pause_reason?: string;
+  jobs_total: number;
+  jobs_pending: number;
+  jobs_processing: number;
+  accepted: number;
+  delivered: number;
+  bounced: number;
+  failed: number;
+  dry_run: number;
+  cancelled_jobs: number;
+  processed: number;
+  progress: number;
+  execution_status?: string | null;
+  generation_processed?: number;
+  generation_total?: number;
+  generation_message?: string;
+  generation_error?: string | null;
+  drafts_total?: number;
+  drafts_ready?: number;
+  drafts_review?: number;
+  jobs?: CampaignQueueJob[];
+}
+
+export interface CampaignQueueResponse {
+  campaigns: CampaignQueueItem[];
+  totals: {
+    campaigns: number;
+    active: number;
+    queued: number;
+    processing: number;
+    processed: number;
+    accepted: number;
+    delivered: number;
+    bounced: number;
+    failed: number;
+  };
+  delivery_note: string;
+}
+
 export interface History {
   campaigns: CampaignSummary[];
   log: EmailLogRow[];
@@ -460,7 +530,7 @@ export interface DraftSendResult {
   campaign_ids?: string[];
   results: DraftSendRow[];
   skipped: { draft_id: number; business: string; email: string; reason: string }[];
-  summary: { sent: number; dry_run: number; failed: number; skipped: number };
+  summary: { sent: number; dry_run: number; failed: number; skipped: number; queued?: number };
   message: string;
 }
 
