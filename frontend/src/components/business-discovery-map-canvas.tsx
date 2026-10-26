@@ -7,11 +7,11 @@ import type { Lead } from "@/lib/types";
 import "leaflet/dist/leaflet.css";
 
 type Item = { lead: Lead; point: [number, number] | null; key: string | number };
-type Props = { items: Item[]; selectedKey: string | number | null; onSelect: (key: string | number) => void; searchLocation: string };
+type Props = { items: Item[]; selectedKey: string | number | null; onSelect: (key: string | number) => void; searchLocation: string; newlyQualifiedIds?: Set<number> };
 
 function markerColor(status: string | null | undefined) {
   const value = String(status || "NEW").toUpperCase();
-  if (value === "QUALIFIED") return "#34d399";
+  if (value === "QUALIFIED") return "#ef4444";
   if (value === "REJECTED") return "#fb7185";
   if (value === "REVIEW") return "#fbbf24";
   if (value === "IN_PROGRESS") return "#38bdf8";
@@ -39,7 +39,15 @@ function RecenterControl({ points }: { points: [number, number][] }) {
   return <button type="button" className="leaflet-control cuibex-reset-map" onClick={reset} aria-label="Fit map to search results" title="Fit map to search results">⌖ <span>Fit results</span></button>;
 }
 
-export default function BusinessDiscoveryMapCanvas({ items, selectedKey, onSelect, searchLocation }: Props) {
+function FocusSelected({ item }: { item: Item | null }) {
+  const map = useMap();
+  useEffect(() => {
+    if (item?.point) map.flyTo(item.point, Math.max(map.getZoom(), 14), { duration: 0.55 });
+  }, [item, map]);
+  return null;
+}
+
+export default function BusinessDiscoveryMapCanvas({ items, selectedKey, onSelect, searchLocation, newlyQualifiedIds = new Set() }: Props) {
   const points = useMemo(() => items.flatMap((item) => item.point ? [item.point] : []), [items]);
   const center: [number, number] = points[0] || [39.5, -98.35];
   const resetKey = `${searchLocation}:${points.length}:${items.map((item) => item.key).join(",")}`;
@@ -54,8 +62,9 @@ export default function BusinessDiscoveryMapCanvas({ items, selectedKey, onSelec
         />
         {points.length > 0 && <Recenter points={points} resetKey={resetKey} />}
         <RecenterControl points={points} />
+        <FocusSelected item={items.find((item) => item.key === selectedKey) || null} />
         {items.map(({ lead, point, key }) => point && (
-          <CircleMarker key={key} center={point} radius={selectedKey === key ? 10 : 8} pathOptions={{ color: "#0f172a", weight: 2, fillColor: markerColor(lead.lead_status), fillOpacity: 0.95 }} eventHandlers={{ click: () => onSelect(key) }}>
+          <CircleMarker key={key} center={point} radius={selectedKey === key ? 10 : 8} pathOptions={{ color: lead.lead_status === "QUALIFIED" ? "#ef4444" : "#0f172a", weight: lead.lead_status === "QUALIFIED" ? 3 : 2, fillColor: markerColor(lead.lead_status), fillOpacity: 0.95, className: lead.id != null && newlyQualifiedIds.has(Number(lead.id)) ? "lead-qualified-marker" : undefined }} eventHandlers={{ click: () => onSelect(key) }}>
             <Tooltip direction="top" offset={[0, -6]} opacity={0.98}>{lead.business_name || "Business"} · {lead.lead_status || "Not qualified"}</Tooltip>
           </CircleMarker>
         ))}

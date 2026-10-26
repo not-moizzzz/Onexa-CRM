@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import Link from "next/link";
 import { DataTable } from "@/components/DataTable";
@@ -110,6 +110,10 @@ export default function LeadGenView() {
   const [startError, setStartError] = useState<string | null>(null);
   const [starting, setStarting] = useState(false);
   const [detail, setDetail] = useState<Lead | null>(null);
+  const [filtersOpen, setFiltersOpen] = useState(true);
+  const [pastLeadsOpen, setPastLeadsOpen] = useState(false);
+  const [newlyQualifiedIds, setNewlyQualifiedIds] = useState<Set<number>>(() => new Set());
+  const previousStatuses = useRef<Map<number, string>>(new Map());
   // Step 2/3 live in this same view so the search form, the run and its
   // results stay mounted (and therefore preserved) when the user goes back.
   const [step, setStep] = useState<"search" | "campaign">("search");
@@ -143,6 +147,16 @@ export default function LeadGenView() {
     jobIds.qualify,
     (j: Job<FindQualifyResult>) => {
       if (j.status === "succeeded") {
+        const previous = previousStatuses.current;
+        const newlyQualified = new Set<number>();
+        for (const lead of j.result?.leads || []) {
+          const id = Number(lead.id);
+          const prior = previous.get(id);
+          const current = String(lead.lead_status || "").toUpperCase();
+          if (Number.isFinite(id) && current === "QUALIFIED" && prior !== "QUALIFIED") newlyQualified.add(id);
+          if (Number.isFinite(id)) previous.set(id, current);
+        }
+        if (newlyQualified.size) setNewlyQualifiedIds(newlyQualified);
         refreshStats();
         bumpData();
       }
@@ -160,6 +174,8 @@ export default function LeadGenView() {
     if (!criteria.county) return setWarning("Please select a County.");
 
     setStarting(true);
+    setNewlyQualifiedIds(new Set());
+    previousStatuses.current = new Map((leads || []).map((lead) => [Number(lead.id), String(lead.lead_status || "").toUpperCase()]));
     try {
       const j = await api.findAndQualify({ ...criteria, limit: Number(criteria.limit) || 20 });
       setJobId("qualify", j.id);
@@ -211,8 +227,19 @@ export default function LeadGenView() {
       />
       <Stepper steps={WORKFLOW_STEPS} current={1} className="mb-6" />
 
-      <div className="mt-6 grid gap-6 xl:grid-cols-[380px_1fr]">
-        <Card title="New search">
+      <div className="mt-6 flex flex-col gap-4">
+        <div className="lead-discovery-stage" data-testid="lead-discovery-stage">
+          <section className={`lead-floating-panel lead-filter-panel ${filtersOpen ? "is-open" : "is-collapsed"}`} aria-label="Search filters">
+            <div className="lead-panel-heading">
+              <div>
+                <p className="lead-panel-eyebrow">DISCOVERY FILTERS</p>
+                <h2 className="lead-panel-title">New search</h2>
+              </div>
+              <button type="button" className="lead-panel-toggle" onClick={() => setFiltersOpen((open) => !open)} aria-expanded={filtersOpen} aria-controls="lead-search-form">
+                {filtersOpen ? "Collapse" : "Filters"}
+              </button>
+            </div>
+            <div id="lead-search-form" className="lead-filter-content" hidden={!filtersOpen}>
           {loadErr && (
             <div className="mb-4">
               <Alert tone="error">{loadErr}</Alert>
@@ -307,63 +334,67 @@ export default function LeadGenView() {
               {busy ? "Working…" : "Find & Qualify Leads"}
             </Button>
           </form>
-        </Card>
+            </div>
+          </section>
+
+          <section className={`lead-floating-panel lead-results-panel ${pastLeadsOpen ? "is-open" : "is-collapsed"}`} aria-label="Business results and recent qualified leads">
+            <div className="lead-panel-heading">
+              <div>
+                <p className="lead-panel-eyebrow">RECENT QUALIFIED LEADS</p>
+                <h2 className="lead-panel-title">Recent qualified leads</h2>
+              </div>
+              <button type="button" className="lead-panel-toggle" onClick={() => setPastLeadsOpen((open) => !open)} aria-expanded={pastLeadsOpen} aria-controls="lead-result-content">
+                {pastLeadsOpen ? "Hide past campaigns" : "View Past Campaigns"}
+              </button>
+            </div>
+            <div id="lead-result-content" className="lead-result-content" hidden={!pastLeadsOpen}>
+              <div className="mt-3 border-t border-white/10 pt-3">
+                <p className="mb-2 text-xs font-semibold uppercase tracking-wider text-slate-300">Past qualified leads</p>
+                <RecentQualifiedLeads
+                  onWriteEmail={(selectedLeads) =>
+                    startCampaign(
+                      selectedLeads,
+                      selectedLeads.length === 1 && selectedLeads[0].id != null ? [selectedLeads[0].id] : undefined,
+                    )
+                  }
+                />
+              </div>
+            </div>
+          </section>
+
+          <div className="lead-map-status" aria-live="polite">
+            {busy && <>
+              <div className="flex items-center justify-between gap-3">
+                <p className="text-sm font-semibold" data-testid="stage-message">{stage || "Starting…"}</p>
+                <span className="text-xs tabular-nums text-slate-300">{job?.progress?.total ? `${job.progress.current}/${job.progress.total}` : ""}</span>
+              </div>
+              <div className="mt-2"><ProgressBar current={job?.progress?.current || 0} total={job?.progress?.total || 0} /></div>
+              <p className="mt-2 text-xs text-slate-300">Websites are scraped and emails verified; the run continues on the server.</p>
+            </>}
+            {failed && <Alert tone="error" title="The run failed">{job?.error || "Unknown error."}</Alert>}
+            {pollError && <Alert tone="error">{pollError}</Alert>}
+            {summary && <div className="grid grid-cols-2 gap-2 sm:grid-cols-4" data-testid="run-summary">
+              <div><small>Found</small><strong>{summary.businesses_found}</strong></div>
+              <div><small>Qualified</small><strong>{summary.qualified}</strong></div>
+              <div><small>Valid emails</small><strong>{summary.valid_emails}</strong></div>
+              <div><small>No email</small><strong>{summary.no_email}</strong></div>
+            </div>}
+          </div>
+          <div className="lead-map-layer">
+            {(busy || result) ? (
+              <BusinessDiscoveryMap
+                leads={leads}
+                keyword={criteria.keyword}
+                location={[criteria.city, criteria.county, criteria.state, criteria.country].filter(Boolean).join(", ")}
+                busy={busy}
+                newlyQualifiedIds={newlyQualifiedIds}
+                onSelectLead={setDetail}
+              />
+            ) : <div className="lead-map-empty">Run a search to explore businesses on the map.</div>}
+          </div>
+        </div>
 
         <div className="min-w-0 space-y-4">
-          <RecentQualifiedLeads
-            onWriteEmail={(leads) =>
-              startCampaign(
-                leads,
-                leads.length === 1 && leads[0].id != null ? [leads[0].id] : undefined,
-              )
-            }
-          />
-
-          {busy && (
-            <Card>
-              <div className="space-y-3">
-                <div className="flex items-center justify-between gap-3">
-                  <p className="text-sm font-semibold text-brand-900" data-testid="stage-message">
-                    {stage || "Starting…"}
-                  </p>
-                  <span className="text-xs tabular-nums text-slate-500">
-                    {job?.progress?.total ? `${job.progress.current}/${job.progress.total}` : ""}
-                  </span>
-                </div>
-                <ProgressBar current={job?.progress?.current || 0} total={job?.progress?.total || 0} />
-                <p className="text-xs text-slate-500">
-                  Websites are scraped and emails verified, so this can take several minutes. You can leave this page —
-                  the run continues on the server.
-                </p>
-              </div>
-            </Card>
-          )}
-
-          {failed && (
-            <Alert tone="error" title="The run failed">
-              {job?.error || "Unknown error."}
-            </Alert>
-          )}
-          {pollError && <Alert tone="error">{pollError}</Alert>}
-
-          {summary && (
-            <div className="grid grid-cols-2 gap-3 lg:grid-cols-4" data-testid="run-summary">
-              <Metric label="Businesses Found" value={summary.businesses_found} accentColor="bg-brand-600" />
-              <Metric label="Qualified Leads" value={summary.qualified} tone="good" />
-              <Metric label="Valid Emails" value={summary.valid_emails} accentColor="bg-cube-green" />
-              <Metric label="No Email Found" value={summary.no_email} tone="warn" />
-            </div>
-          )}
-
-          {(busy || result) && (
-            <BusinessDiscoveryMap
-              leads={leads}
-              keyword={criteria.keyword}
-              location={[criteria.city, criteria.county, criteria.state, criteria.country].filter(Boolean).join(", ")}
-              busy={busy}
-              onSelectLead={setDetail}
-            />
-          )}
 
           {summary && summary.qualified > 0 && (
             <div data-testid="next-step-card">

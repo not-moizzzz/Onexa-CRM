@@ -15,6 +15,7 @@ type Props = {
   keyword: string;
   location: string;
   busy?: boolean;
+  newlyQualifiedIds?: Set<number>;
   onSelectLead?: (lead: Lead) => void;
 };
 
@@ -42,7 +43,7 @@ function status(lead: Lead) {
   return { label: "Not qualified", dot: "bg-slate-400", text: "text-slate-300" };
 }
 
-export default function BusinessDiscoveryMap({ leads, keyword, location, busy = false, onSelectLead }: Props) {
+export default function BusinessDiscoveryMap({ leads, keyword, location, busy = false, newlyQualifiedIds = new Set(), onSelectLead }: Props) {
   const [selectedId, setSelectedId] = useState<string | number | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const mapped = useMemo(() => leads.map((lead, index) => ({ lead, point: coords(lead), key: lead.id ?? `${lead.business_name}-${index}` })), [leads]);
@@ -67,7 +68,7 @@ export default function BusinessDiscoveryMap({ leads, keyword, location, busy = 
   }
 
   return (
-    <section className="overflow-hidden rounded-2xl border border-slate-700 bg-slate-950 shadow-[0_20px_60px_-25px_rgba(15,23,42,.5)]" data-testid="business-discovery-map">
+    <section className="business-discovery-map-frame" data-testid="business-discovery-map">
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 bg-slate-950 px-5 py-4 text-white">
         <div className="min-w-0">
           <p className="text-[11px] font-semibold uppercase tracking-[.18em] text-indigo-300">Business discovery</p>
@@ -83,9 +84,9 @@ export default function BusinessDiscoveryMap({ leads, keyword, location, busy = 
 
       {busy && <div className="flex items-center gap-3 border-b border-indigo-400/20 bg-indigo-500/10 px-5 py-3 text-sm text-indigo-100" role="status"><span className="h-4 w-4 animate-spin rounded-full border-2 border-indigo-200/30 border-t-indigo-300" />Searching and qualifying businesses…</div>}
 
-      <div className="grid min-h-[460px] lg:grid-cols-[minmax(0,1fr)_320px]">
-        <div className="relative min-h-[360px] border-b border-white/10 lg:min-h-[520px] lg:border-b-0 lg:border-r">
-          <MapCanvas items={mapped} selectedKey={selectedId} onSelect={setSelectedId} searchLocation={location} />
+      <div className="business-discovery-map-grid">
+        <div className="business-discovery-map-canvas">
+          <MapCanvas items={mapped} selectedKey={selectedId} onSelect={setSelectedId} searchLocation={location} newlyQualifiedIds={newlyQualifiedIds} />
           <div className="pointer-events-none absolute bottom-3 left-3 rounded-md border border-white/10 bg-slate-950/85 px-2.5 py-1.5 text-[10px] text-slate-300 shadow-lg">© OpenStreetMap contributors</div>
           {mappedCount === 0 && leads.length > 0 && <div className="pointer-events-none absolute inset-0 flex items-center justify-center p-6"><div className="rounded-xl border border-white/10 bg-slate-950/90 px-5 py-4 text-center text-sm text-slate-200 shadow-xl">No businesses in this result set have valid coordinates.<p className="mt-1 text-xs text-slate-400">They remain available in the results list.</p></div></div>}
         </div>
@@ -102,6 +103,7 @@ export default function BusinessDiscoveryMap({ leads, keyword, location, busy = 
               {mapped.map(({ lead, point, key }) => {
                 const state = status(lead);
                 const active = selectedId === key;
+                const newlyQualified = lead.id != null && newlyQualifiedIds.has(Number(lead.id));
                 return (
                   <button key={key} type="button" data-map-result={key} onClick={() => { setSelectedId(key); onSelectLead?.(lead); }} className={`block w-full border-l-2 px-4 py-3 text-left transition ${active ? "border-indigo-400 bg-indigo-400/10" : "border-transparent hover:bg-white/[.04]"}`}>
                     <div className="flex items-start gap-3">
@@ -110,7 +112,10 @@ export default function BusinessDiscoveryMap({ leads, keyword, location, busy = 
                         <span className="block truncate text-sm font-semibold text-white">{lead.business_name || "Unnamed business"}</span>
                         <span className="mt-1 block truncate text-xs text-slate-400">{lead.address || [lead.city, lead.state].filter(Boolean).join(", ") || "Address unavailable"}</span>
                         <span className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-[10px]">
-                          <span className={state.text}>{state.label}</span>
+                          <span className={`${newlyQualified ? "lead-qualified-alert" : ""} ${String(lead.lead_status).toUpperCase() === "QUALIFIED" ? "business-qualified-badge" : state.text}`}>
+                            {newlyQualified && <span aria-hidden="true">⚑ </span>}
+                            {String(lead.lead_status).toUpperCase() === "QUALIFIED" ? "QUALIFIED" : state.label}
+                          </span>
                           {lead.industry && <span className="truncate text-slate-500">· {lead.industry}</span>}
                           {!point && <span className="text-slate-500">· {missingReason(lead)}</span>}
                         </span>

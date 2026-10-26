@@ -12,6 +12,112 @@ html {
   scroll-behavior: smooth;
 }
 
+/* Find & Qualify Step 1: map-as-background workspace. Scoped classes keep all
+   campaign setup/write-email steps and other CRM screens unchanged. */
+.lead-discovery-stage {
+  position: relative;
+  display: flex;
+  min-height: 720px;
+  height: min(78vh, 920px);
+  overflow: hidden;
+  isolation: isolate;
+  border: 1px solid #1e293b;
+  border-radius: 20px;
+  background: #0b1220;
+}
+.lead-map-layer {
+  position: absolute;
+  z-index: 0;
+  inset: 0;
+}
+.lead-map-layer > * { height: 100%; }
+.business-discovery-map-frame {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: #0f172a;
+}
+.business-discovery-map-frame > :first-child { flex: 0 0 auto; }
+.business-discovery-map-grid { position: relative; flex: 1 1 auto; min-height: 0; }
+.business-discovery-map-canvas { position: absolute; inset: 0; }
+.business-discovery-map-canvas .cuibex-leaflet-map { min-height: 100%; height: 100%; }
+.business-discovery-map-grid aside {
+  position: absolute;
+  z-index: 420;
+  top: 14px;
+  right: 14px;
+  bottom: 14px;
+  width: min(310px, 29vw);
+  max-height: none;
+  border: 1px solid rgba(148,163,184,.2);
+  border-radius: 14px;
+  background: rgba(15,23,42,.94);
+  box-shadow: 0 18px 48px rgba(2,6,23,.34);
+  backdrop-filter: blur(14px);
+}
+.business-discovery-map-grid > .border-t { position: absolute; z-index: 425; left: 14px; right: 340px; bottom: 14px; border: 1px solid rgba(148,163,184,.2); border-radius: 14px; background: rgba(15,23,42,.94); box-shadow: 0 18px 48px rgba(2,6,23,.34); backdrop-filter: blur(14px); }
+.lead-floating-panel {
+  position: absolute;
+  z-index: 500;
+  top: 14px;
+  width: min(350px, calc(100% - 28px));
+  overflow: hidden;
+  color: #e2e8f0;
+  border: 1px solid rgba(148,163,184,.22);
+  border-radius: 16px;
+  background: rgba(15,23,42,.94);
+  box-shadow: 0 18px 48px rgba(2,6,23,.38);
+  backdrop-filter: blur(16px);
+}
+.lead-filter-panel { left: 14px; max-height: calc(100% - 28px); overflow-y: auto; }
+.lead-results-panel { display: block; top: auto; right: 14px; bottom: 14px; width: min(320px,calc(100% - 28px)); }
+.lead-results-panel .lead-result-content { max-height: 55vh; overflow: auto; padding: 12px; }
+.lead-panel-heading { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:14px 16px; border-bottom:1px solid rgba(148,163,184,.14); }
+.lead-panel-eyebrow { margin:0; color:#a5b4fc; font-size:10px; font-weight:700; letter-spacing:.16em; }
+.lead-panel-title { margin:3px 0 0; color:#f8fafc; font-size:15px; font-weight:700; }
+.lead-panel-toggle { flex:none; border:1px solid rgba(129,140,248,.4); border-radius:8px; padding:7px 10px; color:#e0e7ff; background:rgba(99,102,241,.12); font-size:11px; font-weight:600; transition:background .2s ease; }
+.lead-panel-toggle:hover { background:rgba(99,102,241,.24); }
+.lead-filter-content { padding:14px 16px 16px; }
+.lead-filter-content[hidden], .lead-result-content[hidden] { display:none; }
+.lead-filter-content label { color:#dbeafe; }
+.lead-filter-content input:not([type=checkbox]), .lead-filter-content select { color:#0f172a; }
+.lead-map-status { position:absolute; z-index:480; left:380px; bottom:14px; width:min(490px,calc(100% - 720px)); min-width:260px; border:1px solid rgba(148,163,184,.2); border-radius:14px; padding:12px 15px; color:#f8fafc; background:rgba(15,23,42,.94); box-shadow:0 18px 48px rgba(2,6,23,.34); backdrop-filter:blur(14px); }
+.lead-map-status > div[data-testid=run-summary] > div { display:flex; flex-direction:column; gap:2px; }
+.lead-map-status small { color:#94a3b8; font-size:10px; }
+.lead-map-status strong { color:#f8fafc; font-size:18px; }
+.lead-map-empty { display:flex; height:100%; align-items:center; justify-content:center; padding:20px; color:#cbd5e1; text-align:center; background:radial-gradient(ellipse at center, #1e293b, #0b1220 68%); }
+.business-qualified-badge { display:inline-flex; align-items:center; border:1px solid rgba(248,113,113,.45); border-radius:999px; padding:3px 8px; color:#fecaca; background:rgba(127,29,29,.35); font-weight:800; letter-spacing:.04em; }
+.lead-qualified-alert { animation: lead-qualified-vibrate 650ms ease-in-out 1, lead-qualified-glow 1400ms ease-out 1; }
+@keyframes lead-qualified-vibrate { 0%,100%{transform:translateX(0)} 20%{transform:translateX(-2px)} 40%{transform:translateX(2px)} 60%{transform:translateX(-1px)} 80%{transform:translateX(1px)} }
+@keyframes lead-qualified-glow { 0%{filter:drop-shadow(0 0 0 rgba(248,113,113,0))} 45%{filter:drop-shadow(0 0 8px rgba(248,113,113,.7))} 100%{filter:drop-shadow(0 0 0 rgba(248,113,113,0))} }
+.lead-qualified-marker { animation: lead-qualified-glow 1400ms ease-out 1; }
+@media (prefers-reduced-motion: reduce) { .lead-qualified-alert,.lead-qualified-marker { animation:none !important; } }
+@media (max-width: 900px) {
+  .lead-discovery-stage { min-height: 820px; height: auto; }
+  .lead-map-layer { position:relative; min-height:820px; }
+  .business-discovery-map-frame { position:absolute; min-height:820px; }
+  .lead-floating-panel { width: min(330px,calc(100% - 28px)); }
+  .lead-filter-panel { max-height: 55%; }
+  .lead-results-panel { top:auto; right:14px; bottom:auto; left:auto; width:min(310px,38vw); }
+  .business-discovery-map-grid aside { top: auto; left: 14px; right: 14px; bottom: 14px; width: auto; height: min(270px,35%); }
+  .business-discovery-map-grid > .border-t { display:none; }
+  .lead-map-status { left:14px; right:14px; bottom:300px; width:auto; min-width:0; }
+}
+@media (max-width: 560px) {
+  .lead-discovery-stage { min-height: 900px; }
+  .lead-map-layer,.business-discovery-map-frame { min-height:900px; }
+  .lead-filter-panel { top:10px; left:10px; right:10px; width:auto; max-height:48%; }
+  .lead-results-panel { display:block; top:auto; left:10px; right:10px; bottom:10px; width:auto; max-height:44%; }
+  .lead-results-panel.is-collapsed .lead-result-content { display:none; }
+  .lead-results-panel.is-open .lead-result-content { display:block; max-height:310px; overflow:auto; padding:12px; }
+  .lead-results-panel .business-discovery-map-frame { position:relative; inset:auto; height:340px; min-height:340px; border-radius:10px; }
+  .lead-results-panel .business-discovery-map-grid aside { position:relative; inset:auto; width:auto; height:190px; margin:8px 0 0; }
+  .lead-map-status { left:10px; right:10px; bottom:calc(44% + 18px); padding:9px 11px; }
+  .business-discovery-map-grid .business-discovery-map-canvas { inset:0; }
+}
+
 /* Plain CSS (not @apply) so this file never depends on the Tailwind theme. */
 body {
   background-color: #f4f6fa;
