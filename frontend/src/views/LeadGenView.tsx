@@ -2,11 +2,13 @@
 
 import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
+import Link from "next/link";
 import { DataTable } from "@/components/DataTable";
 import type { Column } from "@/components/DataTable";
 import { ExportControls } from "@/components/ExportControls";
 import { LeadDrawer } from "@/components/leads";
 import { RecentQualifiedLeads } from "@/components/recent-qualified";
+import BusinessDiscoveryMap from "@/components/business-discovery-map";
 import { Alert, Button, Card, Field, inputCls, Metric, PageHeader, ProgressBar, ScoreBar, Stepper } from "@/components/ui";
 import { useAppState, useJob } from "@/lib/app-state";
 import { api, ApiError } from "@/lib/api";
@@ -353,6 +355,16 @@ export default function LeadGenView() {
             </div>
           )}
 
+          {(busy || result) && (
+            <BusinessDiscoveryMap
+              leads={leads}
+              keyword={criteria.keyword}
+              location={[criteria.city, criteria.county, criteria.state, criteria.country].filter(Boolean).join(", ")}
+              busy={busy}
+              onSelectLead={setDetail}
+            />
+          )}
+
           {summary && summary.qualified > 0 && (
             <div data-testid="next-step-card">
               <Card>
@@ -384,6 +396,14 @@ export default function LeadGenView() {
                   </Button>
                 </div>
               </Card>
+            </div>
+          )}
+
+          {summary && summary.qualified > 0 && (
+            <div className="-mt-2 flex justify-end">
+              <Link href="/#qualified-leads-section" className="text-sm font-semibold text-brand-700 hover:underline" data-testid="view-qualified-leads">
+                View Qualified Leads →
+              </Link>
             </div>
           )}
 

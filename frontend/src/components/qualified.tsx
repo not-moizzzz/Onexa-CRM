@@ -39,6 +39,7 @@ export function QualifiedLeadsCard({
 
   return (
     <>
+      <div id="qualified-leads-section" className="scroll-mt-6">
       <Card
         className="border-cube-green/30 ring-1 ring-cube-green/10"
         title={
@@ -53,8 +54,8 @@ export function QualifiedLeadsCard({
         actions={
           <div className="flex items-center gap-2">
             <Badge value={`${qualified.length} QUALIFIED`} />
-            <Link href="/leads" className="text-sm font-medium text-brand-700 hover:underline">
-              Qualify more →
+            <Link href="/#qualified-leads-section" className="text-sm font-medium text-brand-700 hover:underline" data-testid="view-qualified-leads">
+              View Qualified Leads
             </Link>
           </div>
         }
@@ -97,6 +98,7 @@ export function QualifiedLeadsCard({
           </>
         )}
       </Card>
+      </div>
       <LeadDrawer lead={detail} onClose={() => setDetail(null)} />
     </>
   );

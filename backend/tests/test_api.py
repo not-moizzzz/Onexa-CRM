@@ -219,10 +219,19 @@ class T02Search(unittest.TestCase):
         self.assertTrue(b["batch"])
         self.assertEqual(b["batch_size"], 3)
         self.assertTrue(all(l["search_batch"] == b["batch"] for l in b["leads"]))
+        # Provider coordinates are returned for the live map but are not
+        # persisted in the existing leads table/schema.
+        self.assertEqual(b["leads"][0]["search_latitude"], 32.0809)
+        self.assertEqual(b["leads"][0]["search_longitude"], -81.0912)
+        self.assertNotIn("search_latitude", db.FIELDS)
+        self.assertNotIn("search_longitude", db.FIELDS)
         # Original Foursquare request shape
         p = FSQ_CALLS[-1]["params"]
         self.assertEqual(p["near"], "Savannah, Chatham County, Georgia, United States")
         self.assertEqual(p["query"], "Deck Design")
+        self.assertIn("latitude", p["fields"].split(","))
+        self.assertIn("longitude", p["fields"].split(","))
+        self.assertNotIn("geocodes", p["fields"].split(","))
         self.assertEqual(FSQ_CALLS[-1]["headers"]["Authorization"], "Bearer test-fsq-key")
         _, all_leads, _ = call("GET", "/api/leads")
         self.assertEqual(len(all_leads["leads"]), 3)
@@ -332,6 +341,11 @@ class T03bFindAndQualify(unittest.TestCase):
         self.assertTrue(res["batch"])
         self.assertTrue(all(l["search_batch"] == res["batch"] for l in res["leads"]))
         self.assertTrue(all(l["lead_status"] in ("QUALIFIED", "REJECTED", "REVIEW") for l in res["leads"]))
+        coordinates = {l["business_name"]: (l.get("search_latitude"), l.get("search_longitude")) for l in res["leads"]}
+        self.assertEqual(coordinates["Acme Deck Design"], (32.0809, -81.0912))
+        self.assertEqual(coordinates["Bayside Deck Design Co"], (32.0791, -81.0882))
+        self.assertIsNone(coordinates["Quiet Builders"][0])
+        self.assertIsNone(coordinates["Quiet Builders"][1])
 
         # Summary is derived from the real results, not hard-coded.
         summary = res["summary"]

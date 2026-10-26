@@ -65,6 +65,13 @@ class PipelineError(RuntimeError):
     """User-facing error (validation / configuration)."""
 
 
+def _lead_dedupe_key(item):
+    return (str(item.get("website") or "").strip().lower().rstrip("/")
+            or str(item.get("email") or "").strip().lower()
+            or str(item.get("phone") or "").strip()
+            or str(item.get("business_name") or "").strip().lower())
+
+
 # ============================================================
 # FIND BUSINESSES
 # ============================================================
@@ -103,9 +110,54 @@ def find_businesses(keyword, country, state, county, city, zip_code, limit,
 
     upsert_leads(leads)
 
+    # upsert_leads intentionally drops search-only metadata and does not
+    # mutate input rows with IDs. Resolve this search's saved rows by the same
+    # dedupe identity so coordinates can be handed through qualification.
+    saved_by_key = {
+        _lead_dedupe_key(item): item
+        for item in get_by_search_batch(str(run_id))
+    }
+
     finish_search_run(run_id, len(raw), len(leads))
 
     log(f"Found {len(leads)} unique businesses.")
+
+    # Coordinates are ephemeral search-result metadata, not lead-table fields.
+    # Keep them on the live job result for the map without changing storage.
+    native_coordinates = {}
+    coordinate_diagnostics = {}
+    for item in normalized:
+        key = _lead_dedupe_key(item)
+        if key and key not in native_coordinates:
+            native_coordinates[key] = (item.get("search_latitude"), item.get("search_longitude"))
+            coordinate_diagnostics[key] = item.get("coordinate_diagnostic", "missing")
+    for lead in leads:
+        key = _lead_dedupe_key(lead)
+        source_latitude, source_longitude = native_coordinates.get(key, (None, None))
+        saved = saved_by_key.get(key)
+        if saved and saved.get("id") is not None:
+            lead["id"] = saved["id"]
+        if source_latitude is not None and source_longitude is not None:
+            lead["search_latitude"] = source_latitude
+            lead["search_longitude"] = source_longitude
+        lead["coordinate_diagnostic"] = coordinate_diagnostics.get(key, "missing")
+        if saved is not None:
+            saved["coordinate_diagnostic"] = lead["coordinate_diagnostic"]
+
+    if leads:
+        located = sum(
+            1 for lead in leads
+            if lead.get("search_latitude") is not None and lead.get("search_longitude") is not None
+        )
+        log(f"Map coordinates: {located}/{len(leads)} businesses have valid Foursquare geocodes.")
+        diagnostics = {}
+        for lead in leads:
+            state = lead.get("coordinate_diagnostic", "missing")
+            diagnostics[state] = diagnostics.get(state, 0) + 1
+        missing = diagnostics.get("missing", 0)
+        invalid = diagnostics.get("invalid", 0)
+        if missing or invalid:
+            log(f"Foursquare coordinate details: {missing} missing, {invalid} invalid; no address-based coordinates were inferred.")
 
     return {
         "raw_count": len(raw),
@@ -122,7 +174,8 @@ def find_businesses(keyword, country, state, county, city, zip_code, limit,
 
 def qualify_leads(keyword, state, city,
                   progress: Callable = _noop, log: Callable = _noop,
-                  stage: Callable = _noop):
+                  stage: Callable = _noop,
+                  search_coordinates: Optional[dict[int, tuple[float, float]]] = None):
     """
     Enrich, analyze proposals, score and AI-qualify the leads of the MOST
     RECENT search only.
@@ -277,6 +330,13 @@ def qualify_leads(keyword, state, city,
     for l in leads:
         counts[l["lead_status"]] = counts.get(l["lead_status"], 0) + 1
 
+    # Optional ephemeral coordinate handoff used by Find & Qualify. The
+    # standalone qualify endpoint deliberately has no such handoff.
+    for lead in leads:
+        coords = search_coordinates.get(int(lead["id"])) if search_coordinates and lead.get("id") is not None else None
+        if coords:
+            lead["search_latitude"], lead["search_longitude"] = coords
+
     return {
         "processed": total,
         "skipped_sent": skipped_sent,
@@ -349,13 +409,24 @@ def find_and_qualify(keyword, country, state, county, city, zip_code, limit,
         # Keep the real stage label, append the real per-lead counter.
         progress(max(current["idx"], 1), 5, f"{current['stage']} ({i}/{n})")
 
+    coordinates_by_id = {
+        int(item["id"]): (item["search_latitude"], item["search_longitude"])
+        for item in found["leads"]
+        if item.get("id") is not None
+        and item.get("search_latitude") is not None
+        and item.get("search_longitude") is not None
+    }
     result = qualify_leads(
         keyword, state, city, progress=q_progress, log=log, stage=stage,
+        search_coordinates=coordinates_by_id,
     )
 
     progress(4, 5, "Preparing results...")
 
     leads = result["leads"]
+    preserved = sum(1 for lead in leads if lead.get("search_latitude") is not None and lead.get("search_longitude") is not None)
+    if found["unique_count"]:
+        log(f"Map coordinate handoff: {preserved}/{len(leads)} coordinates present in final Find & Qualify response.")
     summary = {
         "businesses_found": found["unique_count"],
         "qualified": sum(1 for l in leads if l.get("lead_status") == "QUALIFIED"),

@@ -3,6 +3,9 @@
 
 export interface Lead {
   id?: number;
+  /** Native Foursquare coordinates present only on live search results. */
+  search_latitude?: number | null;
+  search_longitude?: number | null;
   business_name: string;
   website: string;
   industry: string;

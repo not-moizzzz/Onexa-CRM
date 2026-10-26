@@ -126,6 +126,8 @@ def search_foursquare(
             "name,"
             "categories,"
             "location,"
+            "latitude,"
+            "longitude,"
             "tel,"
             "website,"
             "email"
@@ -203,6 +205,29 @@ def search_foursquare(
             or {}
         )
 
+        # Places Search exposes coordinates as top-level latitude/longitude
+        # fields (not a selectable `geocodes` field). Keep a response fallback
+        # for compatible payloads, but request the supported fields above.
+        geocodes = place.get("geocodes") or {}
+        main_geocode = geocodes.get("main") or geocodes
+        try:
+            raw_latitude = place.get("latitude", main_geocode.get("latitude"))
+            raw_longitude = place.get("longitude", main_geocode.get("longitude"))
+            latitude = float(raw_latitude)
+            longitude = float(raw_longitude)
+            if not (-90 <= latitude <= 90 and -180 <= longitude <= 180):
+                latitude = longitude = None
+        except (TypeError, ValueError):
+            raw_latitude = main_geocode.get("latitude")
+            raw_longitude = main_geocode.get("longitude")
+            latitude = longitude = None
+
+        coordinate_diagnostic = (
+            "valid" if latitude is not None and longitude is not None
+            else "missing" if raw_latitude is None and raw_longitude is None
+            else "invalid"
+        )
+
         categories = (
             place.get("categories")
             or []
@@ -264,6 +289,12 @@ def search_foursquare(
                     "name",
                     "",
                 ),
+
+            # Search-result-only coordinates. They are not part of the
+            # persisted lead schema; the map must use only provider data.
+            "search_latitude": latitude,
+            "search_longitude": longitude,
+            "coordinate_diagnostic": coordinate_diagnostic,
 
             "website":
                 place.get(
