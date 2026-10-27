@@ -14,4 +14,5 @@ class WebsiteScraper:
     if r.status_code>=400 or 'text/html' not in r.headers.get('content-type',''): continue
     x=extract(r.text); emails|=set(x['emails']); phones|=set(x['phones']); soup=BeautifulSoup(r.text,'html.parser'); heads += [h.get_text(' ',strip=True) for h in soup.find_all(['h1','h2','h3'])[:20]]
    except requests.RequestException: continue
-  return {'email':sorted(emails)[0] if emails else '','phone':sorted(phones)[0] if phones else '','services':', '.join(dict.fromkeys(heads))[:1000]}
+  candidates = sorted(emails)
+  return {'email':candidates[0] if candidates else '','emails':candidates,'phone':sorted(phones)[0] if phones else '','services':', '.join(dict.fromkeys(heads))[:1000]}

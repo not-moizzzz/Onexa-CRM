@@ -26,17 +26,57 @@ def _search_matches(text, keyword):
                for group in SEARCH_RELEVANCE_GROUPS)
 
 
-def score(l,keyword,state='',city=''):
- text=' '.join(str(l.get(k,'')) for k in ['business_name','industry','description','services']).lower(); s=0
- if _search_matches(text, keyword):s+=20
- loc=' '.join(str(l.get(k,'')) for k in ['state','city','country']).lower()
- if state and state_matches(l,state):s+=20
- elif city and city.lower() in loc:s+=20
- if l.get('website'):s+=10
- if l.get('email'):s+=15
- st=validate(l.get('email','')); l['email_status']=st
- if st=='VALID':s+=20
- if l.get('contact_name'):s+=10
- if l.get('description') or l.get('services'):s+=5
- # Business rule (handwritten requirements): a lead qualifies at a score of 40 or more.
- return min(s,100),('QUALIFIED' if s>=QUALIFY_THRESHOLD else 'REJECTED')
+def email_validity(lead):
+    """Return VALID, INVALID, or UNKNOWN without conflating unavailable verification with failure."""
+    current = str(lead.get("email_status") or "").strip().upper()
+    email = str(lead.get("email") or "").strip()
+    if not email:
+        return "UNKNOWN"
+    syntax = validate(email)
+    if syntax == "INVALID":
+        return "INVALID"
+    if current == "BOUNCED":
+        return "INVALID"
+    # A prior syntactic result is safe to reuse. UNKNOWN is not a negative.
+    return "VALID" if current in {"VALID", "VERIFIED"} or syntax == "VALID" else "UNKNOWN"
+
+
+def business_relevant(lead, keyword, state="", city=""):
+    """Lightweight relevance from existing business/search fields only."""
+    text = " ".join(str(lead.get(k, "")) for k in ("business_name", "industry", "description", "services")).lower()
+    matches_target = _search_matches(text, keyword)
+    location_present = bool(state or city)
+    matches_location = state_matches(lead, state) if state else (city.lower() in " ".join(str(lead.get(k, "")) for k in ("city", "state", "country")).lower() if city else True)
+    # If the provider omitted location data, keep a target-matching business
+    # for review rather than falsely classifying it as irrelevant.
+    location_unknown = location_present and not any(str(lead.get(k) or "").strip() for k in ("state", "city", "country"))
+    return matches_target and (matches_location or location_unknown), matches_target, matches_location, location_unknown
+
+
+def qualify_lead(lead, keyword, state="", city=""):
+    """Apply exactly two rules: business relevance and suitable email status."""
+    validity = email_validity(lead)
+    relevant, matches_target, matches_location, location_unknown = business_relevant(lead, keyword, state, city)
+    lead["email_status"] = validity
+    lead["lead_score"] = 0
+    lead["qualification_reason"] = ""
+
+    if not relevant:
+        lead["lead_status"] = "REJECTED"
+        lead["qualification_reason"] = "Business does not match the requested business type or location."
+    elif validity == "INVALID":
+        lead["lead_status"] = "REJECTED"
+        lead["qualification_reason"] = "No suitable syntactically valid email address is available."
+    elif validity == "UNKNOWN" or location_unknown:
+        lead["lead_status"] = "REVIEW"
+        lead["qualification_reason"] = "Business appears relevant, but email validity or location is unknown."
+    else:
+        lead["lead_status"] = "QUALIFIED"
+        lead["qualification_reason"] = "Business matches the target and has a syntactically valid email."
+    return lead["lead_status"]
+
+
+def score(l, keyword, state="", city=""):
+    """Backward-compatible wrapper returning legacy (score,status) shape."""
+    status = qualify_lead(l, keyword, state, city)
+    return int(l.get("lead_score") or 0), status

@@ -347,21 +347,20 @@ class T03Qualify(unittest.TestCase):
         acme = by["Acme Deck Design"]
         self.assertEqual(acme["email"], "hello@acmedecks.test")  # scraped from /contact
         self.assertEqual(acme["email_status"], "VALID")
-        self.assertEqual(acme["lead_score"], 90)
         self.assertEqual(acme["lead_status"], "QUALIFIED")
-        self.assertTrue(acme["ai_analysis"]["relevant"])  # Gemini ran (score >= 60)
-        self.assertIn("proposal_lead_quality", acme)
-        self.assertIn("recommended_proposal", acme)
+        self.assertIn("qualification_reason", acme)
+        self.assertEqual(acme["prospect_fit"], "uncertain")
+        self.assertTrue(acme["recommended_proposal"])
 
         self.assertEqual(by["Bayside Deck Design Co"]["lead_status"], "QUALIFIED")
         quiet = by["Quiet Builders"]
         self.assertEqual(quiet["lead_status"], "REJECTED")
-        self.assertEqual(quiet["ai_analysis"], "")  # no AI below 60
+        self.assertEqual(quiet["email_status"], "UNKNOWN")
 
         _, q, _ = call("GET", "/api/leads/qualified")
         self.assertEqual({l["business_name"] for l in q["leads"]}, {"Acme Deck Design", "Bayside Deck Design Co"})
-        # AI analysis persisted as JSON text
-        self.assertTrue(json.loads(q["leads"][0]["ai_analysis"])["relevant"])
+        # Lead qualification no longer calls AI; email enrichment still works.
+        self.assertEqual(fakes.FakeGemini.calls, [])
 
         # Enrichment found new emails: rows are replaced in place, not duplicated
         _, after, _ = call("GET", "/api/leads")
@@ -520,9 +519,7 @@ class T05SendRules(unittest.TestCase):
         )
         _, b, _ = call("GET", "/api/leads/sendable")
         names = [l["business_name"] for l in b["leads"]]
-        # ordered by lead_score DESC (Acme and Bayside tie at 90)
-        self.assertEqual(set(names[:2]), {"Acme Deck Design", "Bayside Deck Design Co"})
-        self.assertEqual(names[2:], ["R6 ready+verified"])
+        self.assertEqual(set(names), {"Acme Deck Design", "Bayside Deck Design Co", "R6 ready+verified"})
 
 
 class T06Send(unittest.TestCase):
@@ -839,15 +836,58 @@ class T08Units(unittest.TestCase):
         self.assertTrue(Path(settings.database_path).is_absolute())
         self.assertTrue(Path(settings.export_dir).is_absolute())
 
-    def test_scorer_unchanged(self):
+    def test_two_rule_qualification(self):
+        from leads.scorer import qualify_lead
+
+        base = {"business_name": "Studio North", "industry": "Architecture firm", "state": "IL", "website": "https://studio.test"}
+        valid = {**base, "email": "hello@studio.test"}
+        self.assertEqual(qualify_lead(valid, "architect", "Illinois"), "QUALIFIED")
+        self.assertEqual(valid["email_status"], "VALID")
+
+        malformed = {**base, "email": "not-an-address"}
+        self.assertEqual(qualify_lead(malformed, "architecture", "Illinois"), "REJECTED")
+        self.assertEqual(malformed["email_status"], "INVALID")
+
+        irrelevant = {"business_name": "Bakery", "industry": "Food", "state": "IL", "website": "https://bakery.test", "email": "hello@bakery.test"}
+        self.assertEqual(qualify_lead(irrelevant, "architect", "Illinois"), "REJECTED")
+
+        unknown = {**base, "email": "", "email_status": "UNKNOWN"}
+        self.assertEqual(qualify_lead(unknown, "architect", "Illinois"), "REVIEW")
+        self.assertEqual(unknown["email_status"], "UNKNOWN")
+
+        bounced = {**base, "email": "hello@studio.test", "email_status": "BOUNCED"}
+        self.assertEqual(qualify_lead(bounced, "architect", "Illinois"), "REJECTED")
+
+        # Website text and AI/customer-partner-competitor fit are not criteria.
+        minimal_site = {"business_name": "Architectural Studio", "industry": "Architecture", "state": "Illinois", "email": "info@minimal.test"}
+        self.assertEqual(qualify_lead(minimal_site, "architect", "Illinois"), "QUALIFIED")
+        minimal_site["prospect_fit"] = "competitor"
+        self.assertEqual(minimal_site["lead_status"], "QUALIFIED")
+
+    def test_email_candidate_selection_prefers_valid_over_malformed(self):
+        from enrichment.email_verifier import validate
+
+        candidates = ["bad-address", "sales@studio.example", "also-bad"]
+        valid = [address for address in candidates if validate(address) == "VALID"]
+        self.assertEqual(valid, ["sales@studio.example"])
+
+    def test_unknown_email_stays_review_not_rejected(self):
+        from leads.scorer import qualify_lead
+
+        lead = {"business_name": "Architecture Studio", "industry": "Architecture", "state": "Illinois", "email": "", "email_status": "UNKNOWN"}
+        self.assertEqual(qualify_lead(lead, "architect", "Illinois"), "REVIEW")
+        self.assertEqual(lead["email_status"], "UNKNOWN")
+
+    def test_scorer_matches_state_code(self):
         from leads.scorer import score
 
-        lead = {"business_name": "Deck Co", "state": "Georgia", "website": "w", "email": "a@b.co", "services": "x"}
-        self.assertEqual(score(lead, "deck", "Georgia", ""), (90, "QUALIFIED"))
-        self.assertEqual(score({"business_name": "x"}, "deck"), (0, "REJECTED"))
+        lead = {"business_name": "Deck Co", "state": "AL", "city": "Loxley", "website": "w", "email": "a@b.co", "services": "x"}
+        self.assertEqual(score(dict(lead), "deck", "Alabama", "")[1], "QUALIFIED")
+        self.assertEqual(score(dict(lead), "deck", "AL", "")[1], "QUALIFIED")
+        self.assertEqual(score(dict(lead), "deck", "California", "")[1], "REJECTED")
 
     def test_architecture_search_terms_match_related_firm_categories(self):
-        from leads.scorer import score
+        from leads.scorer import qualify_lead
 
         # Search-category synonyms should identify firms even when the exact
         # typed phrase is not present; qualification score remains separate
@@ -860,14 +900,12 @@ class T08Units(unittest.TestCase):
             "email": "hello@studio.example",
             "email_status": "VALID",
         }
-        value, status = score(firm, "architect", "Illinois")
-        self.assertGreaterEqual(value, 40)
+        status = qualify_lead(firm, "architect", "Illinois")
         self.assertEqual(status, "QUALIFIED")
 
         no_email = {**firm, "email": "", "email_status": "UNKNOWN"}
-        value, status = score(no_email, "architecture", "Illinois")
-        self.assertGreaterEqual(value, 40)
-        self.assertEqual(status, "QUALIFIED")
+        status = qualify_lead(no_email, "architecture", "Illinois")
+        self.assertEqual(status, "REVIEW")
         self.assertEqual(no_email["email_status"], "UNKNOWN")
 
     def test_scorer_matches_state_code(self):
@@ -875,9 +913,9 @@ class T08Units(unittest.TestCase):
 
         # Foursquare stores "AL"; the UI sends "Alabama".
         lead = {"business_name": "Deck Co", "state": "AL", "city": "Loxley", "website": "w", "email": "a@b.co", "services": "x"}
-        self.assertEqual(score(dict(lead), "deck", "Alabama", "")[0], 90)
-        self.assertEqual(score(dict(lead), "deck", "AL", "")[0], 90)
-        self.assertEqual(score(dict(lead), "deck", "California", "")[0], 70)
+        self.assertEqual(score(dict(lead), "deck", "Alabama", "")[1], "QUALIFIED")
+        self.assertEqual(score(dict(lead), "deck", "AL", "")[1], "QUALIFIED")
+        self.assertEqual(score(dict(lead), "deck", "California", "")[1], "REJECTED")
 
 
 if __name__ == "__main__":
@@ -1486,13 +1524,6 @@ class T10Workflows(unittest.TestCase):
         self.assertEqual(c["drafts"], {"APPROVED": 1})
         s, _, _ = call("POST", "/api/drafts/generate", {"lead_ids": ids, "proposal_id": "999"})
         self.assertEqual(s, 400)
-
-    def test_14_scorer_threshold_is_40(self):
-        from leads.scorer import score
-
-        self.assertEqual(score({"business_name": "x", "website": "w", "email": "a@b.co"}, "deck")[1], "QUALIFIED")  # 45
-        self.assertEqual(score({"business_name": "x", "website": "w", "email": "bad"}, "deck")[1], "REJECTED")  # 25
-
 
 class T11Robustness(unittest.TestCase):
     def test_jwt_rbac_registration_and_admin_approval(self):

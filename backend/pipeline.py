@@ -44,6 +44,7 @@ from database.db import (
 from scraper.website_scraper import WebsiteScraper
 from leads.cleaner import deduplicate
 from leads.scorer import score
+from enrichment.email_verifier import validate as validate_email
 from ai.gemini_client import GeminiClient
 from ai.email_generator import generate_email, recipient_name
 from ai.qualifier import qualify
@@ -247,24 +248,38 @@ def qualify_leads(keyword, state, city,
 
         if lead.get("website"):
             try:
+                previous_email = str(lead.get("email") or "").strip().lower()
                 enriched = scraper.enrich(lead["website"])
                 lead.update({k: v for k, v in enriched.items() if v})
+                email_candidates = list(enriched.get("emails") or [])
+                if enriched.get("email"):
+                    email_candidates.insert(0, enriched["email"])
+                existing_email = str(lead.get("email") or "").strip()
+                if existing_email:
+                    email_candidates.insert(0, existing_email)
+                seen_emails = set()
+                email_candidates = [email for email in email_candidates
+                                    if email and not (email.strip().lower() in seen_emails
+                                                      or seen_emails.add(email.strip().lower()))]
+                valid_candidates = [email for email in email_candidates if validate_email(email) == "VALID"]
+                if valid_candidates:
+                    lead["email"] = valid_candidates[0]
+                new_email = str(lead.get("email") or "").strip().lower()
+                if new_email != previous_email:
+                    lead["email_status"] = "UNKNOWN"
             except Exception as e:
                 lead["last_error"] = str(e)
 
-        # ------------------------------------------------
-        # PROPOSAL ENGINE ANALYSIS
-        # ------------------------------------------------
-
+        # Preserve proposal context for existing email-draft workflows using
+        # provider/company fields only. This metadata never affects status.
         try:
             proposal_analysis = analyze_lead(
                 company_name=lead.get("business_name", ""),
                 category=lead.get("industry", ""),
                 description=lead.get("description", ""),
-                website=lead.get("website", ""),
-                website_text=lead.get("website_text") or lead.get("services", ""),
+                website="",
+                website_text="",
             )
-
             lead["proposal_lead_quality"] = proposal_analysis.get("lead_quality", "")
             lead["proposal_lead_quality_score"] = proposal_analysis.get("lead_quality_score", 0)
             lead["proposal_lead_quality_reasons"] = proposal_analysis.get("lead_quality_reasons", [])
@@ -274,12 +289,11 @@ def qualify_leads(keyword, state, city,
             lead["relevant_proposal_lines"] = proposal_analysis.get("relevant_proposal_lines", [])
             lead["competitor_signals"] = proposal_analysis.get("competitor_signals", [])
             lead["proposal_matches"] = proposal_analysis.get("all_proposal_matches", [])
-
         except Exception as e:
             lead["proposal_analysis_error"] = str(e)
 
         # ------------------------------------------------
-        # LEAD SCORING
+        # TWO-RULE LEAD QUALIFICATION
         # ------------------------------------------------
 
         stage("Verifying email addresses...")
@@ -291,29 +305,10 @@ def qualify_leads(keyword, state, city,
         if lead["lead_status"] == "QUALIFIED":
             lead["qualified_at"] = now_iso()
 
-        # ------------------------------------------------
-        # AI QUALIFICATION
-        # ------------------------------------------------
-
-        # Runs for leads that pass the scorer (QUALIFIED: score >= 40).
-        # REVIEW is kept for leads saved by older versions.
+        # AI fit/proposal analysis is descriptive metadata, not an additional
+        # qualification gate. Do not spend tokens merely to decide lead status.
         stage("Qualifying leads...")
         ai_result = None
-        if ai and lead["lead_status"] in ("QUALIFIED", "REVIEW"):
-            try:
-                ai_result = qualify(
-                    ai, lead, keyword,
-                    proposals=proposals,
-                    engine_hint={
-                        "proposal_id": lead.get("recommended_proposal_id"),
-                        "proposal": lead.get("recommended_proposal"),
-                        "competitor_signals": lead.get("competitor_signals", []),
-                    },
-                )
-                lead["ai_analysis"] = ai_result
-            except Exception as e:
-                lead["ai_analysis"] = {"error": str(e)}
-
         _assign_proposal_fit_recipient(lead, ai_result, proposals, default_type)
 
     progress(total, total, "Saving results")
