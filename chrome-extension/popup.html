@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Cuibex Website Collector</title>
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body>
+    <main>
+      <div class="brand"><span class="mark">C</span><div><strong>Cuibex</strong><small>Directory Website Collector</small></div></div>
+      <p class="notice">Reads links visible on the open page only. It does not sign in, bypass CAPTCHAs, or access hidden listings. After installing or reloading this extension, reload the directory tab and open the extension from its toolbar icon.</p>
+      <div id="active-tab" class="active-tab">Checking active tab…</div>
+      <button id="collect" type="button">Extract Websites</button>
+      <div id="status" role="status" aria-live="polite">Ready to inspect this page.</div>
+      <section id="summary" hidden>
+        <div class="counts"><span><b id="eligible">0</b> eligible</span><span><b id="duplicates">0</b> duplicates</span><span><b id="rejected">0</b> excluded</span></div>
+        <ul id="results"></ul>
+        <button id="copy" class="secondary" type="button">Copy all website URLs</button>
+      </section>
+      <small class="footnote">Directory permission and official-site attribution are not verified automatically. Review every URL in Cuibex before use.</small>
+    </main>
+    <script src="popup.js"></script>
+  </body>
+</html>

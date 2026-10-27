@@ -846,6 +846,30 @@ class T08Units(unittest.TestCase):
         self.assertEqual(score(lead, "deck", "Georgia", ""), (90, "QUALIFIED"))
         self.assertEqual(score({"business_name": "x"}, "deck"), (0, "REJECTED"))
 
+    def test_architecture_search_terms_match_related_firm_categories(self):
+        from leads.scorer import score
+
+        # Search-category synonyms should identify firms even when the exact
+        # typed phrase is not present; qualification score remains separate
+        # from email verification/send eligibility.
+        firm = {
+            "business_name": "Studio Example",
+            "industry": "Architecture Firm",
+            "state": "IL",
+            "website": "https://studio.example",
+            "email": "hello@studio.example",
+            "email_status": "VALID",
+        }
+        value, status = score(firm, "architect", "Illinois")
+        self.assertGreaterEqual(value, 40)
+        self.assertEqual(status, "QUALIFIED")
+
+        no_email = {**firm, "email": "", "email_status": "UNKNOWN"}
+        value, status = score(no_email, "architecture", "Illinois")
+        self.assertGreaterEqual(value, 40)
+        self.assertEqual(status, "QUALIFIED")
+        self.assertEqual(no_email["email_status"], "UNKNOWN")
+
     def test_scorer_matches_state_code(self):
         from leads.scorer import score
 

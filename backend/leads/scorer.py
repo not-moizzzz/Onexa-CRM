@@ -5,9 +5,30 @@ def state_matches(l,state):
  lead_state=str(l.get('state','')).strip().lower(); want=state.strip().lower()
  return want in ' '.join(str(l.get(k,'')) for k in ['state','city','country']).lower() or lead_state==STATE_CODES.get(want,want) or STATE_CODES.get(lead_state,lead_state)==STATE_CODES.get(want,want)
 QUALIFY_THRESHOLD=40
+
+# Broad business-type aliases for the requested professional-services lead
+# pool. These let related architecture firms qualify even when the user's
+# search phrase differs from the category text returned by the provider.
+SEARCH_RELEVANCE_GROUPS = (
+    ("architect", "architects", "architectural", "architecture"),
+)
+
+
+def _search_matches(text, keyword):
+    text = str(text or "").lower()
+    phrase = str(keyword or "").strip().lower()
+    if phrase and phrase in text:
+        return True
+    tokens = [token for token in phrase.split() if len(token) > 2]
+    if tokens and any(token in text for token in tokens):
+        return True
+    return any(any(alias in text for alias in group) and any(alias in phrase for alias in group)
+               for group in SEARCH_RELEVANCE_GROUPS)
+
+
 def score(l,keyword,state='',city=''):
  text=' '.join(str(l.get(k,'')) for k in ['business_name','industry','description','services']).lower(); s=0
- if keyword.lower() in text:s+=20
+ if _search_matches(text, keyword):s+=20
  loc=' '.join(str(l.get(k,'')) for k in ['state','city','country']).lower()
  if state and state_matches(l,state):s+=20
  elif city and city.lower() in loc:s+=20
