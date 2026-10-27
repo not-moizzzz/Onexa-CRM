@@ -225,139 +225,127 @@ export default function LeadGenView() {
         title="Google leads"
         description="Search for businesses, collect contact details, verify emails and qualify every lead in one run."
       />
-      <Stepper steps={WORKFLOW_STEPS} current={1} className="mb-6" />
+      <Stepper steps={WORKFLOW_STEPS} current={1} className="mb-4" />
 
-      <div className="mt-6 flex flex-col gap-4">
+      <div className="mt-4 flex flex-col gap-3">
         <div className="lead-discovery-stage" data-testid="lead-discovery-stage">
-          <section className={`lead-floating-panel lead-filter-panel ${filtersOpen ? "is-open" : "is-collapsed"}`} aria-label="Search filters">
+          <section className={`lead-floating-panel lead-filter-panel ${filtersOpen ? "is-open" : "is-collapsed"} ${pastLeadsOpen ? "has-past-leads" : ""}`} aria-label="Search filters and recent qualified leads">
             <div className="lead-panel-heading">
               <div>
-                <p className="lead-panel-eyebrow">DISCOVERY FILTERS</p>
-                <h2 className="lead-panel-title">New search</h2>
+                <p className="lead-panel-eyebrow">GOOGLE LEADS</p>
+                <h2 className="lead-panel-title">Find &amp; qualify businesses</h2>
               </div>
               <button type="button" className="lead-panel-toggle" onClick={() => setFiltersOpen((open) => !open)} aria-expanded={filtersOpen} aria-controls="lead-search-form">
                 {filtersOpen ? "Collapse" : "Filters"}
               </button>
             </div>
-            <div id="lead-search-form" className="lead-filter-content" hidden={!filtersOpen}>
-          {loadErr && (
-            <div className="mb-4">
-              <Alert tone="error">{loadErr}</Alert>
-            </div>
-          )}
-          <form className="space-y-4" onSubmit={submit} noValidate>
-            <Field label="Business type" htmlFor="keyword">
-              <input
-                id="keyword"
-                className={inputCls}
-                placeholder="e.g. deck builder, roofer, kitchen remodel"
-                value={criteria.keyword}
-                onChange={(e) => setCriteria({ keyword: e.target.value })}
-                autoComplete="off"
-                disabled={busy}
-              />
-            </Field>
+            <div className="lead-search-layout">
+              <div id="lead-search-form" className="lead-filter-content" hidden={!filtersOpen}>
+                {loadErr && <div className="lead-form-alert"><Alert tone="error">{loadErr}</Alert></div>}
+                <form className="lead-filter-form" onSubmit={submit} noValidate>
+                  <Field label="Business type" htmlFor="keyword">
+                    <input
+                      id="keyword"
+                      className={inputCls}
+                      placeholder="e.g. deck builder, roofer, kitchen remodel"
+                      value={criteria.keyword}
+                      onChange={(e) => setCriteria({ keyword: e.target.value })}
+                      autoComplete="off"
+                      disabled={busy}
+                    />
+                  </Field>
 
-            <Field label="State" htmlFor="state">
-              <select
-                id="state"
-                className={inputCls}
-                value={criteria.state}
-                onChange={(e) => setCriteria({ state: e.target.value, county: "" })}
-                disabled={busy}
-              >
-                <option value="">Select a State</option>
-                {states.map((s) => (
-                  <option key={s} value={s}>
-                    {s}
-                  </option>
-                ))}
-              </select>
-            </Field>
+                  <Field label="State" htmlFor="state">
+                    <select
+                      id="state"
+                      className={inputCls}
+                      value={criteria.state}
+                      onChange={(e) => setCriteria({ state: e.target.value, county: "" })}
+                      disabled={busy}
+                    >
+                      <option value="">Select a State</option>
+                      {states.map((s) => <option key={s} value={s}>{s}</option>)}
+                    </select>
+                  </Field>
 
-            <Field label="County" htmlFor="county">
-              <select
-                id="county"
-                className={inputCls}
-                value={criteria.county}
-                disabled={busy || !criteria.state}
-                onChange={(e) => setCriteria({ county: e.target.value })}
-              >
-                <option value="">{criteria.state ? "Select a County" : "Select a State First"}</option>
-                {counties.map((c) => (
-                  <option key={c} value={c}>
-                    {c}
-                  </option>
-                ))}
-              </select>
-            </Field>
+                  <Field label="County" htmlFor="county">
+                    <select
+                      id="county"
+                      className={inputCls}
+                      value={criteria.county}
+                      disabled={busy || !criteria.state}
+                      onChange={(e) => setCriteria({ county: e.target.value })}
+                    >
+                      <option value="">{criteria.state ? "Select a County" : "Select a State First"}</option>
+                      {counties.map((c) => <option key={c} value={c}>{c}</option>)}
+                    </select>
+                  </Field>
 
-            <div className="grid grid-cols-2 gap-3">
-              <Field label="City (optional)" htmlFor="city">
-                <input
-                  id="city"
-                  className={inputCls}
-                  placeholder="e.g. Savannah"
-                  value={criteria.city}
-                  onChange={(e) => setCriteria({ city: e.target.value })}
-                  disabled={busy}
-                />
-              </Field>
-              <Field label="ZIP (optional)" htmlFor="zip">
-                <input
-                  id="zip"
-                  className={inputCls}
-                  value={criteria.zip_code}
-                  onChange={(e) => setCriteria({ zip_code: e.target.value })}
-                  disabled={busy}
-                />
-              </Field>
-            </div>
+                  <div className="lead-location-fields">
+                    <Field label="City (optional)" htmlFor="city">
+                      <input
+                        id="city"
+                        className={inputCls}
+                        placeholder="e.g. Savannah"
+                        value={criteria.city}
+                        onChange={(e) => setCriteria({ city: e.target.value })}
+                        disabled={busy}
+                      />
+                    </Field>
+                    <Field label="ZIP (optional)" htmlFor="zip">
+                      <input
+                        id="zip"
+                        className={inputCls}
+                        value={criteria.zip_code}
+                        onChange={(e) => setCriteria({ zip_code: e.target.value })}
+                        disabled={busy}
+                      />
+                    </Field>
+                  </div>
 
-            <Field label="Number of leads" htmlFor="limit" hint="1–50 businesses per run">
-              <input
-                id="limit"
-                type="number"
-                min={1}
-                max={50}
-                className={inputCls}
-                value={criteria.limit}
-                onChange={(e) => setCriteria({ limit: Math.max(1, Math.min(50, Number(e.target.value) || 1)) })}
-                disabled={busy}
-              />
-            </Field>
+                  <Field label="Number of leads" htmlFor="limit" hint="1–50 businesses per run">
+                    <input
+                      id="limit"
+                      type="number"
+                      min={1}
+                      max={50}
+                      className={inputCls}
+                      value={criteria.limit}
+                      onChange={(e) => setCriteria({ limit: Math.max(1, Math.min(50, Number(e.target.value) || 1)) })}
+                      disabled={busy}
+                    />
+                  </Field>
 
-            {warning && <Alert tone="warning">{warning}</Alert>}
-            {startError && <Alert tone="error">{startError}</Alert>}
+                  {warning && <div className="lead-form-alert"><Alert tone="warning">{warning}</Alert></div>}
+                  {startError && <div className="lead-form-alert"><Alert tone="error">{startError}</Alert></div>}
 
-            <Button type="submit" className="w-full" loading={busy} data-testid="find-qualify-button">
-              {busy ? "Working…" : "Find & Qualify Leads"}
-            </Button>
-          </form>
-            </div>
-          </section>
-
-          <section className={`lead-floating-panel lead-results-panel ${pastLeadsOpen ? "is-open" : "is-collapsed"}`} aria-label="Business results and recent qualified leads">
-            <div className="lead-panel-heading">
-              <div>
-                <p className="lead-panel-eyebrow">RECENT QUALIFIED LEADS</p>
-                <h2 className="lead-panel-title">Recent qualified leads</h2>
+                  <Button type="submit" className="w-full" loading={busy} data-testid="find-qualify-button">
+                    {busy ? "Working…" : "Find & Qualify Leads"}
+                  </Button>
+                </form>
               </div>
-              <button type="button" className="lead-panel-toggle" onClick={() => setPastLeadsOpen((open) => !open)} aria-expanded={pastLeadsOpen} aria-controls="lead-result-content">
-                {pastLeadsOpen ? "Hide past campaigns" : "View Past Campaigns"}
-              </button>
-            </div>
-            <div id="lead-result-content" className="lead-result-content" hidden={!pastLeadsOpen}>
-              <div className="mt-3 border-t border-white/10 pt-3">
-                <p className="mb-2 text-xs font-semibold uppercase tracking-wider text-slate-300">Past qualified leads</p>
-                <RecentQualifiedLeads
-                  onWriteEmail={(selectedLeads) =>
-                    startCampaign(
-                      selectedLeads,
-                      selectedLeads.length === 1 && selectedLeads[0].id != null ? [selectedLeads[0].id] : undefined,
-                    )
-                  }
-                />
+              <div className="lead-results-panel">
+                <div className="lead-panel-heading lead-results-heading">
+                  <div>
+                    <p className="lead-panel-eyebrow">PAST CAMPAIGNS</p>
+                    <h2 className="lead-panel-title">Recent qualified leads</h2>
+                  </div>
+                  <button type="button" className="lead-panel-toggle" onClick={() => setPastLeadsOpen((open) => !open)} aria-expanded={pastLeadsOpen} aria-controls="lead-result-content">
+                    {pastLeadsOpen ? "Hide past campaigns" : "View Past Campaigns"}
+                  </button>
+                </div>
+                <div id="lead-result-content" className="lead-result-content" hidden={!pastLeadsOpen}>
+                  <div className="lead-past-leads-body">
+                    <RecentQualifiedLeads
+                      onWriteEmail={(selectedLeads) =>
+                        startCampaign(
+                          selectedLeads,
+                          selectedLeads.length === 1 && selectedLeads[0].id != null ? [selectedLeads[0].id] : undefined,
+                        )
+                      }
+                    />
+                  </div>
+                </div>
               </div>
             </div>
           </section>

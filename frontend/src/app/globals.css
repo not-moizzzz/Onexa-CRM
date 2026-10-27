@@ -69,24 +69,39 @@ html {
   overflow: hidden;
   color: #172b45;
   border: 1px solid #e1e7ef;
-  border-radius: 16px;
+  border-radius: 14px;
   background: #fff;
   box-shadow: 0 8px 22px rgba(15, 35, 62, .06);
 }
-.lead-filter-panel { max-height: none; overflow: visible; }
-.lead-results-panel { display: block; }
-.lead-results-panel .lead-result-content { max-height: 320px; overflow: auto; padding: 12px 16px; }
-.lead-panel-heading { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:13px 16px; }
-.lead-filter-panel .lead-panel-heading { border-bottom:1px solid #edf1f5; }
+.lead-filter-panel { max-height: none; overflow: hidden; }
+.lead-search-layout { display:grid; grid-template-columns:minmax(0, 1fr) minmax(260px, .68fr); align-items:stretch; }
+.lead-filter-panel:not(.has-past-leads) .lead-search-layout { grid-template-columns:minmax(0, 1fr) minmax(240px, .55fr); }
+.lead-filter-panel:not(.has-past-leads) .lead-results-panel { border-left:1px solid #edf1f5; }
+.lead-results-panel { display:flex; flex-direction:column; min-width:0; border-left:1px solid #edf1f5; background:linear-gradient(180deg,#fff 0%,#fbfcfe 100%); }
+.lead-results-heading { min-height:0; }
+.lead-results-panel .lead-result-content { max-height:360px; overflow:auto; padding:0 14px 12px; }
+.lead-past-leads-body { border-top:1px solid #edf1f5; padding-top:10px; }
+.lead-panel-heading { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:10px 14px; }
+.lead-filter-panel > .lead-panel-heading { border-bottom:1px solid #edf1f5; }
 .lead-panel-eyebrow { margin:0; color:#61748c; font-size:10px; font-weight:700; letter-spacing:.14em; }
-.lead-panel-title { margin:3px 0 0; color:#142b47; font-size:15px; font-weight:700; }
-.lead-panel-toggle { flex:none; border:1px solid #d8e0e9; border-radius:9px; padding:7px 11px; color:#1b385a; background:#f8fafc; font-size:12px; font-weight:650; transition:background .2s ease,border-color .2s ease; }
+.lead-panel-title { margin:2px 0 0; color:#142b47; font-size:14px; font-weight:700; }
+.lead-panel-toggle { flex:none; border:1px solid #d8e0e9; border-radius:8px; padding:6px 9px; color:#1b385a; background:#f8fafc; font-size:11px; font-weight:650; transition:background .2s ease,border-color .2s ease; }
 .lead-panel-toggle:hover { border-color:#bdcad9; background:#eef3f8; }
 .lead-panel-toggle:focus-visible { outline:3px solid rgba(20, 86, 145, .25); outline-offset:2px; }
-.lead-filter-content { padding:14px 16px 16px; }
+.lead-filter-content { min-width:0; padding:10px 14px 12px; }
 .lead-filter-content[hidden], .lead-result-content[hidden] { display:none; }
 .lead-filter-content label { color:#314862; }
 .lead-filter-content input:not([type=checkbox]), .lead-filter-content select { color:#0f172a; }
+.lead-filter-form { display:grid; grid-template-columns:repeat(6,minmax(0,1fr)); align-items:end; gap:8px 10px; }
+.lead-filter-form > :nth-child(1) { grid-column:span 3; }
+.lead-filter-form > :nth-child(2), .lead-filter-form > :nth-child(3) { grid-column:span 1; }
+.lead-filter-form > .lead-location-fields { grid-column:span 4; display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; }
+.lead-filter-form > :nth-child(5) { grid-column:span 2; }
+.lead-filter-form > :nth-child(6), .lead-filter-form > :nth-child(7) { grid-column:1 / -1; }
+.lead-filter-form > :nth-child(7) { margin-top:-2px; }
+.lead-filter-form > button { grid-column:1 / -1; margin-top:1px; min-height:36px; padding-block:7px; }
+.lead-filter-content label { font-size:12px; }
+.lead-filter-content input:not([type=checkbox]), .lead-filter-content select { min-height:36px; padding-block:6px; font-size:13px; }
 .lead-map-status { position:relative; width:100%; min-width:0; border:1px solid #e1e7ef; border-radius:14px; padding:12px 15px; color:#172b45; background:#fff; box-shadow:0 8px 22px rgba(15, 35, 62, .05); }
 .lead-map-status > div[data-testid=run-summary] > div { display:flex; flex-direction:column; gap:2px; }
 .lead-map-status small { color:#6b7e94; font-size:10px; }
@@ -100,19 +115,29 @@ html {
 @keyframes lead-marker-pulse { 0%,100% { filter:drop-shadow(0 0 0 rgba(190,24,54,0)); } 50% { filter:drop-shadow(0 0 5px rgba(190,24,54,.72)); } }
 @media (prefers-reduced-motion: reduce) { .lead-qualified-alert,.lead-qualified-marker { animation:none !important; } }
 @media (max-width: 900px) {
+  .lead-search-layout, .lead-filter-panel:not(.has-past-leads) .lead-search-layout { grid-template-columns:minmax(0, 1fr); }
+  .lead-filter-panel:not(.has-past-leads) .lead-results-panel, .lead-results-panel { border-top:1px solid #edf1f5; border-left:0; }
+  .lead-filter-form { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .lead-filter-form > :nth-child(1), .lead-filter-form > :nth-child(2), .lead-filter-form > :nth-child(3), .lead-filter-form > .lead-location-fields, .lead-filter-form > :nth-child(5) { grid-column:span 1; }
+  .lead-filter-form > :nth-child(6), .lead-filter-form > :nth-child(7), .lead-filter-form > .lead-form-alert, .lead-filter-form > button { grid-column:1 / -1; }
   .lead-map-layer { height:640px; }
   .business-discovery-map-grid { grid-template-columns:minmax(0,1fr) minmax(210px,250px); }
 }
 @media (max-width: 680px) {
+  .lead-panel-heading { align-items:flex-start; }
+  .lead-filter-form { grid-template-columns:minmax(0,1fr); }
+  .lead-filter-form > :nth-child(1), .lead-filter-form > :nth-child(2), .lead-filter-form > :nth-child(3), .lead-filter-form > .lead-location-fields, .lead-filter-form > :nth-child(5), .lead-filter-form > :nth-child(6), .lead-filter-form > :nth-child(7), .lead-filter-form > .lead-form-alert, .lead-filter-form > button { grid-column:1 / -1; }
   .lead-map-layer { height:720px; }
   .business-discovery-map-grid { grid-template-columns:minmax(0,1fr); grid-template-rows:minmax(380px,1fr) 260px auto; }
   .business-discovery-map-grid aside { grid-row:2; border-top:1px solid #e6ebf1; border-left:0; }
   .business-discovery-map-grid > .border-t { grid-row:3; }
 }
 @media (max-width: 420px) {
+  .lead-panel-heading { gap:8px; padding:9px 10px; }
+  .lead-filter-content { padding:9px 10px 10px; }
+  .lead-results-panel .lead-result-content { padding-inline:10px; }
   .lead-map-layer { height:740px; min-height:0; border-radius:14px; }
   .business-discovery-map-grid { grid-template-rows:minmax(360px,1fr) 260px auto; }
-  .lead-filter-content { padding:12px; }
 }
 
 /* Plain CSS (not @apply) so this file never depends on the Tailwind theme. */
