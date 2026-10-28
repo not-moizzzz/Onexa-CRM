@@ -202,6 +202,35 @@ def init_outreach():
                 lease_until TEXT
             );
             CREATE INDEX IF NOT EXISTS ix_drafts_campaign ON email_drafts(campaign_id);
+            CREATE TABLE IF NOT EXISTS website_outreach_batches (
+                id TEXT PRIMARY KEY,
+                source TEXT NOT NULL DEFAULT 'manual',
+                created_at TEXT NOT NULL,
+                status TEXT NOT NULL DEFAULT 'QUEUED',
+                total INTEGER NOT NULL DEFAULT 0,
+                processed INTEGER NOT NULL DEFAULT 0,
+                emails_found INTEGER NOT NULL DEFAULT 0,
+                no_email INTEGER NOT NULL DEFAULT 0,
+                failed INTEGER NOT NULL DEFAULT 0
+            );
+            CREATE TABLE IF NOT EXISTS website_outreach_batch_items (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                batch_id TEXT NOT NULL,
+                position INTEGER NOT NULL,
+                url TEXT NOT NULL,
+                source_lead_id INTEGER,
+                original_source TEXT NOT NULL DEFAULT '',
+                source_campaign_id TEXT NOT NULL DEFAULT '',
+                source_status TEXT NOT NULL DEFAULT '',
+                status TEXT NOT NULL DEFAULT 'PENDING',
+                lead_id INTEGER,
+                email TEXT NOT NULL DEFAULT '',
+                error TEXT NOT NULL DEFAULT '',
+                updated_at TEXT NOT NULL,
+                UNIQUE(batch_id, position),
+                FOREIGN KEY(batch_id) REFERENCES website_outreach_batches(id) ON DELETE CASCADE
+            );
+            CREATE INDEX IF NOT EXISTS ix_website_batch_items_batch ON website_outreach_batch_items(batch_id, position);
             """
         )
         # Columns added by later versions; existing databases get them
@@ -220,6 +249,14 @@ def init_outreach():
             for col, typ in cols:
                 if col not in existing:
                     c.execute(f"ALTER TABLE {table} ADD COLUMN {col} {typ}")
+
+        item_cols = {r[1] for r in c.execute("PRAGMA table_info(website_outreach_batch_items)")}
+        if "original_source" not in item_cols:
+            c.execute("ALTER TABLE website_outreach_batch_items ADD COLUMN original_source TEXT NOT NULL DEFAULT ''")
+        if "source_campaign_id" not in item_cols:
+            c.execute("ALTER TABLE website_outreach_batch_items ADD COLUMN source_campaign_id TEXT NOT NULL DEFAULT ''")
+        if "source_status" not in item_cols:
+            c.execute("ALTER TABLE website_outreach_batch_items ADD COLUMN source_status TEXT NOT NULL DEFAULT ''")
 
         # A send job that died mid-send leaves drafts in SENDING. We cannot
         # know whether the SMTP server accepted them, so never auto-retry.
@@ -927,6 +964,57 @@ def filter_campaign_queue(campaigns, period="24h", now=None):
 def filter_campaign_history(campaigns, period="all", now=None):
     """History is complete by default and can be narrowed by campaign creation time."""
     return [c for c in campaigns if _campaign_within_window(c, period, now)]
+
+
+def create_website_batch(batch_id, urls, source="manual", source_lead_ids=None, original_sources=None, source_campaign_ids=None, source_statuses=None):
+    """Persist one independent website batch and its original URL/source associations."""
+    now = now_iso()
+    ids = list(source_lead_ids or [])
+    init_outreach()
+    with con() as c:
+        c.execute("BEGIN IMMEDIATE")
+        c.execute("INSERT INTO website_outreach_batches(id,source,created_at,status,total) VALUES(?,?,?,'RUNNING',?)",
+                  (str(batch_id), str(source or "manual"), now, len(urls)))
+        sources = list(original_sources or [])
+        campaign_ids = list(source_campaign_ids or [])
+        statuses = list(source_statuses or [])
+        c.executemany(
+            "INSERT INTO website_outreach_batch_items(batch_id,position,url,source_lead_id,original_source,source_campaign_id,source_status,status,updated_at) VALUES(?,?,?,?,?,?,?, 'PENDING',?)",
+            [(str(batch_id), i, str(url), (ids[i] if i < len(ids) else None), str(sources[i] or "") if i < len(sources) else "", str(campaign_ids[i] or "") if i < len(campaign_ids) else "", str(statuses[i] or "") if i < len(statuses) else "", now) for i, url in enumerate(urls)],
+        )
+        c.commit()
+    return get_website_batch(batch_id)
+
+
+def update_website_batch_item(batch_id, position, *, status, lead_id=None, email="", error=""):
+    now = now_iso()
+    init_outreach()
+    with con() as c:
+        c.execute("BEGIN IMMEDIATE")
+        c.execute("UPDATE website_outreach_batch_items SET status=?,lead_id=?,email=?,error=?,updated_at=? WHERE batch_id=? AND position=?",
+                  (str(status), lead_id, str(email or ""), str(error or "")[:500], now, str(batch_id), int(position)))
+        c.execute("""UPDATE website_outreach_batches SET
+                    processed=(SELECT COUNT(*) FROM website_outreach_batch_items WHERE batch_id=? AND status!='PENDING'),
+                    emails_found=(SELECT COUNT(*) FROM website_outreach_batch_items WHERE batch_id=? AND status='QUALIFIED'),
+                    no_email=(SELECT COUNT(*) FROM website_outreach_batch_items WHERE batch_id=? AND status='NO_EMAIL'),
+                    failed=(SELECT COUNT(*) FROM website_outreach_batch_items WHERE batch_id=? AND status='FAILED'),
+                    status=CASE WHEN NOT EXISTS(SELECT 1 FROM website_outreach_batch_items WHERE batch_id=? AND status='PENDING') THEN 'COMPLETED' ELSE 'RUNNING' END
+                    WHERE id=?""", (str(batch_id), str(batch_id), str(batch_id), str(batch_id), str(batch_id), str(batch_id)))
+        c.commit()
+    return get_website_batch(batch_id)
+
+
+def get_website_batch(batch_id):
+    rows = _rows("SELECT * FROM website_outreach_batches WHERE id=?", (str(batch_id),))
+    if not rows:
+        return None
+    batch = rows[0]
+    batch["items"] = _rows("SELECT * FROM website_outreach_batch_items WHERE batch_id=? ORDER BY position", (str(batch_id),))
+    return batch
+
+
+def list_website_batches(limit=100):
+    return _rows("SELECT * FROM website_outreach_batches ORDER BY created_at DESC LIMIT ?", (int(limit),))
 
 
 def campaign_queue_detail(cid):

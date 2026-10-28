@@ -9,6 +9,7 @@ them with the /api/drafts endpoints.
 """
 
 from typing import Literal, Optional
+import uuid
 
 from fastapi import APIRouter
 from pydantic import BaseModel, Field
@@ -16,6 +17,7 @@ from pydantic import BaseModel, Field
 import outreach_workflows as wf
 from ai import service_knowledge
 from ai.email_generator import MANUAL_PURPOSES, TONES
+from api import jobs
 from api.outreach_routes import _call
 
 router = APIRouter()
@@ -42,6 +44,12 @@ class AnalyzeIn(BaseModel):
 
 class AnalyzeManyIn(BaseModel):
     urls: list[str] = Field(..., min_length=1, max_length=50)
+    source: str = "manual"
+    source_lead_ids: list[Optional[int]] = Field(default_factory=list, max_length=50)
+    original_sources: list[str] = Field(default_factory=list, max_length=50)
+    source_campaign_ids: list[str] = Field(default_factory=list, max_length=50)
+    source_statuses: list[str] = Field(default_factory=list, max_length=50)
+
 
 
 class OverrideIn(BaseModel):
@@ -71,7 +79,35 @@ def website_analyze(req: AnalyzeIn):
 
 @router.post("/api/website-outreach/analyze-batch")
 def website_analyze_batch(req: AnalyzeManyIn):
-    return wf.analyze_websites(req.urls)
+    try:
+        batch_id = uuid.uuid4().hex[:16]
+        return jobs.start_job(
+            "website_batch",
+            {"batch_id": batch_id, "urls": req.urls, "source": req.source, "source_lead_ids": req.source_lead_ids, "original_sources": req.original_sources, "source_campaign_ids": req.source_campaign_ids, "source_statuses": req.source_statuses},
+            lambda progress, _log: wf.process_website_batch(
+                req.urls, source=req.source, source_lead_ids=req.source_lead_ids, original_sources=req.original_sources, source_campaign_ids=req.source_campaign_ids, source_statuses=req.source_statuses, progress=progress, batch_id=batch_id,
+            ),
+        )
+    except jobs.JobBusy as exc:
+        from api.outreach_routes import _busy
+        return _busy(exc)
+
+
+@router.get("/api/website-outreach/batches")
+def website_batches():
+    from database import outreach_db as odb
+    items = odb.list_website_batches()
+    return {"items": items}
+
+
+@router.get("/api/website-outreach/batches/{batch_id}")
+def website_batch(batch_id: str):
+    from database import outreach_db as odb
+    result = odb.get_website_batch(batch_id)
+    if not result:
+        from fastapi import HTTPException
+        raise HTTPException(404, "Website batch not found.")
+    return result
 
 
 @router.post("/api/website-outreach/drafts-batch")

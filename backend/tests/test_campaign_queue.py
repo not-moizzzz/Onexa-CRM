@@ -100,6 +100,25 @@ class CampaignQueueTests(unittest.TestCase):
         self.assertTrue(odb._campaign_is_active({"status": "COMPLETED", "jobs_pending": 1}))
         self.assertFalse(odb._campaign_is_active({"status": "COMPLETED", "jobs_pending": 0, "jobs_processing": 0}))
 
+    def test_website_batch_persistence_keeps_urls_and_source_associations(self):
+        batch = odb.create_website_batch(
+            "website-test-batch", ["https://one.example", "https://two.example"],
+            source="directory-leads", source_lead_ids=[31, None],
+            original_sources=["https://directory.example/listing/31", "https://directory.example/listing/32"],
+            source_campaign_ids=["2026-10-28", "2026-10-28"],
+            source_statuses=["passed_to_outreach", "not_started"],
+        )
+        self.assertEqual(batch["total"], 2)
+        self.assertEqual(batch["items"][0]["source_lead_id"], 31)
+        self.assertEqual(batch["items"][0]["original_source"], "https://directory.example/listing/31")
+        self.assertEqual(batch["items"][0]["source_campaign_id"], "2026-10-28")
+        self.assertEqual(batch["items"][0]["source_status"], "passed_to_outreach")
+        odb.update_website_batch_item(batch["id"], 0, status="QUALIFIED", lead_id=31, email="contact@one.example")
+        loaded = odb.get_website_batch(batch["id"])
+        self.assertEqual(loaded["processed"], 1)
+        self.assertEqual(loaded["emails_found"], 1)
+        self.assertEqual(loaded["items"][0]["email"], "contact@one.example")
+
     def test_failed_job_requires_reapproval_before_manual_retry(self):
         draft = self.add_draft()
         odb.queue_campaign(self.campaign["id"], dry_run=True)

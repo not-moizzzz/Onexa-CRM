@@ -355,7 +355,10 @@ export const api = {
     setTimeout(() => URL.revokeObjectURL(href), 10_000);
   },
   analyzeWebsite: (url: string, notes = "") => post<WebsiteResult>("/api/website-outreach/analyze", { url, notes }),
-  analyzeWebsites: (urls: string[]) => post<WebsiteBatchResult>("/api/website-outreach/analyze-batch", { urls }),
+  analyzeWebsites: (urls: string[], source = "manual", sourceLeadIds: Array<number | null> = [], originalSources: string[] = [], sourceCampaignIds: string[] = [], sourceStatuses: string[] = []) =>
+    post<WebsiteBatchResult>("/api/website-outreach/analyze-batch", { urls, source, source_lead_ids: sourceLeadIds, original_sources: originalSources, source_campaign_ids: sourceCampaignIds, source_statuses: sourceStatuses }),
+  websiteBatches: () => get<{ items: Array<{ id: string; source: string; created_at: string; status: string; total: number; processed: number; emails_found: number; no_email: number; failed: number }> }>("/api/website-outreach/batches"),
+  websiteBatch: (id: string) => get<{ id: string; source: string; created_at: string; status: string; total: number; processed: number; emails_found: number; no_email: number; failed: number; items: Array<{ position: number; url: string; source_lead_id: number | null; original_source: string; source_campaign_id: string; source_status: string; status: string; lead_id: number | null; email: string; error: string }> }>(`/api/website-outreach/batches/${encodeURIComponent(id)}`),
   createWebsiteDraftsBatch: (body: { lead_ids: number[]; tone?: string; instructions?: string; sender_account_id?: number | null }) =>
     post<WebsiteDraftBatchResult>("/api/website-outreach/drafts-batch", body),
   websiteLead: (leadId: number) => get<WebsiteResult>(`/api/website-outreach/${leadId}`),

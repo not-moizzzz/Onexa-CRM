@@ -25,6 +25,7 @@ stored next to the AI's decision, never instead of it.
 """
 
 import json
+import uuid
 
 import outreach
 from ai import service_knowledge, website_relevance
@@ -135,7 +136,10 @@ def analyze_websites(urls, ai_factory=None, session_factory=None):
         raw = str(raw or "").strip()
         try:
             normalized = website_analyzer.normalize_url(raw)
-            key = site_key(normalized)
+        except website_analyzer.UrlError:
+            normalized = str(raw or "").strip()
+        key = site_key(normalized) or normalized.strip().lower()
+        try:
             if key in seen:
                 results.append({"url": normalized, "status": "duplicate", "error": "Duplicate website URL in this batch."})
                 continue
@@ -158,6 +162,136 @@ def analyze_websites(urls, ai_factory=None, session_factory=None):
             "relevant": sum(1 for r in results if r.get("status") == "ok" and website_relevance.effective_decision(r["analysis"]) == "relevant")}
 
 
+def process_website_batch(urls, *, source="manual", source_lead_ids=None, original_sources=None, source_campaign_ids=None, source_statuses=None, progress=None, batch_id=None):
+    """Email-presence-only qualification persisted as each independent site completes."""
+    from scraper.website_analyzer import fetch_sites
+    import threading
+
+    def progress_state(done, row):
+        if progress:
+            current = sum(item is not None for item in results)
+            if isinstance(row, dict):
+                progress(current, len(normalized_urls),
+                         f"{current}/{len(normalized_urls)} processed · {sum(x and x.get('status') == 'QUALIFIED' for x in results)} emails · {sum(x and x.get('status') == 'NO_EMAIL' for x in results)} no email · {sum(x and x.get('status') == 'FAILED' for x in results)} failed")
+
+    normalized_urls = []
+    source_ids = []
+    original_values = []
+    seen = set()
+    incoming_ids = list(source_lead_ids or [])
+    incoming_sources = list(original_sources or [])
+    incoming_campaigns = list(source_campaign_ids or [])
+    incoming_statuses = list(source_statuses or [])
+    source_campaigns = []
+    saved_statuses = []
+    for input_index, raw in enumerate(urls):
+        try:
+            normalized = website_analyzer.normalize_url(raw)
+        except website_analyzer.UrlError:
+            normalized = str(raw or "").strip()
+        key = site_key(normalized) or normalized.strip().lower()
+        if key not in seen:
+            seen.add(key)
+            normalized_urls.append(normalized)
+            source_ids.append(incoming_ids[input_index] if input_index < len(incoming_ids) else None)
+            original_values.append(incoming_sources[input_index] if input_index < len(incoming_sources) else str(raw or ""))
+            source_campaigns.append(incoming_campaigns[input_index] if input_index < len(incoming_campaigns) else "")
+            saved_statuses.append(incoming_statuses[input_index] if input_index < len(incoming_statuses) else "")
+    batch_id = batch_id or uuid.uuid4().hex[:16]
+    odb.create_website_batch(batch_id, normalized_urls, source, source_ids, original_values, source_campaigns, saved_statuses)
+    results = [None] * len(normalized_urls)
+    position_lookup = {}
+    valid_urls = []
+    result_lock = threading.Lock()
+    processed = 0
+
+    def on_site_complete(current, total, site):
+        nonlocal processed
+        index = position_lookup.get(site.get("url"))
+        if index is None:
+            return
+        if not site.get("reachable"):
+            row = {"url": normalized_urls[index], "status": "FAILED", "error": site.get("error") or "The website could not be opened."}
+            odb.update_website_batch_item(batch_id, index, status="FAILED", error=row["error"])
+            if source_ids[index] is not None:
+                try:
+                    lead = _lead(source_ids[index])
+                    analysis = {"workflow": "website", "analyzed_at": now_iso(), "decision": "insufficient_information",
+                                "decision_source": "rule", "confidence": "low", "explanation": row["error"],
+                                "company_name": lead.get("business_name") or site_key(row["url"]), "business_type": "",
+                                "services_offered": [], "target_customers": "", "project_types": [], "evidence": [],
+                                "recommended_service_id": None, "recommended_service": "", "secondary_service_id": None,
+                                "service_fit_reason": "", "prospect_fit": "uncertain", "missing_information": "",
+                                "checks": [], "user_notes": "", "site": {"url": row["url"], "final_url": row["url"],
+                                "reachable": False, "fetch_error": row["error"], "pages": [], "failed_pages": [],
+                                "text_chars": 0, "contacts": {"emails": [], "phones": []}}}
+                    update_lead_fields(lead["id"], {"ai_analysis": analysis, "fit_reason": row["error"][:500]})
+                    row["lead"] = _lead(lead["id"])
+                    row["analysis"] = analysis
+                except Exception:
+                    pass
+        else:
+            emails = website_analyzer.clean_emails(site.get("emails") or [])
+            site["emails"] = list(dict.fromkeys(emails))
+            analysis = {
+                "workflow": "website",
+                "analyzed_at": now_iso(),
+                "decision": "relevant" if site.get("emails") else "not_relevant",
+                "decision_source": "rule",
+                "confidence": "high" if site.get("emails") else "low",
+                "explanation": "A usable email address was found on the website." if site.get("emails") else "The website was checked successfully, but no usable email address was found.",
+                "company_name": site.get("site_name") or site_key(site.get("final_url") or site.get("url")),
+                "business_type": "", "services_offered": [], "target_customers": "", "project_types": [],
+                "evidence": [], "recommended_service_id": None, "recommended_service": "",
+                "secondary_service_id": None, "service_fit_reason": "", "prospect_fit": "uncertain",
+                "missing_information": "", "checks": [], "user_notes": "",
+                "site": {"url": site.get("url"), "final_url": site.get("final_url"),
+                         "reachable": True, "fetch_error": "",
+                         "pages": [{"url": p.get("url"), "title": p.get("title", "")} for p in site.get("pages", [])],
+                         "failed_pages": site.get("failed_pages", []), "text_chars": site.get("text_chars", 0),
+                         "contacts": {"emails": site.get("emails", []), "phones": site.get("phones", [])}},
+            }
+            lead = _save_analysis(site, analysis)
+            status = "QUALIFIED" if lead.get("email") else "NO_EMAIL"
+            row = {"url": normalized_urls[index], "status": status, "lead": lead, "analysis": analysis,
+                   "open_draft": _open_draft(lead["id"])}
+            odb.update_website_batch_item(batch_id, index, status=status, lead_id=lead["id"], email=lead.get("email", ""))
+        with result_lock:
+            results[index] = row
+            processed += 1
+            progress_state(processed, row)
+
+    for index, raw in enumerate(normalized_urls):
+        try:
+            valid_urls.append((index, website_analyzer.normalize_url(raw)))
+        except website_analyzer.UrlError as exc:
+            row = {"url": raw, "status": "FAILED", "error": str(exc)}
+            with result_lock:
+                results[index] = row
+                odb.update_website_batch_item(batch_id, index, status="FAILED", error=row["error"])
+                processed += 1
+                progress_state(processed, row)
+
+    for index, url in valid_urls:
+        position_lookup[url] = index
+    def site_progress(_current, _total, site):
+        on_site_complete(_current, _total, site)
+    sites = website_analyzer.fetch_sites([url for _, url in valid_urls], progress=site_progress)
+    # Defensive completion: guarantees a persisted terminal state if a fetch worker failed before callback.
+    for i, row in enumerate(results):
+        if row is None:
+            site_position = next((j for j, (original_index, _url) in enumerate(valid_urls) if original_index == i), None)
+            site = (sites[site_position] if site_position is not None and site_position < len(sites) else None) or {"error": "Website processing failed."}
+            row = {"url": normalized_urls[i], "status": "FAILED", "error": site.get("error", "Website processing failed.")}
+            results[i] = row
+            odb.update_website_batch_item(batch_id, i, status="FAILED", error=row["error"])
+    return {"batch_id": batch_id, "results": results, "total": len(results),
+            "processed": sum(r is not None for r in results),
+            "qualified": sum(r and r.get("status") == "QUALIFIED" for r in results),
+            "no_email": sum(r and r.get("status") == "NO_EMAIL" for r in results),
+            "failed": sum(r and r.get("status") == "FAILED" for r in results)}
+
+
 def _save_analysis(site, a):
     decision = a["decision"]
     lead = find_lead_by_website(site.get("final_url")) or find_lead_by_website(site.get("url"))
@@ -166,6 +300,7 @@ def _save_analysis(site, a):
         "ai_analysis": a,
         "prospect_fit": a.get("prospect_fit") or "uncertain",
         "fit_reason": a.get("explanation", "")[:500],
+        "source": "Website Outreach",
     }
     if decision == "relevant" and a.get("recommended_service_id"):
         fields.update(proposal_id=a["recommended_service_id"], proposal_category=a.get("recommended_service", ""),
@@ -242,11 +377,12 @@ def create_website_draft(lead_id, recipient_email, service_id=None, tone="", ins
                          sender_account_id=None, ai_factory=None):
     lead = _lead(lead_id)
     a = _analysis(lead)
+    email_only = a.get("decision_source") == "rule" and a.get("workflow") == "website" and a.get("site", {}).get("reachable") is True
     effective = website_relevance.effective_decision(a)
-    if effective == "not_relevant":
+    if not email_only and effective == "not_relevant":
         raise OutreachError("This business was assessed as not relevant, so no sales email is written. "
                             "If you know it is a real prospect, override the decision first.")
-    if effective != "relevant":
+    if not email_only and effective != "relevant":
         raise OutreachError("There is not enough information to decide whether this business is relevant. "
                             "Retry the analysis, add what you know about the company, or override the decision.")
     email = _check_email(recipient_email)
@@ -306,7 +442,8 @@ def create_verified_website_draft(lead_id, tone="", instructions="", sender_acco
     """Bulk helper: use only a website-found address validated as VALID."""
     lead = _lead(lead_id)
     a = _analysis(lead)
-    if website_relevance.effective_decision(a) != "relevant":
+    email_only = a.get("decision_source") == "rule" and a.get("workflow") == "website" and a.get("site", {}).get("reachable") is True
+    if not email_only and website_relevance.effective_decision(a) != "relevant":
         raise OutreachError("The website is not currently marked relevant.")
     raw_email = str(lead.get("email") or "").strip().lower()
     if not raw_email or str(lead.get("email_status") or "").upper() not in ("VALID", "VERIFIED"):
@@ -340,7 +477,8 @@ def create_verified_website_drafts_batch(lead_ids, tone="", instructions="", sen
                     _check_email(batch_email)
                 except OutreachError as exc:
                     email_error = str(exc)
-            if website_relevance.effective_decision(batch_analysis) != "relevant":
+            website_email_qualified = batch_analysis.get("decision_source") == "rule" and batch_analysis.get("workflow") == "website" and batch_analysis.get("site", {}).get("reachable") is True
+            if not website_email_qualified and website_relevance.effective_decision(batch_analysis) != "relevant":
                 results.append({"lead_id": lid, "status": "skipped", "reason": "Website is not marked relevant."})
                 continue
             if email_error:

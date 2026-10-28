@@ -191,6 +191,7 @@ export interface ExtractorHistoryItem {
   first_seen_at: string;
   extraction_status: string;
   outreach_status: string;
+  lead_id?: number;
 }
 export interface SearchRequest {
   keyword: string;
@@ -704,7 +705,7 @@ export interface WebsiteResult {
 
 export interface WebsiteBatchRow {
   url: string;
-  status: "ok" | "error" | "duplicate";
+  status: "ok" | "error" | "duplicate" | "QUALIFIED" | "NO_EMAIL" | "FAILED";
   error?: string;
   lead?: Lead;
   analysis?: WebsiteAnalysis;
@@ -714,7 +715,18 @@ export interface WebsiteBatchRow {
 export interface WebsiteBatchResult {
   results: WebsiteBatchRow[];
   total: number;
-  relevant: number;
+  relevant?: number;
+  qualified?: number;
+  no_email?: number;
+  failed?: number;
+  batch_id?: string;
+  id?: string;
+  type?: "website_batch" | string;
+  status?: "queued" | "running" | "succeeded" | "failed";
+  progress?: { current: number; total: number; message: string };
+  result?: WebsiteBatchResult;
+  error?: string | null;
+  params?: { batch_id?: string; urls?: string[]; source?: string };
 }
 
 export interface WebsiteDraftBatchResult {

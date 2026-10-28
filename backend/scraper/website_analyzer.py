@@ -13,6 +13,7 @@ computer or a private network are refused.
 import ipaddress
 import re
 import socket
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from urllib.parse import urljoin, urlparse
 
 import requests
@@ -26,17 +27,25 @@ ALLOW_PRIVATE_HOSTS = False
 
 MAX_PAGES = 6
 PAGE_TEXT_LIMIT = 4000
-TIMEOUT = 10
+TIMEOUT = (5, 12)
+MAX_CONCURRENT_SITES = 6
 LINK_WORDS = ("about", "service", "what-we-do", "project", "portfolio", "our-work", "work",
               "capabilit", "contact", "team", "gallery", "solutions")
 FALLBACK_PATHS = ("about", "services", "projects", "contact")
-_EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[a-z]{2,}$", re.I)
+_EMAIL = re.compile(r"^[^@\s<>(),;:\"\[\]]+@[^@\s<>(),;:\"\[\]]+\.[a-z]{2,}$", re.I)
 JUNK_EMAIL = re.compile(r"\.(png|jpe?g|gif|svg|webp)$|@(example|domain|email|yourdomain|sentry|wixpress)\.", re.I)
 
 
 def clean_emails(found):
     """Real-looking addresses only (no empty mailto:, image names or placeholders)."""
-    return [e.strip().lower() for e in found if _EMAIL.match(e.strip()) and not JUNK_EMAIL.search(e)]
+    cleaned = []
+    for raw in found:
+        email = re.sub(r"^(?:mailto:)+", "", str(raw or "").strip(), flags=re.I)
+        email = email.split("?", 1)[0].strip(" \t\r\n<>\"'.,;()[]{}")
+        email = email.lower()
+        if _EMAIL.fullmatch(email) and not JUNK_EMAIL.search(email):
+            cleaned.append(email)
+    return list(dict.fromkeys(cleaned))
 
 
 class UrlError(ValueError):
@@ -156,7 +165,12 @@ def fetch_site(raw_url, session=None):
     first = _page(result["final_url"], home.text)
     pages = [first]
     seen = {result["final_url"].rstrip("/"), url.rstrip("/")}
-    for link in _related_links(result["final_url"], first["_links"]):
+    # Visit email-specific contact pages early; a page limit or unrelated
+    # project links must not crowd out the site's primary contact page.
+    related = _related_links(result["final_url"], first["_links"])
+    priority = lambda link: 0 if any(word in urlparse(link).path.lower() for word in ("contact", "about", "team")) else 1
+    related = [link for _, link in sorted(enumerate(related), key=lambda pair: (priority(pair[1]), pair[0]))]
+    for link in related:
         if len(pages) >= MAX_PAGES:
             break
         if link.rstrip("/") in seen:
@@ -178,6 +192,27 @@ def fetch_site(raw_url, session=None):
     result["site_name"] = first["site_name"] or re.split(r"\s[|\-–—:]\s", first["title"])[0].strip()
     result["text_chars"] = sum(len(p["text"]) for p in pages)
     return result
+
+
+def fetch_sites(urls, *, max_workers=MAX_CONCURRENT_SITES, progress=None):
+    """Fetch independent websites concurrently with a bounded worker pool."""
+    results = [None] * len(urls)
+    workers = max(1, min(int(max_workers or 1), MAX_CONCURRENT_SITES, len(urls) or 1))
+    with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="website-check") as pool:
+        futures = {pool.submit(fetch_site, url): i for i, url in enumerate(urls)}
+        completed = 0
+        for future in as_completed(futures):
+            index = futures[future]
+            try:
+                results[index] = future.result()
+            except Exception as exc:  # isolate unexpected per-site exceptions
+                results[index] = {"url": urls[index], "final_url": urls[index], "reachable": False,
+                                  "error": _friendly_error(exc), "pages": [], "failed_pages": [],
+                                  "emails": [], "phones": [], "site_name": "", "text_chars": 0}
+            completed += 1
+            if progress:
+                progress(completed, len(urls), results[index])
+    return results
 
 
 def corpus(site):

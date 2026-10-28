@@ -83,10 +83,10 @@ export default function BusinessWebsiteExtractorView() {
       if (section === "extension") {
         // Extension imports are not extractor DB records. Website Outreach's
         // existing batch analyzer owns validation, normalization and review.
-        window.location.assign(`/website-outreach?extractUrls=${encodeURIComponent(handoffUrls.join("\n"))}`);
+        window.location.assign(`/website-outreach?source=directory&extractUrls=${encodeURIComponent(handoffUrls.join("\n"))}`);
       } else {
         await api.markExtractorOutreach(handoffUrls);
-        window.location.assign(`/website-outreach?extractUrls=${encodeURIComponent(handoffUrls.join("\n"))}`);
+        window.location.assign(`/website-outreach?source=directory&extractUrls=${encodeURIComponent(handoffUrls.join("\n"))}`);
       }
     } catch (err) { setError(errorText(err)); setHandoffBusy(false); }
   };

@@ -1184,16 +1184,16 @@ class T10Workflows(unittest.TestCase):
         self.assertEqual(lead["source"], "Website Outreach")
         self.assertEqual(lead["email"], "studio@northwind.test")
 
-    def test_01b_batch_website_analysis_continues_after_invalid_and_duplicate_urls(self):
+    def test_01b_legacy_batch_website_analysis_continues_after_invalid_and_duplicate_urls(self):
         import scraper.website_analyzer as wa
         original_allowed = wa.ALLOW_PRIVATE_HOSTS
         wa.ALLOW_PRIVATE_HOSTS = True
         try:
             before = lead_count()
             existing_northwind = db.find_lead_by_website(SITES["northwind"])
-            s, batch, _ = call("POST", "/api/website-outreach/analyze-batch", {
-                "urls": [SITES["northwind"], SITES["northwind"], "ftp://invalid.example", SITES["summit"]]
-            })
+            from outreach_workflows import analyze_websites
+            batch = analyze_websites([SITES["northwind"], SITES["northwind"], "ftp://invalid.example", SITES["summit"]])
+            s = 200
             self.assertEqual(s, 200, batch)
             self.assertEqual(batch["total"], 4)
             self.assertEqual(batch["relevant"], 2)
@@ -1203,6 +1203,46 @@ class T10Workflows(unittest.TestCase):
             self.assertEqual(lead_count(), before + (0 if existing_northwind else 1) + 1)
         finally:
             wa.ALLOW_PRIVATE_HOSTS = original_allowed
+
+    def test_01c_email_presence_batch_persists_email_no_email_and_fetch_failure(self):
+        from fastapi.testclient import TestClient
+        from database import outreach_db as odb
+        from api.main import app
+        from unittest.mock import patch
+        import scraper.website_analyzer as wa
+
+        first = {"url": "https://found.example", "final_url": "https://found.example/", "reachable": True,
+                 "error": "", "pages": [], "failed_pages": [], "emails": ["Contact@Found.example", "Contact@Found.example"],
+                 "phones": [], "site_name": "Found Example", "text_chars": 20}
+        second = {"url": "https://empty.example", "final_url": "https://empty.example/", "reachable": True,
+                  "error": "", "pages": [], "failed_pages": [], "emails": [], "phones": [], "site_name": "Empty Example", "text_chars": 10}
+        third = {"url": "https://failed.example", "final_url": "https://failed.example", "reachable": False,
+                 "error": "The website did not respond in time.", "pages": [], "failed_pages": [], "emails": [],
+                 "phones": [], "site_name": "", "text_chars": 0}
+
+        def fake_fetch(urls, *, progress=None, **_kwargs):
+            output = [first, second, third]
+            for i, item in enumerate(output, 1):
+                if progress: progress(i, len(output), item)
+            return output
+
+        with patch.object(wa, "fetch_sites", side_effect=fake_fetch):
+            with TestClient(app) as client:
+                started = client.post("/api/website-outreach/analyze-batch", json={
+                    "urls": ["https://found.example", "https://empty.example", "https://failed.example"]
+                })
+                self.assertEqual(started.status_code, 200, started.text)
+                job_id = started.json()["id"]
+            result = wait_job(job_id)["result"]
+        self.assertEqual([row["status"] for row in result["results"]], ["QUALIFIED", "NO_EMAIL", "FAILED"])
+        self.assertEqual(result["qualified"], 1)
+        self.assertEqual(result["no_email"], 1)
+        self.assertEqual(result["failed"], 1)
+        self.assertEqual(result["results"][0]["lead"]["email"], "contact@found.example")
+        saved = odb.get_website_batch(result["batch_id"])
+        self.assertEqual(saved["status"], "COMPLETED")
+        self.assertEqual(saved["processed"], 3)
+        self.assertEqual(saved["emails_found"], 1)
 
     def test_02_relevant_construction_business_and_email(self):
         b = self.analyze("summit")
@@ -1740,8 +1780,11 @@ class T11Robustness(unittest.TestCase):
         import scraper.website_analyzer as wa
 
         page = ('<html><body><a href="mailto:">x</a><a href="mailto:?subject=hi">y</a>'
-                '<p>logo@2x.png real@firm.com</p></body></html>')
-        self.assertEqual(wa.clean_emails(wa._page("http://x.test/", page)["_emails"]), ["real@firm.com"])
+                '<p>logo@2x.png real@firm.com</p><p>sales [at] examplebiz [dot] com</p>'
+                '<a href="mailto:info%40otherbiz.com?subject=hello">Contact us</a>'
+                '<script type="application/ld+json">{"email":"team@jsonbiz.com"}</script></body></html>')
+        found = wa.clean_emails(wa._page("http://x.test/", page)["_emails"])
+        self.assertEqual(found, ["info@otherbiz.com", "real@firm.com", "sales@examplebiz.com", "team@jsonbiz.com"])
 
     def test_ai_failure_is_not_a_decision(self):
         from ai.website_relevance import assess
