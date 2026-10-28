@@ -275,11 +275,11 @@ export function AppShell({ children }: { children: ReactNode }) {
 
       <main
         className={cx(
-          "transition-[padding] duration-slow ease-standard",
+          "min-w-0 transition-[padding] duration-slow ease-standard",
           collapsed ? "lg:pl-[4.75rem]" : "lg:pl-64"
         )}
       >
-        <div className="mx-auto max-w-[1400px] px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
+        <div className="mx-auto w-full max-w-[1600px] min-w-0 px-3 py-4 sm:px-6 sm:py-6 lg:px-8 lg:py-8">
           <nav
             aria-label="Breadcrumb"
             className="mb-4 flex flex-wrap items-center gap-1.5 text-xs text-slate-500"
@@ -320,7 +320,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             )}
           </nav>
 
-          <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-4 py-2.5 shadow-sm">
+          <div className="mb-5 flex min-w-0 flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-4 py-2.5 shadow-sm">
             <p className="min-w-0 text-sm font-medium text-brand-900">
               Signed in as{" "}
               <span className="font-semibold" data-testid="signed-in-name">
@@ -339,7 +339,7 @@ export function AppShell({ children }: { children: ReactNode }) {
               </span>
             </p>
 
-            <div className="flex items-center gap-3">
+            <div className="ml-auto flex shrink-0 items-center gap-3">
               <NotificationBell />
               <button
                 type="button"
@@ -457,7 +457,7 @@ export function StatsRow() {
       )}
 
       <div
-        className="grid grid-cols-2  gap-3 sm:grid-cols-4  xl:grid-cols-7"
+        className="grid grid-cols-1 min-[360px]:grid-cols-2 gap-3 sm:grid-cols-4 xl:grid-cols-7"
         data-testid="stats"
       >
         {STAT_DEFS.map((s, i) => (

@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { DataTable } from "@/components/DataTable";
 import { accountLabel, DecisionBadge, FIT_LABELS, DraftEditor, SendConfirmModal, SendResultCard, StatusBadge, TONES, useDraftSender } from "@/components/drafts";
 import { Alert, Badge, Button, Card, Field, inputCls, Modal, PageHeader } from "@/components/ui";
@@ -23,6 +23,7 @@ const DECISION_TEXT: Record<string, { tone: "success" | "error" | "warning"; tit
 export default function WebsiteOutreachView() {
   const { dataVersion } = useAppState();
   const refs = useEmailRefs();
+  const directoryImport = useRef(false);
 
   const [url, setUrl] = useState("");
   const [notes, setNotes] = useState("");
@@ -79,11 +80,11 @@ export default function WebsiteOutreachView() {
     try { setBatches((await api.websiteBatches()).items); } catch { /* retain the current view */ }
   }, []);
 
-  const loadBatch = useCallback(async (id: string) => {
+  const loadBatch = useCallback(async (id: string, restoreInput = false) => {
     const batch = await api.websiteBatch(id);
     setBatchId(batch.id);
     window.localStorage.setItem("cuibex.websiteOutreachBatch", batch.id);
-    setBulkUrls(batch.items.map((item) => item.url).join("\n"));
+    if (restoreInput) setBulkUrls(batch.items.map((item) => item.url).join("\n"));
     setBulkRows(await Promise.all(batch.items.map(async (item) => {
       if (["QUALIFIED", "NO_EMAIL", "REJECTED", "REVIEW"].includes(item.status)) {
         try {
@@ -124,13 +125,19 @@ export default function WebsiteOutreachView() {
   });
 
   useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const extracted = params.get("extractUrls");
+    directoryImport.current = params.get("source") === "directory";
+    if (extracted) {
+      setBulkUrls(extracted);
+      window.history.replaceState({}, "", window.location.pathname);
+    }
+  }, []);
+
+  useEffect(() => {
     loadRecent();
-    const extracted = new URLSearchParams(window.location.search).get("extractUrls");
-    if (extracted) setBulkUrls(extracted);
     loadBatches();
-    const savedBatch = window.localStorage.getItem("cuibex.websiteOutreachBatch");
-    if (savedBatch) void loadBatch(savedBatch);
-  }, [loadRecent, loadBatches, loadBatch, dataVersion]);
+  }, [loadRecent, loadBatches, dataVersion]);
 
   const batchJob = useJob<WebsiteBatchResult>(batchJobId, (job: Job<WebsiteBatchResult>) => {
     setBulkBusy(false);
@@ -221,9 +228,8 @@ export default function WebsiteOutreachView() {
     setBatchJobProgress({ current: 0, total: urls.length, message: "Starting checks…" });
     setBulkRows([]); setBulkWriteMessage(""); setError(null);
     try {
-      const query = new URLSearchParams(window.location.search);
-      const imported = query.get("extractUrls");
-      const source = query.get("source") === "directory" ? "directory-leads" : "manual";
+      const imported = directoryImport.current ? "directory-import" : null;
+      const source = directoryImport.current ? "directory-leads" : "manual";
       const sourceLeads = imported && source === "directory-leads" ? await api.extractorHistory().then(({ items }) => {
         const normalized = new Set(urls.map((value) => { try { const p = new URL(value); return `${p.protocol}//${p.hostname.replace(/^www\./, "")}${p.pathname.replace(/\/$/, "")}`.toLowerCase(); } catch { return value.toLowerCase(); } }));
         return items.filter((item) => { try { const p = new URL(item.company_url); return normalized.has(`${p.protocol}//${p.hostname.replace(/^www\./, "")}${p.pathname.replace(/\/$/, "")}`.toLowerCase()); } catch { return false; } });
@@ -242,6 +248,24 @@ export default function WebsiteOutreachView() {
       void loadBatches();
     } catch (e) { setError(errMsg(e)); }
     finally { /* the job poll owns the processing state after job creation */ }
+  };
+
+  const testUrls = () => {
+    const entered = bulkUrls.split(/\r?\n/).map((item) => item.trim()).filter(Boolean);
+    if (!entered.length) { setError("Paste at least one website URL, one per line."); return; }
+    const seen = new Set<string>();
+    let invalid = 0;
+    for (const item of entered) {
+      try {
+        const parsed = new URL(/^https?:\/\//i.test(item) ? item : `https://${item}`);
+        if (!["http:", "https:"].includes(parsed.protocol) || !parsed.hostname.includes(".")) { invalid++; continue; }
+        const key = `${parsed.protocol}//${parsed.host}${parsed.pathname.replace(/\/$/, "")}`.toLowerCase();
+        seen.add(key);
+      } catch { invalid++; }
+    }
+    if (seen.size > 50) { setError("Check at most 50 websites per batch."); return; }
+    setError(null);
+    setBulkWriteMessage(`${seen.size} unique website${seen.size === 1 ? "" : "s"} passed the URL check${invalid ? `; ${invalid} need correction` : ""}. No websites were processed.`);
   };
 
   const retryWebsite = async (value: string) => {
@@ -263,6 +287,7 @@ export default function WebsiteOutreachView() {
 
   const relevantRows = bulkRows.filter((row) => row.status === "QUALIFIED" && row.lead && row.analysis);
   const eligibleRows = relevantRows.filter((row) => !!String(row.lead?.email || "").trim());
+  const approvedDraftCount = bulkDrafts.filter((draft) => draft.status === "APPROVED").length;
   const visibleBatchRows = useMemo(() => bulkRows.filter((row) => {
     const draft = row.lead ? bulkDrafts.find((item) => item.lead_id === row.lead!.id) : null;
     if (batchFilter === "qualified") return row.status === "QUALIFIED";
@@ -349,16 +374,19 @@ export default function WebsiteOutreachView() {
         </div>
       )}
 
-      <div className="grid gap-6 xl:grid-cols-[minmax(320px,420px)_minmax(0,1fr)]">
+      <div className="space-y-6">
         <div className="space-y-6">
-          <Card title="Process websites" description="Directory imports run the existing AI relevance analysis and collect contact details. Review results before creating any email drafts.">
+          <Card title="1. Process websites" description="Paste websites from Directory Leads or enter them here. Review the results before creating any email drafts.">
             <div className="space-y-3">
                 <Field label="Website URLs" htmlFor="w-bulk-urls" hint="Duplicates are removed. Use public http/https websites only.">
                   <textarea id="w-bulk-urls" rows={5} className={inputCls} value={bulkUrls} onChange={(e) => setBulkUrls(e.target.value)} placeholder={'https://company-one.com\ncompany-two.com'} />
               </Field>
-              <Button className="w-full" onClick={checkBulk} loading={bulkBusy} disabled={!bulkUrls.trim()}>
-                Process Websites
-              </Button>
+              <div className="flex flex-wrap gap-2">
+                <Button className="min-w-40 flex-1" onClick={checkBulk} loading={bulkBusy} disabled={!bulkUrls.trim()}>Process Websites</Button>
+                <Button variant="secondary" onClick={testUrls} disabled={!bulkUrls.trim() || bulkBusy}>Test URLs</Button>
+                <Button variant="ghost" onClick={() => { setBulkUrls(""); setError(null); setBulkWriteMessage(""); }} disabled={!bulkUrls && !bulkWriteMessage && !error}>Clear input</Button>
+              </div>
+              {bulkWriteMessage && bulkRows.length === 0 && <p role="status" className="text-sm text-slate-600">{bulkWriteMessage}</p>}
               {bulkBusy && <div className="space-y-2" role="status" aria-live="polite">
                 <p className="text-xs text-slate-600">Websites processed: {batchJobProgress.current}/{batchJobProgress.total} · {batchJobProgress.message}</p>
                 <div className="h-2 overflow-hidden rounded-full bg-slate-100"><div className="h-full rounded-full bg-cube-green transition-[width]" style={{ width: `${Math.min(100, (batchJobProgress.current / Math.max(1, batchJobProgress.total)) * 100)}%` }} /></div>
@@ -371,7 +399,7 @@ export default function WebsiteOutreachView() {
               </div>
               {!!batches.length && <div className="flex items-center gap-2">
                 <label htmlFor="website-batch-select" className="text-xs text-slate-600">Previous batches</label>
-                <select id="website-batch-select" className={`${inputCls} py-2`} value={batchId || ""} onChange={(e) => { if (e.target.value) { setBatchJobId(undefined); setBatchId(e.target.value); void loadBatch(e.target.value); } }}>
+                <select id="website-batch-select" className={`${inputCls} py-2`} value={batchId || ""} onChange={(e) => { if (e.target.value) { setBatchJobId(undefined); setBatchId(e.target.value); void loadBatch(e.target.value, true); } }}>
                   {batches.map((batch) => <option key={batch.id} value={batch.id}>{formatDate(batch.created_at)} · {batch.emails_found}/{batch.total} emails · {batch.status}</option>)}
                 </select>
               </div>}
@@ -379,7 +407,7 @@ export default function WebsiteOutreachView() {
           </Card>
 
           {a && a.decision_source !== "rule" && effective === "relevant" && (
-            <Card title="3. Write the email" description="Uses only facts verified on the website. You review it before anything is sent.">
+            <Card title="Write the email" description="Uses only facts verified on the website. Review the draft before anything is sent.">
               <div className="space-y-4">
                 {result?.open_draft && (
                   <Alert tone="info">
@@ -479,7 +507,7 @@ export default function WebsiteOutreachView() {
             </Alert>
           )}
 
-          {bulkRows.length > 0 && <Card title={`Current batch${batchId ? ` · ${batchId.slice(0, 8)}` : ""}`} description={`${bulkRows.filter((r) => r.status === "QUALIFIED").length} relevant · ${bulkRows.filter((r) => r.status === "REJECTED").length} not relevant · ${bulkRows.filter((r) => r.status === "REVIEW").length} need review · ${bulkRows.filter((r) => r.status === "NO_EMAIL").length} no email · ${bulkRows.filter((r) => r.status === "FAILED").length} failed`} actions={<>
+          {bulkRows.length > 0 && <Card title={`2. Review website results${batchId ? ` · ${batchId.slice(0, 8)}` : ""}`} description={`${bulkRows.filter((r) => r.status === "QUALIFIED").length} relevant · ${bulkRows.filter((r) => r.status === "REJECTED").length} not relevant · ${bulkRows.filter((r) => r.status === "REVIEW").length} need review · ${bulkRows.filter((r) => r.status === "NO_EMAIL").length} no email · ${bulkRows.filter((r) => r.status === "FAILED").length} failed`} actions={<>
             <select aria-label="Filter website results" className="rounded-lg border border-slate-300 px-3 py-2 text-sm" value={batchFilter} onChange={(e) => setBatchFilter(e.target.value)}>
               <option value="qualified">Relevant</option><option value="rejected">Not relevant</option><option value="review">Insufficient information</option><option value="draft-ready">Draft ready</option><option value="sent">Sent</option><option value="sending-failed">Sending failed</option><option value="no-email">No email found</option><option value="failed">Failed website checks</option><option value="all">All batch results</option>
             </select>
@@ -518,6 +546,7 @@ export default function WebsiteOutreachView() {
             {sender.error && <div className="mt-3"><Alert tone="error">{sender.error}</Alert></div>}
             <JobPanel job={sender.job.job} error={sender.job.error} title="Bulk email sending" />
             {sender.result && <div className="mt-3"><SendResultCard result={sender.result} /></div>}
+            {approvedDraftCount > 0 ? <Button className="mt-4 w-full sm:w-auto" variant="danger" onClick={() => { setSendConfirmOpen(true); setReviewOpen(false); }}>Send approved emails ({approvedDraftCount})</Button> : <p className="mt-4 text-sm text-slate-500">Open an email to review it and mark it ready. The send button will appear here once a draft is approved.</p>}
           </Modal>}
           <SendConfirmModal
             drafts={sendConfirmOpen ? bulkDrafts.filter((d) => d.status === "APPROVED") : null}
@@ -536,7 +565,7 @@ export default function WebsiteOutreachView() {
 
           {a && a.decision_source !== "rule" && (
             <Card
-              title={`2. Result: ${a.company_name || result?.lead.business_name || a.site.url}`}
+              title={`2. Website analysis: ${a.company_name || result?.lead.business_name || a.site.url}`}
               description={
                 <>
                   <a href={websiteHref(a.site.final_url || a.site.url)} target="_blank" rel="noreferrer" className="text-brand-700 hover:underline">
@@ -739,7 +768,7 @@ export default function WebsiteOutreachView() {
         </div>
       </div>
 
-      <DraftEditor draftId={editorId} onClose={() => setEditorId(null)} onChanged={() => { void loadRecent(); if (batchId) void loadBatch(batchId); }} onSendNow={(draft) => { setEditorId(null); setSendConfirmOpen(true); setBulkDrafts((current) => current.some((x) => x.id === draft.id) ? current : [...current, draft]); }} accounts={refs.accounts} proposals={refs.proposals} recipientTypes={[]} showSendNow={false} />
+      <DraftEditor draftId={editorId} onClose={() => setEditorId(null)} onChanged={() => { void loadRecent(); if (batchId) void loadBatch(batchId); }} onSendNow={(draft) => { setEditorId(null); setSendConfirmOpen(true); setBulkDrafts((current) => current.some((x) => x.id === draft.id) ? current : [...current, draft]); }} accounts={refs.accounts} proposals={refs.proposals} recipientTypes={[]} showSendNow />
     </>
   );
 }

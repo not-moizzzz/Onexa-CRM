@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo } from "react";
-import { CircleMarker, MapContainer, TileLayer, Tooltip, useMap } from "react-leaflet";
+import { MapContainer, Marker, TileLayer, Tooltip, useMap } from "react-leaflet";
 import L from "leaflet";
 import type { Lead } from "@/lib/types";
 import "leaflet/dist/leaflet.css";
@@ -11,7 +11,7 @@ type Props = { items: Item[]; selectedKey: string | number | null; onSelect: (ke
 
 function markerColor(status: string | null | undefined) {
   const value = String(status || "NEW").toUpperCase();
-  if (value === "QUALIFIED") return "#be123c";
+  if (value === "QUALIFIED") return "#2f9e52";
   if (value === "REJECTED") return "#94a3b8";
   if (value === "REVIEW") return "#fbbf24";
   if (value === "IN_PROGRESS") return "#38bdf8";
@@ -71,10 +71,19 @@ export default function BusinessDiscoveryMapCanvas({ items, selectedKey, onSelec
         {points.length > 0 && <Recenter points={points} resetKey={resetKey} />}
         <MapControls points={points} onSeeResults={onSeeResults} />
         <FocusSelected item={items.find((item) => item.key === selectedKey) || null} />
-        {items.map(({ lead, point, key }) => point && (
-          <CircleMarker key={key} center={point} radius={selectedKey === key ? 10 : 8} pathOptions={{ color: lead.lead_status === "QUALIFIED" ? "#881337" : "#ffffff", weight: lead.lead_status === "QUALIFIED" ? 3 : 2, fillColor: markerColor(lead.lead_status), fillOpacity: 0.98, className: String(lead.lead_status || "").toUpperCase() === "QUALIFIED" ? "lead-qualified-marker" : undefined }} eventHandlers={{ click: () => onSelect(key) }}>
-            <Tooltip direction="top" offset={[0, -6]} opacity={0.98}>{lead.business_name || "Business"} · {lead.lead_status || "Not qualified"}</Tooltip>
-          </CircleMarker>
+        {items.map(({ lead, point, key }, index) => point && (
+          <Marker key={key} position={point} icon={L.divIcon({
+            className: `cuibex-pin-icon cuibex-pin-${index % 8}`,
+            iconSize: [30, 38],
+            iconAnchor: [15, 36],
+            tooltipAnchor: [0, -32],
+            html: `<span class="cuibex-pin ${String(lead.lead_status || "").toUpperCase() === "QUALIFIED" ? "is-qualified" : ""} ${selectedKey === key ? "is-selected" : ""}" style="--pin-color:${markerColor(lead.lead_status)}"><svg viewBox="0 0 28 36" aria-hidden="true"><path d="M14 1C6.8 1 1 6.8 1 14c0 9 13 21 13 21s13-12 13-21C27 6.8 21.2 1 14 1Z"/><circle cx="14" cy="14" r="5.2"/></svg></span>`,
+          })} eventHandlers={{ click: () => onSelect(key) }}>
+            <Tooltip direction="top" offset={[0, -8]} opacity={1}>
+              <strong>{lead.business_name || "Business"}</strong><br />
+              {lead.lead_status || "NEW"}{lead.industry ? ` · ${lead.industry}` : ""}
+            </Tooltip>
+          </Marker>
         ))}
       </MapContainer>
       <style jsx global>{`
@@ -83,6 +92,23 @@ export default function BusinessDiscoveryMapCanvas({ items, selectedKey, onSelec
         .cuibex-leaflet-map .leaflet-control-attribution a { color:#234c73; }
         .cuibex-leaflet-map .leaflet-tooltip { color:#172b45; background:#fff; border:1px solid #dbe3ed; box-shadow:0 4px 14px rgba(15,35,62,.16); }
         .cuibex-leaflet-map .leaflet-tooltip-top:before { border-top-color:#fff; }
+        .cuibex-leaflet-map .cuibex-pin-icon { border:0; background:none; }
+        .cuibex-leaflet-map .cuibex-pin { position:relative; display:block; width:30px; height:38px; transform-origin:50% 90%; animation:cuibex-pin-in .35s cubic-bezier(.2,0,0,1) both; }
+        .cuibex-leaflet-map .cuibex-pin-1 .cuibex-pin { animation-delay:35ms; }
+        .cuibex-leaflet-map .cuibex-pin-2 .cuibex-pin { animation-delay:70ms; }
+        .cuibex-leaflet-map .cuibex-pin-3 .cuibex-pin { animation-delay:105ms; }
+        .cuibex-leaflet-map .cuibex-pin-4 .cuibex-pin { animation-delay:140ms; }
+        .cuibex-leaflet-map .cuibex-pin-5 .cuibex-pin { animation-delay:175ms; }
+        .cuibex-leaflet-map .cuibex-pin-6 .cuibex-pin { animation-delay:210ms; }
+        .cuibex-leaflet-map .cuibex-pin-7 .cuibex-pin { animation-delay:245ms; }
+        .cuibex-leaflet-map .cuibex-pin svg { position:relative; z-index:1; width:100%; height:100%; overflow:visible; fill:var(--pin-color); stroke:#fff; stroke-width:1.5; filter:drop-shadow(0 2px 3px rgba(13,36,64,.35)); }
+        .cuibex-leaflet-map .cuibex-pin svg circle { fill:#fff; stroke:none; }
+        .cuibex-leaflet-map .cuibex-pin:after { position:absolute; inset:4px 2px 7px; border:2px solid var(--pin-color); border-radius:50%; content:""; opacity:0; animation:cuibex-pin-glow 2.4s ease-out infinite; }
+        .cuibex-leaflet-map .cuibex-pin:hover,.cuibex-leaflet-map .cuibex-pin.is-selected { transform:scale(1.16); filter:drop-shadow(0 0 5px var(--pin-color)); }
+        .cuibex-leaflet-map .cuibex-pin.is-qualified:after { animation-duration:1.9s; }
+        @keyframes cuibex-pin-in { from{opacity:0;transform:translateY(6px) scale(.6)} to{opacity:1;transform:translateY(0) scale(1)} }
+        @keyframes cuibex-pin-glow { 0%{transform:scale(.55);opacity:.45} 100%{transform:scale(1.8);opacity:0} }
+        @media (prefers-reduced-motion:reduce) { .cuibex-leaflet-map .cuibex-pin,.cuibex-leaflet-map .cuibex-pin:after { animation:none;transition:none; } }
         .cuibex-map-controls { position:absolute; z-index:800; top:14px; left:14px; display:flex; flex-direction:column; overflow:hidden; border:1px solid #dbe3ed; border-radius:11px; background:rgba(255,255,255,.96); box-shadow:0 5px 16px rgba(15,35,62,.15); }
         .cuibex-map-controls button { display:flex; min-width:38px; height:38px; align-items:center; justify-content:center; gap:5px; border:0; color:#1b385a; background:transparent; font:600 20px/1 ui-sans-serif,system-ui; cursor:pointer; }
         .cuibex-map-controls button:hover:not(:disabled) { color:#0b5790; background:#f0f6fb; }

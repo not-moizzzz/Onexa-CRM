@@ -167,40 +167,46 @@ export default function CampaignQueueView() {
       {error && <div className="mb-5"><Alert tone="error" title="Could not update campaign queue">{error}</Alert></div>}
       {notice && <div className="mb-5"><Alert tone="success" onClose={() => setNotice("")}>{notice}</Alert></div>}
       {sender.error && <div className="mb-5"><Alert tone="error" title="Could not queue this email">{sender.error}</Alert></div>}
-      <div className="mb-6 grid grid-cols-2 gap-3 md:grid-cols-4 xl:grid-cols-7">
-        <Card><Metric label="Campaigns" value={totals?.campaigns ?? "—"} hint={`${totals?.active ?? 0} active or paused`} /></Card>
-        <Card><Metric label="Queued jobs" value={totals?.queued ?? "—"} hint={`${totals?.processing ?? 0} processing`} /></Card>
-        <Card><Metric label="Processed" value={totals?.processed ?? "—"} /></Card>
-        <Card><Metric label="Accepted" value={totals?.accepted ?? "—"} hint="SMTP accepted" /></Card>
-        <Card><Metric label="Delivered" value={totals?.delivered ?? "—"} hint="Provider-confirmed" /></Card>
-        <Card><Metric label="Bounced" value={totals?.bounced ?? "—"} /></Card>
-        <Card><Metric label="Failed" value={totals?.failed ?? "—"} /></Card>
+      <div className="mb-6 grid grid-cols-1 min-[360px]:grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-7">
+        <Metric label="Campaigns" value={totals?.campaigns ?? "—"} hint={`${totals?.active ?? 0} active or paused`} />
+        <Metric label="Queued jobs" value={totals?.queued ?? "—"} hint={`${totals?.processing ?? 0} processing`} />
+        <Metric label="Processed" value={totals?.processed ?? "—"} />
+        <Metric label="Accepted" value={totals?.accepted ?? "—"} hint="SMTP accepted" />
+        <Metric label="Delivered" value={totals?.delivered ?? "—"} hint="Provider-confirmed" />
+        <Metric label="Bounced" value={totals?.bounced ?? "—"} />
+        <Metric label="Failed" value={totals?.failed ?? "—"} />
       </div>
       {data?.delivery_note && <p className="mb-5 text-xs text-slate-500">{data.delivery_note}</p>}
 
       <Card title="Campaigns" description={`Active campaigns plus campaigns created in ${period === "hour" ? "the last hour" : period === "24h" ? "the last 24 hours" : period === "month" ? "the last month" : "all time"}. Active campaigns are always included.`}>
         {loading && !data ? <div className="flex items-center gap-2 py-5 text-sm text-slate-500"><Spinner className="h-4 w-4" /> Loading queue…</div>
           : !data?.campaigns.length ? <div className="py-5 text-sm text-slate-500">No campaigns yet. Write a campaign from your qualified leads to get started.</div>
-          : <div className="-mx-5 overflow-x-auto"><table className="min-w-[880px] w-full text-sm">
-            <thead><tr className="border-b border-slate-100 text-left text-xs uppercase tracking-wide text-slate-500">
-              <th className="px-5 py-3">Campaign</th><th className="px-3 py-3">Progress</th><th className="px-3 py-3 text-right">Accepted</th><th className="px-3 py-3 text-right">Pending</th><th className="px-3 py-3">Status</th><th className="px-5 py-3">Actions</th>
-            </tr></thead>
-            <tbody className="divide-y divide-slate-100">
-              {data.campaigns.map((c) => <tr key={c.id} className="align-top">
-                <td className="max-w-[16rem] px-5 py-3"><button className="text-left font-semibold text-brand-800 hover:underline" onClick={() => void selectCampaign(c)}>{c.name || c.id}</button><p className="mt-1 text-xs text-slate-500">Created {formatDate(c.created_at)}{c.started_at ? ` · Started ${formatDate(c.started_at)}` : ""}</p></td>
-                <td className="w-48 px-3 py-3"><div className="mb-1 flex justify-between text-xs text-slate-500"><span>{c.processed}/{["PENDING", "PROCESSING"].includes(c.execution_status || "") ? (c.generation_total ?? c.jobs_total) : c.jobs_total}</span><span>{c.progress}%</span></div><ProgressBar current={c.processed} total={["PENDING", "PROCESSING"].includes(c.execution_status || "") ? (c.generation_total ?? c.jobs_total) : c.jobs_total} />{c.generation_message && ["PENDING", "PROCESSING"].includes(c.execution_status || "") && <p className="mt-1 truncate text-[11px] text-slate-500">{c.generation_message}</p>}</td>
-                <td className="px-3 py-3 text-right font-medium">{c.accepted}</td><td className="px-3 py-3 text-right">{c.jobs_pending + c.jobs_processing}</td><td className="px-3 py-3"><Badge value={c.status} /></td>
-                <td className="px-5 py-3"><div className="flex flex-wrap gap-1.5">
-                  {(c.drafts_ready ?? 0) > 0 && !["PENDING", "PROCESSING"].includes(c.execution_status || "") && (c.jobs_total === 0 || (c.dry_run > 0 && c.accepted === 0 && !c.cancelled)) && <><Button className="px-2.5 py-1.5 text-xs" variant="secondary" disabled={busy === c.id} onClick={() => void action(c.id, "start-dry")}>Dry run</Button><Button className="px-2.5 py-1.5 text-xs" disabled={busy === c.id} onClick={() => void action(c.id, "start-live")}>Start live</Button></>}
-                  {(c.drafts_total ?? 0) > 0 && <Button className="px-2.5 py-1.5 text-xs" variant="secondary" onClick={() => void selectCampaign(c)}>Review emails</Button>}
-                  {c.status === "PAUSED" && <Button className="px-2.5 py-1.5 text-xs" disabled={busy === c.id} onClick={() => void action(c.id, "resume")}>Resume</Button>}
-                  {["QUEUED", "RUNNING"].includes(c.status) && <Button className="px-2.5 py-1.5 text-xs" variant="secondary" disabled={busy === c.id} onClick={() => void action(c.id, "pause")}>Pause</Button>}
-                  {active(c.status) && <Button className="px-2.5 py-1.5 text-xs" variant="danger" disabled={busy === c.id} onClick={() => void action(c.id, "cancel")}>Cancel</Button>}
-                  <Button className="px-2.5 py-1.5 text-xs" variant="ghost" onClick={() => void selectCampaign(c)}>Details</Button>
-                </div></td>
-              </tr>)}
-            </tbody>
-          </table></div>}
+          : <div className="space-y-3">{data.campaigns.map((c) => {
+            const generating = ["PENDING", "PROCESSING"].includes(c.execution_status || "");
+            const total = generating ? c.generation_total ?? c.jobs_total : c.jobs_total;
+            return <article key={c.id} className="rounded-xl border border-slate-200 p-4 transition hover:border-brand-200 hover:shadow-card sm:p-5">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div className="min-w-0"><button className="break-words text-left font-semibold text-brand-900 hover:text-brand-700" onClick={() => void selectCampaign(c)}>{c.name || c.id}</button>
+                  <p className="mt-1 text-sm font-medium text-slate-700"><span className="text-xs font-semibold uppercase tracking-wide text-slate-500">Created</span> · {formatDate(c.created_at)}</p>
+                  {c.started_at && <p className="mt-0.5 text-xs text-slate-500">Started · {formatDate(c.started_at)}</p>}
+                </div>
+                <Badge value={c.status} />
+              </div>
+              <div className="mt-4 grid gap-3 sm:grid-cols-[minmax(0,1fr)_auto_auto] sm:items-end">
+                <div className="min-w-0"><div className="mb-1 flex justify-between gap-3 text-xs text-slate-600"><span>Progress · {c.processed}/{total}</span><span className="font-semibold tabular-nums">{c.progress}%</span></div><ProgressBar current={c.processed} total={total} />{c.generation_message && generating && <p className="mt-1 truncate text-xs text-slate-500">{c.generation_message}</p>}</div>
+                <p className="text-sm text-slate-600">Accepted <strong className="text-brand-900">{c.accepted}</strong></p>
+                <p className="text-sm text-slate-600">Pending <strong className="text-brand-900">{c.jobs_pending + c.jobs_processing}</strong></p>
+              </div>
+              <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-slate-100 pt-3">
+                {(c.drafts_ready ?? 0) > 0 && !generating && (c.jobs_total === 0 || (c.dry_run > 0 && c.accepted === 0 && !c.cancelled)) && <><Button className="px-2.5 py-1.5 text-xs" variant="secondary" disabled={busy === c.id} onClick={() => void action(c.id, "start-dry")}>Dry run</Button><Button className="px-2.5 py-1.5 text-xs" disabled={busy === c.id} onClick={() => void action(c.id, "start-live")}>Start live</Button></>}
+                {(c.drafts_total ?? 0) > 0 && <Button className="px-2.5 py-1.5 text-xs" variant={(c.drafts_review ?? 0) > 0 ? "success" : "secondary"} onClick={() => void selectCampaign(c)}>Review Emails{c.drafts_review != null ? ` (${c.drafts_review})` : ""}</Button>}
+                {c.status === "PAUSED" && <Button className="px-2.5 py-1.5 text-xs" disabled={busy === c.id} onClick={() => void action(c.id, "resume")}>Resume</Button>}
+                {["QUEUED", "RUNNING"].includes(c.status) && <Button className="px-2.5 py-1.5 text-xs" variant="secondary" disabled={busy === c.id} onClick={() => void action(c.id, "pause")}>Pause</Button>}
+                {active(c.status) && <Button className="px-2.5 py-1.5 text-xs" variant="danger" disabled={busy === c.id} onClick={() => void action(c.id, "cancel")}>Cancel</Button>}
+                <Button className="px-2.5 py-1.5 text-xs" variant="ghost" onClick={() => void selectCampaign(c)}>View details</Button>
+              </div>
+            </article>;
+          })}</div>}
       </Card>
 
       {selected && <div ref={detailsRef} id="campaign-queue-details" className="scroll-mt-6"><Card className="mt-6" title={selected.name || selected.id} description={`Created ${formatDate(selected.created_at)} · Started ${formatDate(selected.started_at)} · Completed ${formatDate(selected.completed_at)}`} actions={<div className="flex gap-2">{campaignDrafts.some((d) => d.status === "AWAITING_REVIEW" || d.status === "DRAFT") && <Button variant="success" disabled={busy === selected.id} loading={busy === selected.id} onClick={() => void approveCampaignDrafts()}>Mark all safe emails ready</Button>}<Button variant="ghost" onClick={() => { setSelected(null); setCampaignDrafts([]); }}>Close</Button></div>}>

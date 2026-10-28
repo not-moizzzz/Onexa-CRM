@@ -81,7 +81,7 @@ export default function CrmCampaignsView() {
       )}
 
       {ov && (
-        <div className="mb-6 grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <div className="mb-6 grid grid-cols-1 min-[360px]:grid-cols-2 gap-3 lg:grid-cols-4">
           <KpiCard label="Campaigns" value={campaigns.length} hint={`${ov.totals.campaigns_active} active in 24h`} />
           <KpiCard label="Emails sent" value={ov.period_metrics.sent} hint={`${ov.period_metrics.failed} failed`} />
           <KpiCard

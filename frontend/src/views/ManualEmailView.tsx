@@ -85,8 +85,8 @@ export default function ManualEmailView() {
         </div>
       )}
 
-      <div className="grid gap-6 xl:grid-cols-[460px_1fr]">
-        <Card title="Who is it for?" description="Only the email address is required.">
+      <div className="space-y-6">
+        <Card title="1. Recipient and email details" description="Add the recipient and choose how the introduction should read. Only the email address is required.">
           <form
             className="space-y-4"
             onSubmit={(e) => {
@@ -174,7 +174,7 @@ export default function ManualEmailView() {
         </Card>
 
         <div className="min-w-0">
-          <Card title="Introduction emails" description="Click one to read, edit or send it." actions={<Button variant="secondary" onClick={loadRecent} loading={recentLoading}>Refresh</Button>}>
+          <Card title="2. Review and manage emails" description="Open an email to review, edit or send it." actions={<Button variant="secondary" onClick={loadRecent} loading={recentLoading}>Refresh</Button>}>
             <DataTable<Draft>
               testId="manual-recent"
               rows={recent}
