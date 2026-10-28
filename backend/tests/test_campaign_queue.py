@@ -43,6 +43,63 @@ class CampaignQueueTests(unittest.TestCase):
         self.assertEqual(detail["jobs_total"], 1)
         self.assertEqual(detail["jobs_pending"], 1)
 
+    def test_queue_time_filter_keeps_old_active_and_recent_completed_once(self):
+        from datetime import datetime, timedelta, timezone
+
+        now = datetime(2026, 10, 28, tzinfo=timezone.utc)
+        old_active = odb.create_campaign("Old active")
+        recent_done = odb.create_campaign("Recent done")
+        old_done = odb.create_campaign("Old done")
+        missing_time = odb.create_campaign("Missing time")
+        with odb.con() as c:
+            c.execute("UPDATE campaigns SET created_at=? WHERE id=?", ((now - timedelta(days=40)).isoformat(), old_active["id"]))
+            c.execute("UPDATE campaigns SET status='RUNNING',started_at=? WHERE id=?", ((now - timedelta(days=40)).isoformat(), old_active["id"]))
+            c.execute("INSERT INTO campaign_execution_jobs(campaign_id,payload,status,created_at,updated_at) VALUES(?, '{}', 'PROCESSING', ?, ?)",
+                      (old_active["id"], now.isoformat(), now.isoformat()))
+            c.execute("UPDATE campaigns SET status='COMPLETED',created_at=? WHERE id=?", ((now - timedelta(hours=2)).isoformat(), recent_done["id"]))
+            c.execute("UPDATE campaigns SET status='COMPLETED',created_at=? WHERE id=?", ((now - timedelta(days=40)).isoformat(), old_done["id"]))
+            c.execute("UPDATE campaigns SET created_at=NULL WHERE id=?", (missing_time["id"],))
+            c.commit()
+        items = odb.campaign_queue_overview()
+        active_row = next(c for c in items if c["id"] == old_active["id"])
+        self.assertEqual(active_row["status"], "RUNNING")
+        filtered = odb.filter_campaign_queue(items, "24h", now)
+        ids = [c["id"] for c in filtered]
+        self.assertIn(old_active["id"], ids)
+        self.assertIn(recent_done["id"], ids)
+        self.assertNotIn(old_done["id"], ids)
+        self.assertNotIn(missing_time["id"], ids)
+        self.assertEqual(len(ids), len(set(ids)))
+        month = odb.filter_campaign_queue(items, "month", now)
+        self.assertIn(old_active["id"], [c["id"] for c in month])
+        self.assertNotIn(old_done["id"], [c["id"] for c in month])
+
+    def test_history_time_filters_keep_all_records_and_handle_missing_dates(self):
+        from datetime import datetime, timedelta, timezone
+
+        now = datetime.now(timezone.utc)
+        recent = odb.create_campaign("Recent")
+        old = odb.create_campaign("Old")
+        missing = odb.create_campaign("No date")
+        with odb.con() as c:
+            c.execute("UPDATE campaigns SET created_at=? WHERE id=?", ((now - timedelta(hours=2)).isoformat(), recent["id"]))
+            c.execute("UPDATE campaigns SET created_at=? WHERE id=?", ((now - timedelta(days=40)).isoformat(), old["id"]))
+            c.execute("UPDATE campaigns SET created_at=NULL WHERE id=?", (missing["id"],))
+            c.commit()
+        rows = odb.campaign_overview()
+        all_ids = {c["campaign_id"] for c in odb.filter_campaign_history(rows, "all", now)}
+        self.assertTrue({recent["id"], old["id"], missing["id"]}.issubset(all_ids))
+        self.assertIn(recent["id"], [c["campaign_id"] for c in odb.filter_campaign_history(rows, "24h", now)])
+        self.assertIn(recent["id"], [c["campaign_id"] for c in odb.filter_campaign_history(rows, "month", now)])
+        self.assertEqual(odb.filter_campaign_history([], "all", now), [])
+        self.assertEqual(odb.filter_campaign_queue([], "24h", now), [])
+
+    def test_activity_detection_uses_status_and_pending_work(self):
+        self.assertTrue(odb._campaign_is_active({"status": "RUNNING"}))
+        self.assertTrue(odb._campaign_is_active({"status": "COMPLETED", "execution_status": "PROCESSING"}))
+        self.assertTrue(odb._campaign_is_active({"status": "COMPLETED", "jobs_pending": 1}))
+        self.assertFalse(odb._campaign_is_active({"status": "COMPLETED", "jobs_pending": 0, "jobs_processing": 0}))
+
     def test_failed_job_requires_reapproval_before_manual_retry(self):
         draft = self.add_draft()
         odb.queue_campaign(self.campaign["id"], dry_run=True)
@@ -138,6 +195,43 @@ class CampaignQueueTests(unittest.TestCase):
         claim = odb.claim_campaign_execution()
         self.assertEqual(claim["campaign_id"], result["campaign_id"])
         self.assertEqual(claim["payload"]["lead_ids"], list(range(1, 9)))
+
+    def test_campaign_name_uses_search_criteria_and_persists(self):
+        from api.outreach_routes import GenerateIn, campaign_prepare
+
+        request = GenerateIn(
+            lead_ids=[1],
+            campaign_name="",
+            search_criteria={"keyword": "Structural Engineering", "state": "Texas", "county": "Travis County"},
+        )
+        result = campaign_prepare(request)
+        self.assertEqual(odb.get_campaign(result["campaign_id"])["name"], "Structural Engineering / Texas / Travis County")
+        self.assertEqual(odb.campaign_queue_detail(result["campaign_id"])["name"],
+                         "Structural Engineering / Texas / Travis County")
+        history_campaign = next(c for c in odb.campaign_overview() if c["campaign_id"] == result["campaign_id"])
+        self.assertEqual(history_campaign["name"], "Structural Engineering / Texas / Travis County")
+
+    def test_campaign_name_omits_missing_criteria_and_preserves_manual_name(self):
+        from api.outreach_routes import GenerateIn, campaign_prepare
+
+        missing = campaign_prepare(GenerateIn(lead_ids=[1], search_criteria={"keyword": "Architecture", "state": "", "county": None}))
+        self.assertEqual(odb.get_campaign(missing["campaign_id"])["name"], "Architecture")
+        manual = campaign_prepare(GenerateIn(lead_ids=[1], campaign_name="My Existing Label",
+                                             search_criteria={"keyword": "Ignored", "state": "CA", "county": "LA"}))
+        self.assertEqual(odb.get_campaign(manual["campaign_id"])["name"], "My Existing Label")
+
+    def test_old_client_criteria_resolved_from_leads_search_batch(self):
+        from api.outreach_routes import GenerateIn, campaign_prepare
+        from database.db import start_search_run, upsert_leads
+
+        batch = start_search_run("Architecture", "United States", "California", "Los Angeles County", "", "", 10)
+        upsert_leads([{"business_name": "Search batch lead", "email": "batch@example.org",
+                       "search_batch": str(batch), "lead_status": "QUALIFIED", "email_status": "VALID"}])
+        from database.db import get_all
+        lead = next(row for row in get_all() if row["email"] == "batch@example.org")
+        result = campaign_prepare(GenerateIn(lead_ids=[lead["id"]], campaign_name=""))
+        self.assertEqual(odb.get_campaign(result["campaign_id"])["name"],
+                         "Architecture / California / Los Angeles County")
 
     def test_paused_or_cancelled_preparation_does_not_block_other_campaigns(self):
         a = odb.create_campaign_execution("A", {"lead_ids": [1]})

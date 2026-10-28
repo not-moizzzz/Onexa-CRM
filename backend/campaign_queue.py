@@ -119,6 +119,7 @@ def _prepare_campaign(job):
             campaign_name=payload.get("campaign_name", ""),
             tone=payload.get("tone", ""),
             campaign_id=cid,
+            search_criteria=payload.get("search_criteria"),
         )
         odb.finish_campaign_execution(cid, token, "COMPLETED")
     except _CampaignPaused as exc:

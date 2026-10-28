@@ -1522,8 +1522,65 @@ class T10Workflows(unittest.TestCase):
         self.assertEqual((c["name"], c["kind"], c["proposal_category"]),
                          ("Deck builders - spring", "bulk", "Outdoor Living, Deck & Patio Design"))
         self.assertEqual(c["drafts"], {"APPROVED": 1})
-        s, _, _ = call("POST", "/api/drafts/generate", {"lead_ids": ids, "proposal_id": "999"})
+
+    def test_legacy_generation_uses_supplied_search_criteria_for_campaign_name(self):
+        from models.lead import normalize
+
+        db.upsert_leads([normalize({"business_name": "Architecture Studio", "email": "arch@studio.test",
+                                    "email_status": "VALID", "lead_status": "QUALIFIED", "lead_score": 60}, "Test")])
+        _, sendable, _ = call("GET", "/api/leads/sendable")
+        lead = next(l for l in sendable["leads"] if l["email"] == "arch@studio.test")
+        status, job, _ = call("POST", "/api/drafts/generate", {
+            "lead_ids": [lead["id"]], "campaign_name": "",
+            "search_criteria": {"keyword": "Architecture", "state": "California", "county": "Los Angeles County"},
+        })
+        self.assertEqual(status, 202, job)
+        result = wait_job(job["id"])["result"]
+        self.assertEqual(result["campaign_name"], "Architecture / California / Los Angeles County")
+        _, history, _ = call("GET", "/api/campaigns/history")
+        item = next(c for c in history["campaigns"] if c["campaign_id"] == result["campaign_id"])
+        self.assertEqual(item["name"], "Architecture / California / Los Angeles County")
+        from database import outreach_db as odb
+        queue_item = next(c for c in odb.campaign_queue_overview() if c["id"] == result["campaign_id"])
+        details = odb.campaign_queue_detail(result["campaign_id"])
+        self.assertEqual(queue_item["name"], item["name"])
+        self.assertEqual(details["name"], item["name"])
+        c, persisted = call("GET", "/api/campaigns/history")
+        self.assertEqual(c, 200)
+        persisted_item = next(x for x in persisted["campaigns"] if x["campaign_id"] == result["campaign_id"])
+        self.assertEqual(persisted_item["name"], item["name"])
+        s, _, _ = call("POST", "/api/drafts/generate", {"lead_ids": [lead["id"]], "proposal_id": "999"})
         self.assertEqual(s, 400)
+
+    def test_campaign_queue_and_history_period_filters(self):
+        from datetime import datetime, timedelta, timezone
+        from database import outreach_db as odb
+
+        now = datetime.now(timezone.utc)
+        recent = odb.create_campaign("Recent completed")
+        old_active = odb.create_campaign("Old active")
+        old_done = odb.create_campaign("Old completed")
+        with odb.con() as c:
+            c.execute("UPDATE campaigns SET status='COMPLETED',created_at=? WHERE id=?", ((now - timedelta(hours=2)).isoformat(), recent["id"]))
+            c.execute("UPDATE campaigns SET status='RUNNING',created_at=? WHERE id=?", ((now - timedelta(days=45)).isoformat(), old_active["id"]))
+            c.execute("UPDATE campaigns SET status='COMPLETED',created_at=? WHERE id=?", ((now - timedelta(days=45)).isoformat(), old_done["id"]))
+            c.commit()
+        queue_items = odb.campaign_queue_overview()
+        old_active_row = next(c for c in queue_items if c["id"] == old_active["id"])
+        self.assertEqual(old_active_row["status"], "RUNNING")
+        ids = [c["id"] for c in odb.filter_campaign_queue(queue_items, "24h")]
+        self.assertIn(recent["id"], ids)
+        self.assertIn(old_active["id"], ids)
+        self.assertNotIn(old_done["id"], ids)
+        self.assertEqual(len(ids), len(set(ids)))
+        history = odb.campaign_overview()
+        history_ids = [c["campaign_id"] for c in odb.filter_campaign_history(history, "month")]
+        self.assertIn(recent["id"], history_ids)
+        self.assertNotIn(old_active["id"], history_ids)
+        self.assertNotIn(old_done["id"], history_ids)
+        all_ids = [c["campaign_id"] for c in odb.filter_campaign_history(history, "all")]
+        self.assertIn(old_active["id"], all_ids)
+        self.assertIn(old_done["id"], all_ids)
 
 class T11Robustness(unittest.TestCase):
     def test_jwt_rbac_registration_and_admin_approval(self):

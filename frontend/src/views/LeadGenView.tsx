@@ -121,6 +121,7 @@ export default function LeadGenView() {
   // current run; when started from Recent Qualified Leads it is that one lead.
   const [campaignLeads, setCampaignLeads] = useState<Lead[]>([]);
   const [campaignLeadIds, setCampaignLeadIds] = useState<number[] | undefined>(undefined);
+  const [campaignSearchCriteria, setCampaignSearchCriteria] = useState<{ keyword: string; state: string; county: string } | null>(null);
 
   useEffect(() => {
     api
@@ -206,16 +207,18 @@ export default function LeadGenView() {
     return (
       <CampaignSetupView
         key={job?.id}
-        leads={campaignLeads}
-        initialLeadIds={campaignLeadIds}
-        onBack={() => setStep("search")}
+          leads={campaignLeads}
+          initialLeadIds={campaignLeadIds}
+          searchCriteria={campaignSearchCriteria}
+          onBack={() => setStep("search")}
       />
     );
   }
 
-  const startCampaign = (leadsToUse: Lead[], initialIds?: number[]) => {
+  const startCampaign = (leadsToUse: Lead[], initialIds?: number[], searchCriteria: typeof campaignSearchCriteria = criteria) => {
     setCampaignLeads(leadsToUse);
     setCampaignLeadIds(initialIds);
+    setCampaignSearchCriteria(searchCriteria);
     setStep("campaign");
   };
 
@@ -341,6 +344,7 @@ export default function LeadGenView() {
                         startCampaign(
                           selectedLeads,
                           selectedLeads.length === 1 && selectedLeads[0].id != null ? [selectedLeads[0].id] : undefined,
+                          undefined,
                         )
                       }
                     />
@@ -407,7 +411,11 @@ export default function LeadGenView() {
                     </p>
                   </div>
                   <Button
-                    onClick={() => startCampaign(qualifiedLeads)}
+                    onClick={() => startCampaign(qualifiedLeads, undefined, {
+                      keyword: String(job?.params?.keyword || criteria.keyword),
+                      state: String(job?.params?.state || criteria.state),
+                      county: String(job?.params?.county || criteria.county),
+                    })}
                     disabled={summary.sendable === 0}
                     data-testid="create-campaign"
                   >

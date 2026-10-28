@@ -37,13 +37,13 @@ export function CampaignSettingsFields({
 
   return (
     <div className="space-y-4">
-      <Field label="Campaign name (optional)" htmlFor={id("name")} hint="Shown in Campaign History.">
+      <Field label="Campaign name (optional)" htmlFor={id("name")} hint="Leave blank to use the search keyword and location.">
         <input
           id={id("name")}
           className={inputCls}
           value={value.campaignName}
           maxLength={120}
-          placeholder="e.g. Deck builders – Georgia"
+          placeholder="Auto: keyword / state / county"
           disabled={disabled}
           onChange={(e) => onChange({ campaignName: e.target.value })}
         />

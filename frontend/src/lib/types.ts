@@ -309,6 +309,7 @@ export type CampaignKind = "bulk" | "website" | "manual";
 export interface CampaignSummary {
   campaign_id: string;
   name: string;
+  created_at?: string | null;
   kind: CampaignKind;
   proposal_category: string;
   started_at: string | null;
@@ -382,6 +383,7 @@ export interface CampaignQueueItem {
 
 export interface CampaignQueueResponse {
   campaigns: CampaignQueueItem[];
+  period?: "hour" | "24h" | "month" | "all";
   totals: {
     campaigns: number;
     active: number;
@@ -400,6 +402,7 @@ export interface History {
   campaigns: CampaignSummary[];
   log: EmailLogRow[];
   sent_leads: Lead[];
+  period?: "hour" | "24h" | "month" | "all";
 }
 
 export type ExportScope = "qualified" | "all" | "sendable" | "sent";

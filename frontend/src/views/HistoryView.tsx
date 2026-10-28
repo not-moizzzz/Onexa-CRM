@@ -22,6 +22,7 @@ function n(c: CampaignSummary, ...statuses: string[]) {
 export default function HistoryView() {
   const { dataVersion } = useAppState();
   const toast = useToast();
+  const [period, setPeriod] = useState<"hour" | "24h" | "month" | "all">("all");
   const [data, setData] = useState<History | null>(null);
   const [deliv, setDeliv] = useState<DeliverabilityStats | null>(null);
   const [loading, setLoading] = useState(true);
@@ -33,7 +34,7 @@ export default function HistoryView() {
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const [h, d] = await Promise.all([api.history(), api.deliverability()]);
+      const [h, d] = await Promise.all([api.history(period), api.deliverability()]);
       setData(h);
       setDeliv(d);
       setError(null);
@@ -42,7 +43,7 @@ export default function HistoryView() {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [period]);
 
   useEffect(() => {
     load();
@@ -76,13 +77,22 @@ export default function HistoryView() {
         title="Campaign History"
         description="Every campaign with its emails: still being prepared, ready, sent, failed or practised in a dry run."
         actions={
-          <Button variant="secondary" onClick={load} loading={loading}>
-            Refresh
-          </Button>
+          <>
+            <label className="flex items-center gap-2 text-sm text-slate-600">
+              <span className="sr-only">Campaign creation time range</span>
+              <select className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm" value={period} onChange={(e) => setPeriod(e.target.value as typeof period)}>
+                <option value="hour">Last Hour</option>
+                <option value="24h">Last 24 Hours</option>
+                <option value="month">Last Month</option>
+                <option value="all">All Time</option>
+              </select>
+            </label>
+            <Button variant="secondary" onClick={() => void load()} loading={loading} disabled={loading}>Refresh</Button>
+          </>
         }
       />
 
-      <Card title="Campaigns" description="Click a campaign to see its emails below.">
+      <Card title="Campaigns" description={`Campaigns created in ${period === "hour" ? "the last hour" : period === "24h" ? "the last 24 hours" : period === "month" ? "the last month" : "all time"}. Click a campaign to see its emails below.`}>
         <DataTable<CampaignSummary>
           testId="campaigns-table"
           columns={[

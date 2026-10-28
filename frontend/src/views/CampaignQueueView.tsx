@@ -24,6 +24,7 @@ export default function CampaignQueueView() {
   const [detailsLoading, setDetailsLoading] = useState(false);
   const [draftBusy, setDraftBusy] = useState<number | null>(null);
   const [notice, setNotice] = useState("");
+  const [period, setPeriod] = useState<"hour" | "24h" | "month" | "all">("24h");
   const [accounts, setAccounts] = useState<SenderAccount[]>([]);
   const [proposals, setProposals] = useState<Proposal[]>([]);
   const [recipientTypes, setRecipientTypes] = useState<RecipientType[]>([]);
@@ -41,15 +42,18 @@ export default function CampaignQueueView() {
 
   const load = useCallback(async () => {
     try {
-      const result = await api.campaignQueue();
+      const result = await api.campaignQueue(period);
       setData(result);
-      if (selected) {
+      if (selected && result.campaigns.some((campaign) => campaign.id === selected.id)) {
         const [detail, draftResult] = await Promise.all([
           api.campaignQueueDetail(selected.id),
           api.drafts(undefined, selected.id),
         ]);
         setSelected(detail);
         setCampaignDrafts(draftResult.drafts);
+      } else if (selected) {
+        const detail = await api.campaignQueueDetail(selected.id);
+        setSelected(detail);
       }
       setError("");
     } catch (e) {
@@ -57,7 +61,7 @@ export default function CampaignQueueView() {
     } finally {
       setLoading(false);
     }
-  }, [selected?.id]);
+  }, [selected?.id, period]);
 
   const sender = useDraftSender(() => { void load(); });
 
@@ -145,7 +149,16 @@ export default function CampaignQueueView() {
         description="Run approved campaigns independently and track each recipient as it moves through the shared sending queue."
         actions={
           <>
-            <Button variant="secondary" onClick={() => void load()} loading={loading}>Refresh</Button>
+            <label className="flex items-center gap-2 text-sm text-slate-600">
+              <span className="sr-only">Campaign queue time range</span>
+              <select className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm" value={period} onChange={(e) => setPeriod(e.target.value as typeof period)}>
+                <option value="hour">Last Hour</option>
+                <option value="24h">Last 24 Hours</option>
+                <option value="month">Last Month</option>
+                <option value="all">All Time</option>
+              </select>
+            </label>
+            <Button variant="secondary" onClick={() => void load()} loading={loading} disabled={loading}>Refresh</Button>
             <Button onClick={() => router.push("/leads")}>Write a campaign</Button>
           </>
         }
@@ -165,7 +178,7 @@ export default function CampaignQueueView() {
       </div>
       {data?.delivery_note && <p className="mb-5 text-xs text-slate-500">{data.delivery_note}</p>}
 
-      <Card title="Campaigns" description="Create and review campaigns in the lead workflow, then start them here.">
+      <Card title="Campaigns" description={`Active campaigns plus campaigns created in ${period === "hour" ? "the last hour" : period === "24h" ? "the last 24 hours" : period === "month" ? "the last month" : "all time"}. Active campaigns are always included.`}>
         {loading && !data ? <div className="flex items-center gap-2 py-5 text-sm text-slate-500"><Spinner className="h-4 w-4" /> Loading queue…</div>
           : !data?.campaigns.length ? <div className="py-5 text-sm text-slate-500">No campaigns yet. Write a campaign from your qualified leads to get started.</div>
           : <div className="-mx-5 overflow-x-auto"><table className="min-w-[880px] w-full text-sm">

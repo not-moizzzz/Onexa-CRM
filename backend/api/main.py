@@ -52,6 +52,7 @@ from api.extractor_routes import router as extractor_router  # noqa: E402
 from api.schemas import DiscardRequest, QualifyRequest, SearchRequest, SendRequest  # noqa: E402
 from config import app_settings  # noqa: E402
 from database.crm_db import init_crm  # noqa: E402
+from database import outreach_db
 from database.outreach_db import (campaign_overview, drafts_for_leads, init_outreach,
                                   recover_campaign_executions, recover_queue_jobs)  # noqa: E402
 from mailer import accounts  # noqa: E402
@@ -511,11 +512,13 @@ def send_campaign(req: SendRequest):
 
 
 @app.get("/api/campaigns/history")
-def campaign_history(limit: int = Query(500, ge=1, le=5000)):
+def campaign_history(limit: int = Query(500, ge=1, le=5000), period: str = Query("all", pattern="^(hour|24h|month|all)$")):
+    campaigns = campaign_overview()
     return {
-        "campaigns": campaign_overview(),
+        "campaigns": outreach_db.filter_campaign_history(campaigns, period),
         "log": get_email_log(limit=limit),
         "sent_leads": get_sent_leads(),
+        "period": period,
     }
 
 

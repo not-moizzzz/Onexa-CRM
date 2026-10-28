@@ -48,6 +48,7 @@ export default function CampaignSetupView({
   leads,
   onBack,
   initialLeadIds,
+  searchCriteria,
 }: {
   leads: Lead[];
   onBack: () => void;
@@ -57,6 +58,7 @@ export default function CampaignSetupView({
    * open it instead of asking the user to write a duplicate.
    */
   initialLeadIds?: number[];
+  searchCriteria?: { keyword?: string; state?: string; county?: string } | null;
 }) {
   const { dryRun, setDryRun, config, jobIds, setJobId } = useAppState();
   const router = useRouter();
@@ -252,6 +254,7 @@ export default function CampaignSetupView({
         recipient_type: settings.recipientType,
         proposal_id: settings.proposal,
         campaign_name: settings.campaignName.trim(),
+        ...(searchCriteria ? { search_criteria: searchCriteria } : {}),
         tone: settings.tone,
       });
       toast.success(`${ids.length} recipient${ids.length === 1 ? "" : "s"} added. Email preparation is running in the background.`, "Campaign started");

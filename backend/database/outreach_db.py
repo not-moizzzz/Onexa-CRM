@@ -439,16 +439,18 @@ def create_campaign(name, kind="bulk", proposal_id="", proposal_category=""):
 def create_campaign_execution(name, payload, proposal_id="", proposal_category=""):
     """Create one campaign and one durable job for its complete preparation workflow."""
     import uuid
+    import outreach
 
     cid = uuid.uuid4().hex[:12]
     now = now_iso()
+    campaign_name = str(name or "").strip() or outreach.campaign_name_from_criteria(payload.get("search_criteria")) or "Campaign"
     init_outreach()
     with con() as c:
         c.execute("BEGIN IMMEDIATE")
         c.execute(
             "INSERT INTO campaigns (id,name,kind,proposal_id,proposal_category,created_at,status) "
             "VALUES (?,?,?,?,?,?, 'QUEUED')",
-            (cid, str(name or "Campaign")[:120], "bulk", str(proposal_id or ""),
+            (cid, campaign_name[:120], "bulk", str(proposal_id or ""),
              str(proposal_category or ""), now),
         )
         c.execute(
@@ -787,7 +789,7 @@ def recover_queue_jobs():
                 c.execute("""UPDATE campaign_queue_jobs SET status='FAILED',claim_token=NULL,
                            claimed_at=NULL,updated_at=?,error=? WHERE id=?""",
                           (now, "Interrupted while sending; check the sender's Sent folder before retrying.", r["id"]))
-        for campaign in c.execute("SELECT id,paused,cancelled FROM campaigns WHERE status IN ('QUEUED','RUNNING')").fetchall():
+        for campaign in c.execute("SELECT id,paused,cancelled FROM campaigns WHERE status IN ('QUEUED','RUNNING','PREPARING','READY_TO_SEND','AWAITING_REVIEW')").fetchall():
             if campaign["paused"] or campaign["cancelled"]:
                 continue
             preparing = c.execute("SELECT 1 FROM campaign_execution_jobs WHERE campaign_id=? AND status IN ('PENDING','PROCESSING') LIMIT 1", (campaign["id"],)).fetchone()
@@ -886,6 +888,45 @@ def campaign_queue_overview():
         else:
             c["progress"] = round(100 * c["processed"] / c["jobs_total"]) if c["jobs_total"] else (100 if c["execution_status"] == "COMPLETED" else 0)
     return campaigns
+
+
+ACTIVE_CAMPAIGN_STATUSES = ("QUEUED", "PREPARING", "READY_TO_SEND", "AWAITING_REVIEW", "RUNNING", "PAUSED")
+
+
+def _campaign_is_active(campaign):
+    if campaign.get("status") in ACTIVE_CAMPAIGN_STATUSES:
+        return True
+    outstanding = int(campaign.get("jobs_pending") or 0) + int(campaign.get("jobs_processing") or 0)
+    return campaign.get("execution_status") in ("PENDING", "PROCESSING") or outstanding > 0
+
+
+def _campaign_within_window(campaign, period, now=None):
+    """Compare creation time safely; rows without valid timestamps do not match a finite window."""
+    if period in (None, "all"):
+        return True
+    hours = {"hour": 1, "24h": 24, "month": 24 * 30}.get(period)
+    if not hours:
+        return False
+    timestamp = campaign.get("created_at")
+    if not timestamp:
+        return False
+    try:
+        created = _utc_from_iso(timestamp)
+    except (TypeError, ValueError, OverflowError):
+        return False
+    now = now or datetime.now(timezone.utc)
+    return created >= now - timedelta(hours=hours)
+
+
+def filter_campaign_queue(campaigns, period="24h", now=None):
+    """Active campaigns always remain; inactive campaigns are kept within the selected creation window."""
+    period = period or "24h"
+    return [c for c in campaigns if _campaign_is_active(c) or _campaign_within_window(c, period, now)]
+
+
+def filter_campaign_history(campaigns, period="all", now=None):
+    """History is complete by default and can be narrowed by campaign creation time."""
+    return [c for c in campaigns if _campaign_within_window(c, period, now)]
 
 
 def campaign_queue_detail(cid):

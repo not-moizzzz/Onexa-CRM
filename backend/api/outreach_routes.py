@@ -13,13 +13,14 @@ from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, Field
 
 import outreach
+import sqlite3
 from ai import recipient_strategy
 from ai.email_generator import TONES
 from api import jobs
 from config import app_settings
 from config.settings import settings
 from database import outreach_db as odb
-from database.db import get_by_ids, update_lead_fields
+from database.db import get_by_ids, latest_search_run, update_lead_fields
 from mailer import accounts
 from proposal_engine import load_proposals
 from utils.secret_box import SecretError
@@ -202,13 +203,14 @@ class CampaignQueueStartIn(BaseModel):
 
 
 @router.get("/api/campaigns/queue")
-def campaigns_queue():
-    items = odb.campaign_queue_overview()
+def campaigns_queue(period: str = Query("24h", pattern="^(hour|24h|month|all)$")):
+    all_items = odb.campaign_queue_overview()
+    items = odb.filter_campaign_queue(all_items, period)
     return {
         "campaigns": items,
         "totals": {
             "campaigns": len(items),
-            "active": sum(1 for c in items if c.get("status") in ("QUEUED", "PREPARING", "READY_TO_SEND", "AWAITING_REVIEW", "RUNNING", "PAUSED")),
+            "active": sum(1 for c in items if odb._campaign_is_active(c)),
             "queued": sum(int(c.get("jobs_pending") or 0) + (1 if c.get("execution_status") == "PENDING" else 0) for c in items),
             "processing": sum(int(c.get("jobs_processing") or 0) + (1 if c.get("execution_status") == "PROCESSING" else 0) for c in items),
             "processed": sum(int(c.get("processed") or 0) for c in items),
@@ -218,6 +220,7 @@ def campaigns_queue():
             "failed": sum(int(c.get("failed") or 0) for c in items),
         },
         "delivery_note": "SMTP acceptance is not delivery confirmation; this app has no provider delivery webhooks configured.",
+        "period": period,
     }
 
 
@@ -393,6 +396,7 @@ class GenerateIn(BaseModel):
     recipient_type: Optional[str] = None  # None / "auto" = per-lead suggestion
     proposal_id: Optional[str] = None  # one proposal for the whole campaign; None / "auto" = per lead
     campaign_name: str = Field("", max_length=120)
+    search_criteria: Optional[dict] = None
     tone: str = ""
 
 
@@ -409,6 +413,34 @@ def campaign_prepare(req: GenerateIn):
         raise HTTPException(400, f"tone must be one of {', '.join(TONES)}")
     payload = req.model_dump()
     payload["lead_ids"] = list(dict.fromkeys(payload["lead_ids"]))
+    if payload.get("search_criteria") is None:
+        # Older clients may not send criteria. Use them only when all requested
+        # leads belong to the same saved search run; never infer a name from an
+        # unrelated "latest" search.
+        from database.db import con, get_by_ids
+        selected = get_by_ids(payload["lead_ids"])
+        batches = {str(lead.get("search_batch") or "") for lead in selected}
+        if len(selected) == len(payload["lead_ids"]) and len(batches) == 1 and "" not in batches:
+            try:
+                batch_id = int(next(iter(batches)))
+                odb.init_outreach()
+                with con() as connection:
+                    connection.row_factory = sqlite3.Row
+                    found = connection.execute(
+                        "SELECT keyword,state,county FROM search_runs WHERE id=?", (batch_id,)
+                    ).fetchone()
+                payload["search_criteria"] = dict(found) if found else {}
+            except (TypeError, ValueError):
+                payload["search_criteria"] = {}
+        else:
+            run = latest_search_run()
+            if run and all(int(lead.get("id") or 0) in set(payload["lead_ids"]) for lead in selected):
+                payload["search_criteria"] = run
+            else:
+                payload["search_criteria"] = {}
+    search_name = outreach.campaign_name_from_criteria(payload.get("search_criteria"))
+    if search_name and not str(payload.get("campaign_name") or "").strip():
+        payload["campaign_name"] = search_name
     try:
         campaign = odb.create_campaign_execution(
             payload["campaign_name"], payload,
@@ -473,7 +505,8 @@ def drafts_generate(req: GenerateIn):
             "drafts", req.model_dump(),
             lambda progress, log: outreach.generate_drafts(
                 req.lead_ids, req.sender_account_id, req.recipient_type, progress=progress, log=log,
-                proposal_id=req.proposal_id, campaign_name=req.campaign_name, tone=req.tone),
+                proposal_id=req.proposal_id, campaign_name=req.campaign_name, tone=req.tone,
+                search_criteria=req.search_criteria),
         )
     except jobs.JobBusy as e:
         return _busy(e)

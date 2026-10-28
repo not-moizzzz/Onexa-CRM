@@ -206,7 +206,8 @@ def _ai_notes(lead):
 
 def generate_drafts(lead_ids, sender_account_id=None, recipient_type=None,
                     progress: Callable = _noop, log: Callable = _noop, ai_factory=None,
-                    proposal_id=None, campaign_name="", tone="", campaign_id=None):
+                    proposal_id=None, campaign_name="", tone="", campaign_id=None,
+                    search_criteria=None):
     """
     Create one draft per lead in a new campaign.
 
@@ -265,7 +266,7 @@ def generate_drafts(lead_ids, sender_account_id=None, recipient_type=None,
         if campaign is None:
             label = forced_proposal.get("category") if forced_proposal else "Matched proposal per lead"
             campaign = odb.create_campaign(
-                str(campaign_name or "").strip() or f"{label} - {now_iso()[:10]}", "bulk",
+                campaign_name_from_criteria(search_criteria) or str(campaign_name or "").strip() or f"{label} - {now_iso()[:10]}", "bulk",
                 str(proposal_id) if forced_proposal else "", forced_proposal.get("category", "") if forced_proposal else "")
             log(f"Campaign {campaign['id']}: {campaign['name']}")
         claim = odb.claim_draft_generation(lead["id"], campaign["id"])
@@ -326,6 +327,14 @@ def generate_drafts(lead_ids, sender_account_id=None, recipient_type=None,
             "ready_count": ready, "needs_attention_count": len(created) - ready,
             "campaign_id": campaign["id"] if campaign else None,
             "campaign_name": campaign["name"] if campaign else None}
+
+
+def campaign_name_from_criteria(criteria):
+    """Format a campaign label from the original search fields without placeholders."""
+    if not isinstance(criteria, dict):
+        return ""
+    parts = [str(criteria.get(key) or "").strip() for key in ("keyword", "state", "county")]
+    return " / ".join(part for part in parts if part)
 
 
 def new_draft(data):
