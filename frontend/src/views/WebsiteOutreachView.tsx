@@ -85,7 +85,7 @@ export default function WebsiteOutreachView() {
     window.localStorage.setItem("cuibex.websiteOutreachBatch", batch.id);
     setBulkUrls(batch.items.map((item) => item.url).join("\n"));
     setBulkRows(await Promise.all(batch.items.map(async (item) => {
-      if (item.status === "QUALIFIED" || item.status === "NO_EMAIL") {
+      if (["QUALIFIED", "NO_EMAIL", "REJECTED", "REVIEW"].includes(item.status)) {
         try {
           const result = await api.websiteLead(item.lead_id!);
           return { url: item.url, status: item.status, lead: result.lead, analysis: result.analysis, open_draft: result.open_draft } as WebsiteBatchRow;
@@ -266,6 +266,8 @@ export default function WebsiteOutreachView() {
   const visibleBatchRows = useMemo(() => bulkRows.filter((row) => {
     const draft = row.lead ? bulkDrafts.find((item) => item.lead_id === row.lead!.id) : null;
     if (batchFilter === "qualified") return row.status === "QUALIFIED";
+    if (batchFilter === "rejected") return row.status === "REJECTED";
+    if (batchFilter === "review") return row.status === "REVIEW";
     if (batchFilter === "no-email") return row.status === "NO_EMAIL";
     if (batchFilter === "failed") return row.status === "FAILED";
     if (batchFilter === "draft-ready") return !!draft && draft.status === "APPROVED";
@@ -339,7 +341,7 @@ export default function WebsiteOutreachView() {
     <>
       <PageHeader
         title="Website-Based Smart Outreach"
-        description="Process imported or pasted websites, find email addresses, review drafts, then send when ready."
+        description="Analyze imported websites for business relevance, find contact details, review drafts, then send when ready."
       />
       {refs.error && (
         <div className="mb-4">
@@ -349,7 +351,7 @@ export default function WebsiteOutreachView() {
 
       <div className="grid gap-6 xl:grid-cols-[minmax(320px,420px)_minmax(0,1fr)]">
         <div className="space-y-6">
-          <Card title="Process websites" description="Find usable email addresses. AI relevance scoring is not used for website qualification.">
+          <Card title="Process websites" description="Directory imports run the existing AI relevance analysis and collect contact details. Review results before creating any email drafts.">
             <div className="space-y-3">
                 <Field label="Website URLs" htmlFor="w-bulk-urls" hint="Duplicates are removed. Use public http/https websites only.">
                   <textarea id="w-bulk-urls" rows={5} className={inputCls} value={bulkUrls} onChange={(e) => setBulkUrls(e.target.value)} placeholder={'https://company-one.com\ncompany-two.com'} />
@@ -361,7 +363,7 @@ export default function WebsiteOutreachView() {
                 <p className="text-xs text-slate-600">Websites processed: {batchJobProgress.current}/{batchJobProgress.total} · {batchJobProgress.message}</p>
                 <div className="h-2 overflow-hidden rounded-full bg-slate-100"><div className="h-full rounded-full bg-cube-green transition-[width]" style={{ width: `${Math.min(100, (batchJobProgress.current / Math.max(1, batchJobProgress.total)) * 100)}%` }} /></div>
               </div>}
-              {batchId && !bulkBusy && <p className="text-xs font-medium text-emerald-700">Processing complete. {bulkRows.filter((r) => r.status === "QUALIFIED").length} emails found · {bulkRows.filter((r) => r.status === "NO_EMAIL").length} no email · {bulkRows.filter((r) => r.status === "FAILED").length} failed.</p>}
+              {batchId && !bulkBusy && <p className="text-xs font-medium text-emerald-700">Processing complete. {bulkRows.filter((r) => r.status === "QUALIFIED").length} relevant · {bulkRows.filter((r) => r.status === "REJECTED").length} not relevant · {bulkRows.filter((r) => r.status === "REVIEW").length} need review · {bulkRows.filter((r) => r.status === "NO_EMAIL").length} no email · {bulkRows.filter((r) => r.status === "FAILED").length} failed.</p>}
             <div className="flex flex-wrap gap-2">
                 <Button variant="secondary" onClick={() => void refreshCurrent()} loading={refreshing} disabled={refreshing}>Refresh</Button>
                 <Button variant="secondary" onClick={() => setReviewOpen(true)} disabled={!bulkDrafts.length}>Review Emails ({bulkDrafts.length})</Button>
@@ -477,9 +479,9 @@ export default function WebsiteOutreachView() {
             </Alert>
           )}
 
-          {bulkRows.length > 0 && <Card title={`Current batch${batchId ? ` · ${batchId.slice(0, 8)}` : ""}`} description={`${bulkRows.filter((r) => r.status === "QUALIFIED").length} qualified · ${bulkRows.filter((r) => r.status === "NO_EMAIL").length} no email · ${bulkRows.filter((r) => r.status === "FAILED").length} failed`} actions={<>
+          {bulkRows.length > 0 && <Card title={`Current batch${batchId ? ` · ${batchId.slice(0, 8)}` : ""}`} description={`${bulkRows.filter((r) => r.status === "QUALIFIED").length} relevant · ${bulkRows.filter((r) => r.status === "REJECTED").length} not relevant · ${bulkRows.filter((r) => r.status === "REVIEW").length} need review · ${bulkRows.filter((r) => r.status === "NO_EMAIL").length} no email · ${bulkRows.filter((r) => r.status === "FAILED").length} failed`} actions={<>
             <select aria-label="Filter website results" className="rounded-lg border border-slate-300 px-3 py-2 text-sm" value={batchFilter} onChange={(e) => setBatchFilter(e.target.value)}>
-              <option value="qualified">Qualified / email found</option><option value="draft-ready">Draft ready</option><option value="sent">Sent</option><option value="sending-failed">Sending failed</option><option value="no-email">No email found</option><option value="failed">Failed website checks</option><option value="all">All batch results</option>
+              <option value="qualified">Relevant</option><option value="rejected">Not relevant</option><option value="review">Insufficient information</option><option value="draft-ready">Draft ready</option><option value="sent">Sent</option><option value="sending-failed">Sending failed</option><option value="no-email">No email found</option><option value="failed">Failed website checks</option><option value="all">All batch results</option>
             </select>
             <Button onClick={writeBulk} loading={bulkCreateBusy} disabled={!eligibleRows.length}>Generate drafts ({eligibleRows.length})</Button>
           </>}>
@@ -488,7 +490,7 @@ export default function WebsiteOutreachView() {
               {visibleBatchRows.map((row, i) => {
                 const id = row.lead?.id as number | undefined;
                 const draft = row.lead ? bulkDrafts.find((item) => item.lead_id === id) : null;
-                const statusLabel = row.status === "QUALIFIED" ? "EMAIL FOUND" : row.status === "NO_EMAIL" ? "NO EMAIL FOUND" : row.status === "FAILED" ? "FAILED — RETRY" : row.status;
+                const statusLabel = row.status === "QUALIFIED" ? "RELEVANT" : row.status === "REJECTED" ? "NOT RELEVANT" : row.status === "REVIEW" ? "INSUFFICIENT INFORMATION" : row.status === "NO_EMAIL" ? "NO EMAIL FOUND" : row.status === "FAILED" ? "FAILED - RETRY" : row.status;
                 return <div key={`${row.url}-${i}`} className="flex flex-wrap items-center gap-3 px-3 py-2.5 text-sm">
                   <div className="min-w-0 flex-1">
                     <p className="truncate font-medium text-brand-900">{row.lead?.business_name || row.analysis?.company_name || row.url}</p>

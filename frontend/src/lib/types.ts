@@ -705,7 +705,7 @@ export interface WebsiteResult {
 
 export interface WebsiteBatchRow {
   url: string;
-  status: "ok" | "error" | "duplicate" | "QUALIFIED" | "NO_EMAIL" | "FAILED";
+  status: "ok" | "error" | "duplicate" | "QUALIFIED" | "NO_EMAIL" | "REJECTED" | "REVIEW" | "FAILED";
   error?: string;
   lead?: Lead;
   analysis?: WebsiteAnalysis;

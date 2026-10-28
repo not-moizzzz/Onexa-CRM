@@ -163,7 +163,7 @@ def analyze_websites(urls, ai_factory=None, session_factory=None):
 
 
 def process_website_batch(urls, *, source="manual", source_lead_ids=None, original_sources=None, source_campaign_ids=None, source_statuses=None, progress=None, batch_id=None):
-    """Email-presence-only qualification persisted as each independent site completes."""
+    """Process websites independently; directory imports also get real relevance assessment."""
     from scraper.website_analyzer import fetch_sites
     import threading
 
@@ -172,7 +172,7 @@ def process_website_batch(urls, *, source="manual", source_lead_ids=None, origin
             current = sum(item is not None for item in results)
             if isinstance(row, dict):
                 progress(current, len(normalized_urls),
-                         f"{current}/{len(normalized_urls)} processed · {sum(x and x.get('status') == 'QUALIFIED' for x in results)} emails · {sum(x and x.get('status') == 'NO_EMAIL' for x in results)} no email · {sum(x and x.get('status') == 'FAILED' for x in results)} failed")
+                         f"{current}/{len(normalized_urls)} processed · {sum(bool(x and x.get('status') == 'QUALIFIED') for x in results)} qualified · {sum(bool(x and x.get('status') == 'REVIEW') for x in results)} need review · {sum(bool(x and x.get('status') in ('NO_EMAIL', 'FAILED')) for x in results)} no email/failed")
 
     normalized_urls = []
     source_ids = []
@@ -233,26 +233,47 @@ def process_website_batch(urls, *, source="manual", source_lead_ids=None, origin
         else:
             emails = website_analyzer.clean_emails(site.get("emails") or [])
             site["emails"] = list(dict.fromkeys(emails))
-            analysis = {
-                "workflow": "website",
-                "analyzed_at": now_iso(),
-                "decision": "relevant" if site.get("emails") else "not_relevant",
-                "decision_source": "rule",
-                "confidence": "high" if site.get("emails") else "low",
-                "explanation": "A usable email address was found on the website." if site.get("emails") else "The website was checked successfully, but no usable email address was found.",
-                "company_name": site.get("site_name") or site_key(site.get("final_url") or site.get("url")),
-                "business_type": "", "services_offered": [], "target_customers": "", "project_types": [],
-                "evidence": [], "recommended_service_id": None, "recommended_service": "",
-                "secondary_service_id": None, "service_fit_reason": "", "prospect_fit": "uncertain",
-                "missing_information": "", "checks": [], "user_notes": "",
-                "site": {"url": site.get("url"), "final_url": site.get("final_url"),
-                         "reachable": True, "fetch_error": "",
-                         "pages": [{"url": p.get("url"), "title": p.get("title", "")} for p in site.get("pages", [])],
-                         "failed_pages": site.get("failed_pages", []), "text_chars": site.get("text_chars", 0),
-                         "contacts": {"emails": site.get("emails", []), "phones": site.get("phones", [])}},
-            }
+            if source == "directory-leads":
+                # Directory Website Extractor must run the same real relevance
+                # analyzer as the individual Website Outreach workflow.
+                try:
+                    analysis = website_relevance.assess(outreach._ai_client(), site)
+                except Exception as exc:
+                    # An analyzer failure is uncertainty, not a negative fit;
+                    # keep the row visible for review instead of failing batch.
+                    analysis = website_relevance._empty(
+                        site, "insufficient_information",
+                        f"Relevance analysis failed; manual review is needed. {str(exc)[:250]}",
+                        source="ai_unavailable",
+                    )
+            else:
+                # Keep the legacy import/queue email-discovery behavior for
+                # non-directory sources; only directory handoffs request AI relevance.
+                analysis = {
+                    "workflow": "website",
+                    "analyzed_at": now_iso(),
+                    "decision": "relevant" if site.get("emails") else "not_relevant",
+                    "decision_source": "rule",
+                    "confidence": "high" if site.get("emails") else "low",
+                    "explanation": "A usable email address was found on the website." if site.get("emails") else "The website was checked successfully, but no usable email address was found.",
+                    "company_name": site.get("site_name") or site_key(site.get("final_url") or site.get("url")),
+                    "business_type": "", "services_offered": [], "target_customers": "", "project_types": [],
+                    "evidence": [], "recommended_service_id": None, "recommended_service": "",
+                    "secondary_service_id": None, "service_fit_reason": "", "prospect_fit": "uncertain",
+                    "missing_information": "", "checks": [], "user_notes": "",
+                    "site": {"url": site.get("url"), "final_url": site.get("final_url"),
+                             "reachable": True, "fetch_error": "",
+                             "pages": [{"url": p.get("url"), "title": p.get("title", "")} for p in site.get("pages", [])],
+                             "failed_pages": site.get("failed_pages", []), "text_chars": site.get("text_chars", 0),
+                             "contacts": {"emails": site.get("emails", []), "phones": site.get("phones", [])}},
+                }
             lead = _save_analysis(site, analysis)
-            status = "QUALIFIED" if lead.get("email") else "NO_EMAIL"
+            decision = website_relevance.effective_decision(analysis)
+            status = (
+                {"relevant": "QUALIFIED", "not_relevant": "REJECTED", "insufficient_information": "REVIEW"}[decision]
+                if source == "directory-leads"
+                else ("QUALIFIED" if lead.get("email") else "NO_EMAIL")
+            )
             row = {"url": normalized_urls[index], "status": status, "lead": lead, "analysis": analysis,
                    "open_draft": _open_draft(lead["id"])}
             odb.update_website_batch_item(batch_id, index, status=status, lead_id=lead["id"], email=lead.get("email", ""))
@@ -287,9 +308,11 @@ def process_website_batch(urls, *, source="manual", source_lead_ids=None, origin
             odb.update_website_batch_item(batch_id, i, status="FAILED", error=row["error"])
     return {"batch_id": batch_id, "results": results, "total": len(results),
             "processed": sum(r is not None for r in results),
-            "qualified": sum(r and r.get("status") == "QUALIFIED" for r in results),
-            "no_email": sum(r and r.get("status") == "NO_EMAIL" for r in results),
-            "failed": sum(r and r.get("status") == "FAILED" for r in results)}
+            "qualified": sum(bool(r and r.get("status") == "QUALIFIED") for r in results),
+            "no_email": sum(bool(r and r.get("status") == "NO_EMAIL") for r in results),
+            "rejected": sum(bool(r and r.get("status") == "REJECTED") for r in results),
+            "review": sum(bool(r and r.get("status") == "REVIEW") for r in results),
+            "failed": sum(bool(r and r.get("status") == "FAILED") for r in results)}
 
 
 def _save_analysis(site, a):

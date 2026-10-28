@@ -1244,6 +1244,60 @@ class T10Workflows(unittest.TestCase):
         self.assertEqual(saved["processed"], 3)
         self.assertEqual(saved["emails_found"], 1)
 
+    def test_01d_directory_batch_runs_real_relevance_decisions(self):
+        from fastapi.testclient import TestClient
+        from database import outreach_db as odb
+        from api.main import app
+        from unittest.mock import patch
+        import scraper.website_analyzer as wa
+        from ai import website_relevance
+
+        sites = [
+            {"url": "https://directory-valid.example", "final_url": "https://directory-valid.example/", "reachable": True,
+             "error": "", "pages": [], "failed_pages": [], "emails": ["valid@firm.example"], "phones": [], "site_name": "Relevant Firm", "text_chars": 600},
+            {"url": "https://directory-irrelevant.example", "final_url": "https://directory-irrelevant.example/", "reachable": True,
+             "error": "", "pages": [], "failed_pages": [], "emails": ["valid@other.example"], "phones": [], "site_name": "Irrelevant Firm", "text_chars": 600},
+            {"url": "https://directory-thin.example", "final_url": "https://directory-thin.example/", "reachable": True,
+             "error": "", "pages": [], "failed_pages": [], "emails": [], "phones": [], "site_name": "Thin Site", "text_chars": 20},
+        ]
+        def fake_fetch(urls, *, progress=None, **_kwargs):
+            output = [next(site.copy() for site in sites if site["url"] == url) for url in urls]
+            for i, item in enumerate(output, 1):
+                if progress: progress(i, len(output), item)
+            return output
+
+        def fake_assess(_client, site, _notes=""):
+            decision = {"directory-valid.example": "relevant", "directory-irrelevant.example": "not_relevant", "directory-thin.example": "insufficient_information"}[site["url"].split("/")[2]]
+            return {"workflow": "website", "analyzed_at": "2026-01-01T00:00:00Z", "decision": decision,
+                    "decision_source": "ai", "confidence": "medium", "explanation": f"Fixture decision: {decision}.",
+                    "company_name": site["site_name"], "business_type": "architecture", "services_offered": [],
+                    "target_customers": "", "project_types": [], "evidence": [], "recommended_service_id": None,
+                    "recommended_service": "", "secondary_service_id": None, "service_fit_reason": "",
+                    "prospect_fit": "uncertain", "missing_information": "", "checks": [], "user_notes": "",
+                    "site": {"url": site["url"], "final_url": site["final_url"], "reachable": True,
+                             "fetch_error": "", "pages": [], "failed_pages": [], "text_chars": site["text_chars"],
+                             "contacts": {"emails": site["emails"], "phones": []}}}
+
+        with patch.object(wa, "fetch_sites", side_effect=fake_fetch), patch.object(website_relevance, "assess", side_effect=fake_assess) as assess:
+            with TestClient(app) as client:
+                started = client.post("/api/website-outreach/analyze-batch", json={
+                    "urls": [site["url"] for site in sites], "source": "directory-leads"
+                })
+                self.assertEqual(started.status_code, 200, started.text)
+                job_id = started.json()["id"]
+            finished = wait_job(job_id)
+            self.assertEqual(finished["status"], "succeeded", finished.get("error"))
+            result = finished["result"]
+
+        self.assertEqual([row["status"] for row in result["results"]], ["QUALIFIED", "REJECTED", "REVIEW"])
+        self.assertEqual([row["analysis"]["decision"] for row in result["results"]], ["relevant", "not_relevant", "insufficient_information"])
+        self.assertEqual(assess.call_count, 3)
+        self.assertEqual(result["qualified"], 1)
+        self.assertEqual(result["rejected"], 1)
+        self.assertEqual(result["review"], 1)
+        self.assertEqual(result["results"][1]["lead"]["lead_status"], "REJECTED")
+        self.assertEqual(result["results"][2]["lead"]["lead_status"], "REVIEW")
+
     def test_02_relevant_construction_business_and_email(self):
         b = self.analyze("summit")
         self.assertEqual(b["analysis"]["decision"], "relevant")
