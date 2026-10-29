@@ -955,10 +955,28 @@ def _campaign_within_window(campaign, period, now=None):
     return created >= now - timedelta(hours=hours)
 
 
+def _campaign_activity_within_window(campaign, period, now=None):
+    """Queue filters follow a campaign's latest run, including reused workflow campaigns."""
+    if period in (None, "all"):
+        return True
+    hours = {"hour": 1, "24h": 24, "month": 24 * 30}.get(period)
+    if not hours:
+        return False
+    timestamps = []
+    for key in ("created_at", "started_at", "completed_at"):
+        try:
+            if campaign.get(key):
+                timestamps.append(_utc_from_iso(campaign[key]))
+        except (TypeError, ValueError, OverflowError):
+            continue
+    now = now or datetime.now(timezone.utc)
+    return bool(timestamps) and max(timestamps) >= now - timedelta(hours=hours)
+
+
 def filter_campaign_queue(campaigns, period="24h", now=None):
-    """Active campaigns always remain; inactive campaigns are kept within the selected creation window."""
+    """Active campaigns remain; recent completed campaigns use their latest activity time."""
     period = period or "24h"
-    return [c for c in campaigns if _campaign_is_active(c) or _campaign_within_window(c, period, now)]
+    return [c for c in campaigns if _campaign_is_active(c) or _campaign_activity_within_window(c, period, now)]
 
 
 def filter_campaign_history(campaigns, period="all", now=None):

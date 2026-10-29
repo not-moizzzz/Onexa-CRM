@@ -10,7 +10,7 @@ import { useAppState } from "@/lib/app-state";
 import { api, ApiError } from "@/lib/api";
 import { formatDate, websiteHref } from "@/lib/format";
 import { useJob } from "@/lib/app-state";
-import type { WebsiteBatchRow, WebsiteRecent, WebsiteResult, Job, WebsiteBatchResult, Draft } from "@/lib/types";
+import type { WebsiteBatchRow, WebsiteRecent, WebsiteResult, Job, WebsiteBatchResult, WebsiteDraftBatchResult, Draft } from "@/lib/types";
 
 const errMsg = (e: unknown) => (e instanceof ApiError ? e.message : String(e));
 
@@ -43,6 +43,7 @@ export default function WebsiteOutreachView() {
   const [refreshing, setRefreshing] = useState(false);
   const [bulkWriteMessage, setBulkWriteMessage] = useState("");
   const [bulkDrafts, setBulkDrafts] = useState<Draft[]>([]);
+  const [draftResults, setDraftResults] = useState<WebsiteDraftBatchResult["results"]>([]);
   const [bulkCreateBusy, setBulkCreateBusy] = useState(false);
   const [sendConfirmOpen, setSendConfirmOpen] = useState(false);
 
@@ -307,14 +308,16 @@ export default function WebsiteOutreachView() {
     try {
       const result = await api.createWebsiteDraftsBatch({
         lead_ids: targets.map((row) => row.lead!.id as number), tone, instructions,
+        service_id: serviceId || undefined,
         sender_account_id: account === "" ? null : account,
       });
+      setDraftResults(result.results);
       const saved = await api.drafts(undefined, "WEBSITE-OUTREACH");
       const targetIds = new Set(targets.map((row) => row.lead!.id));
       const drafts = saved.drafts.filter((d) => targetIds.has(d.lead_id));
       setBulkDrafts(drafts.filter((d) => d.status !== "SENT" && d.status !== "CANCELLED"));
-      setBulkWriteMessage(`${result.created} new draft${result.created === 1 ? "" : "s"} generated; ${result.existing} already-existing draft${result.existing === 1 ? "" : "s"}; ${result.skipped} skipped. Review the drafts below. Sending remains subject to the selected account's limits, suppression, and approval checks.`);
-      setReviewOpen(true);
+      setBulkWriteMessage(`${result.created} new · ${result.existing} existing · ${result.skipped} skipped. Skipped rows show the reason. Review drafts below; only approved drafts can be sent.`);
+      if (result.created + result.existing > 0) setReviewOpen(true);
       loadRecent();
     } catch (e) { setError(errMsg(e)); }
     finally { setBulkCreateBusy(false); }
@@ -460,7 +463,7 @@ export default function WebsiteOutreachView() {
                 <Field label="Extra instructions (optional)" htmlFor="w-instr" hint='e.g. "Mention we can start with one small project".'>
                   <input id="w-instr" className={inputCls} value={instructions} maxLength={1000} onChange={(e) => setInstructions(e.target.value)} />
                 </Field>
-            <Button className="w-full" onClick={write} loading={writing} disabled={!recipient.trim() || !serviceId}>
+            <Button className="w-full" onClick={write} loading={writing} disabled={!recipient.trim()}>
                   ✎ Write email
                 </Button>
                 {writeMsg && <Alert tone="info">{writeMsg}</Alert>}
@@ -511,9 +514,17 @@ export default function WebsiteOutreachView() {
             <select aria-label="Filter website results" className="rounded-lg border border-slate-300 px-3 py-2 text-sm" value={batchFilter} onChange={(e) => setBatchFilter(e.target.value)}>
               <option value="qualified">Relevant</option><option value="rejected">Not relevant</option><option value="review">Insufficient information</option><option value="draft-ready">Draft ready</option><option value="sent">Sent</option><option value="sending-failed">Sending failed</option><option value="no-email">No email found</option><option value="failed">Failed website checks</option><option value="all">All batch results</option>
             </select>
+            <Button variant="secondary" onClick={() => setReviewOpen(true)} disabled={!bulkDrafts.length}>Review / edit ({bulkDrafts.length})</Button>
+            <Button variant="danger" onClick={() => { setSendConfirmOpen(true); setReviewOpen(false); }} disabled={!approvedDraftCount || sender.starting || sender.job.running}>Send approved ({approvedDraftCount})</Button>
             <Button onClick={writeBulk} loading={bulkCreateBusy} disabled={!eligibleRows.length}>Generate drafts ({eligibleRows.length})</Button>
           </>}>
             {bulkWriteMessage && <Alert tone="info">{bulkWriteMessage}</Alert>}
+            <Field label="Service to offer for drafts" htmlFor="w-bulk-service" hint="Choose one service for this batch; an individual website recommendation is used when available if left blank.">
+              <select id="w-bulk-service" className={inputCls} value={serviceId} onChange={(e) => setServiceId(e.target.value)}>
+                <option value="">Use website recommendation, or a general offer if none exists</option>
+                {services.map((service) => <option key={service.id} value={service.id}>{service.id}. {service.category}</option>)}
+              </select>
+            </Field>
             <div className="divide-y divide-slate-100 rounded-lg border border-slate-200">
               {visibleBatchRows.map((row, i) => {
                 const id = row.lead?.id as number | undefined;
@@ -525,6 +536,7 @@ export default function WebsiteOutreachView() {
                     <a className="break-all text-xs text-brand-700 hover:underline" href={websiteHref(row.url)} target="_blank" rel="noreferrer">{row.url}</a>
                     {row.lead?.email && <p className="text-xs text-slate-600">{row.lead.email}</p>}
                     {row.error && <p className="text-xs text-rose-700">{row.error}</p>}
+                    {draftResults.find((item) => item.lead_id === id && item.status === "skipped")?.reason && <p className="text-xs text-amber-700">Draft skipped: {draftResults.find((item) => item.lead_id === id && item.status === "skipped")?.reason}</p>}
                   </div>
                   <Badge value={statusLabel} />
                   <Badge value={draft?.status || (row.status === "QUALIFIED" ? "NO DRAFT" : "—")} />

@@ -4,13 +4,13 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import type { ReactNode } from "react";
-import { Fragment, useEffect, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import { useAppState } from "@/lib/app-state";
-import { API_BASE_URL } from "@/lib/api";
+import { API_BASE_URL, api } from "@/lib/api";
 import { CuibexMark, CuibexWordmark, TriBar } from "./brand";
-import { Badge, cx, Metric, ProgressBar } from "./ui";
+import { Badge, cx, Metric, Modal, ProgressBar } from "./ui";
 import { AnimatedNumber } from "./motion";
-import type { Job } from "@/lib/types";
+import type { CampaignQueueItem, Job } from "@/lib/types";
 import { useAuth } from "./auth-provider";
 import { NotificationBell, NotificationsProvider, displayName } from "./notifications";
 
@@ -56,6 +56,13 @@ export function AppShell({ children }: { children: ReactNode }) {
   const { user, signOut } = useAuth();
   const [open, setOpen] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
+  const [activeCampaigns, setActiveCampaigns] = useState<number | null>(null);
+  const [runningCampaigns, setRunningCampaigns] = useState<CampaignQueueItem[]>([]);
+  const [campaignPopupOpen, setCampaignPopupOpen] = useState(false);
+  const [campaignBadgePos, setCampaignBadgePos] = useState<{ x: number; y: number } | null>(null);
+  const dragOffset = useRef<{ x: number; y: number } | null>(null);
+  const dragOrigin = useRef<{ x: number; y: number } | null>(null);
+  const didDrag = useRef(false);
 
   // Restore the desktop collapse preference after mount so the server and the
   // first client render agree (no hydration mismatch).
@@ -71,6 +78,25 @@ export function AppShell({ children }: { children: ReactNode }) {
   useEffect(() => {
     setOpen(false);
   }, [pathname]);
+
+  useEffect(() => {
+    if (!user) return;
+    let alive = true;
+    const refresh = () => api.campaignQueue("all").then(({ campaigns }) => {
+      if (alive) {
+        const running = campaigns.filter((c) => c.status === "RUNNING" || c.jobs_processing > 0 || c.execution_status === "PROCESSING");
+        setRunningCampaigns(running);
+        setActiveCampaigns(running.length);
+      }
+    }).catch(() => { if (alive) { setActiveCampaigns(null); setRunningCampaigns([]); } });
+    try {
+      const saved = localStorage.getItem("cuibex.activeCampaignBadge");
+      if (saved) setCampaignBadgePos(JSON.parse(saved));
+    } catch { /* use the default position */ }
+    void refresh();
+    const timer = window.setInterval(refresh, 15000);
+    return () => { alive = false; window.clearInterval(timer); };
+  }, [user]);
 
   const toggleCollapsed = () => {
     setCollapsed((v) => {
@@ -372,6 +398,43 @@ export function AppShell({ children }: { children: ReactNode }) {
           </footer>
         </div>
       </main>
+      {user && <button
+        type="button"
+        aria-label={`Active campaigns: ${activeCampaigns ?? "unavailable"}${activeCampaigns === 1 ? " running" : activeCampaigns && activeCampaigns > 1 ? " running" : ""}`}
+        onClick={() => { if (didDrag.current) { didDrag.current = false; return; } setCampaignPopupOpen(true); }}
+        onPointerDown={(event) => {
+          const rect = event.currentTarget.getBoundingClientRect();
+          dragOrigin.current = { x: event.clientX, y: event.clientY };
+          didDrag.current = false;
+          dragOffset.current = { x: event.clientX - rect.left, y: event.clientY - rect.top };
+          event.currentTarget.setPointerCapture(event.pointerId);
+        }}
+        onPointerMove={(event) => {
+          if (!dragOffset.current) return;
+          if (dragOrigin.current && (Math.abs(event.clientX - dragOrigin.current.x) > 4 || Math.abs(event.clientY - dragOrigin.current.y) > 4)) didDrag.current = true;
+          const x = Math.max(8, Math.min(window.innerWidth - event.currentTarget.offsetWidth - 8, event.clientX - dragOffset.current.x));
+          const y = Math.max(8, Math.min(window.innerHeight - event.currentTarget.offsetHeight - 8, event.clientY - dragOffset.current.y));
+          setCampaignBadgePos({ x, y });
+        }}
+        onPointerUp={() => {
+          dragOffset.current = null;
+          dragOrigin.current = null;
+          if (campaignBadgePos) try { localStorage.setItem("cuibex.activeCampaignBadge", JSON.stringify(campaignBadgePos)); } catch { /* ignore */ }
+        }}
+        className="fixed z-40 flex touch-none cursor-grab items-center gap-2 rounded-full border border-brand-200 bg-white px-3 py-2 text-xs font-semibold text-brand-900 shadow-lg active:cursor-grabbing sm:text-sm"
+        style={campaignBadgePos ? { left: campaignBadgePos.x, top: campaignBadgePos.y } : { right: 20, bottom: 84 }}
+      >
+        <span className={`h-2 w-2 rounded-full ${activeCampaigns ? "animate-pulse bg-cube-green motion-reduce:animate-none" : "bg-slate-400"}`} />
+        Active Campaigns: {activeCampaigns === null ? "—" : activeCampaigns}{activeCampaigns ? " Running" : ""}
+      </button>}
+      <Modal open={campaignPopupOpen} title={`Running campaigns (${activeCampaigns ?? "—"})`} onClose={() => setCampaignPopupOpen(false)}>
+        {activeCampaigns === null ? <p role="status">Campaign status is currently unavailable.</p> : runningCampaigns.length ? <div className="space-y-2">
+          {runningCampaigns.map((campaign) => <div key={campaign.id} className="rounded-lg border border-slate-200 px-3 py-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2"><p className="font-semibold text-brand-900">{campaign.name || campaign.id}</p><Badge value={campaign.status || "RUNNING"} /></div>
+            <p className="mt-1 text-xs text-slate-600">{campaign.jobs_processing} processing · {campaign.jobs_pending} queued · {campaign.accepted} accepted</p>
+          </div>)}
+        </div> : <p>No campaigns are running right now.</p>}
+      </Modal>
       </div>
     </NotificationsProvider>
   );

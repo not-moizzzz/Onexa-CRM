@@ -49,6 +49,7 @@ class CampaignQueueTests(unittest.TestCase):
         now = datetime(2026, 10, 28, tzinfo=timezone.utc)
         old_active = odb.create_campaign("Old active")
         recent_done = odb.create_campaign("Recent done")
+        old_recently_sent = odb.create_campaign("Old campaign recently sent")
         old_done = odb.create_campaign("Old done")
         missing_time = odb.create_campaign("Missing time")
         with odb.con() as c:
@@ -57,6 +58,8 @@ class CampaignQueueTests(unittest.TestCase):
             c.execute("INSERT INTO campaign_execution_jobs(campaign_id,payload,status,created_at,updated_at) VALUES(?, '{}', 'PROCESSING', ?, ?)",
                       (old_active["id"], now.isoformat(), now.isoformat()))
             c.execute("UPDATE campaigns SET status='COMPLETED',created_at=? WHERE id=?", ((now - timedelta(hours=2)).isoformat(), recent_done["id"]))
+            c.execute("UPDATE campaigns SET status='COMPLETED',created_at=?,completed_at=? WHERE id=?",
+                      ((now - timedelta(days=40)).isoformat(), (now - timedelta(hours=1)).isoformat(), old_recently_sent["id"]))
             c.execute("UPDATE campaigns SET status='COMPLETED',created_at=? WHERE id=?", ((now - timedelta(days=40)).isoformat(), old_done["id"]))
             c.execute("UPDATE campaigns SET created_at=NULL WHERE id=?", (missing_time["id"],))
             c.commit()
@@ -67,6 +70,7 @@ class CampaignQueueTests(unittest.TestCase):
         ids = [c["id"] for c in filtered]
         self.assertIn(old_active["id"], ids)
         self.assertIn(recent_done["id"], ids)
+        self.assertIn(old_recently_sent["id"], ids)
         self.assertNotIn(old_done["id"], ids)
         self.assertNotIn(missing_time["id"], ids)
         self.assertEqual(len(ids), len(set(ids)))

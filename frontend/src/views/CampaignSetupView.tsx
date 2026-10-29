@@ -339,7 +339,7 @@ export default function CampaignSetupView({
           </div>
         )}
 
-        <div className="grid gap-6 xl:grid-cols-[380px_1fr]">
+        <div className="space-y-6">
           <div className="space-y-6">
             <Card title="Campaign settings" description="Applied to every email in this campaign.">
               <div className="space-y-4">
@@ -416,7 +416,7 @@ export default function CampaignSetupView({
           </div>
 
           <div className="min-w-0 space-y-4">
-            <div className="grid grid-cols-3 gap-3" data-testid="setup-summary">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3" data-testid="setup-summary">
               <Metric label="Qualified Leads" value={leads.length} tone="good" />
               <Metric label="Ready to Email" value={sendable.length} accentColor="bg-cube-green" />
               <Metric label="No Email" value={noEmail.length} tone={noEmail.length ? "warn" : "default"} />

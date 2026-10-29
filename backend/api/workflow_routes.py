@@ -67,6 +67,7 @@ class WebsiteDraftIn(BaseModel):
 
 class BulkWebsiteDraftIn(BaseModel):
     lead_ids: list[int] = Field(..., min_length=1, max_length=50)
+    service_id: Optional[str] = None
     tone: str = ""
     instructions: str = Field("", max_length=1000)
     sender_account_id: Optional[int] = None
@@ -113,7 +114,7 @@ def website_batch(batch_id: str):
 @router.post("/api/website-outreach/drafts-batch")
 def website_drafts_batch(req: BulkWebsiteDraftIn):
     return _call(wf.create_verified_website_drafts_batch,
-                 req.lead_ids, req.tone, req.instructions, req.sender_account_id)
+                 req.lead_ids, req.tone, req.instructions, req.sender_account_id, req.service_id)
 
 
 @router.get("/api/website-outreach/recent")

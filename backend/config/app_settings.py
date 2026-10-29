@@ -185,7 +185,7 @@ def compliance_footer(unsubscribe_url=""):
 
 
 def html_footer(unsubscribe_url=""):
-    """HTML compliance footer with a branded 'Unsubscribe here' link."""
+    """Minimal HTML compliance footer."""
     s = get_all()
     parts = []
     if s["company_postal_address"]:
@@ -194,30 +194,21 @@ def html_footer(unsubscribe_url=""):
         parts.append(_html.escape(str(s["opt_out_text"])))
     if unsubscribe_url:
         href = _html.escape(str(unsubscribe_url), quote=True)
-        parts.append(
-            f'<a href="{href}" style="color:#1d4a80;text-decoration:underline;">'
-            "Unsubscribe here</a>"
-        )
+        parts.append(f'<a href="{href}">Unsubscribe here</a>')
     if not parts:
         return ""
-    return (
-        '<div style="margin-top:24px;padding-top:16px;border-top:1px solid #d9e4f1;'
-        'font-size:12px;line-height:1.6;color:#5a81b6;">' + "<br>".join(parts) + "</div>"
-    )
+    return "<p>" + "<br>".join(parts) + "</p>"
 
 
 def html_email(body, unsubscribe_url=""):
-    """A branded HTML alternative for a plain-text email body."""
+    """A minimal HTML alternative for a plain-text email body."""
     text = _html.escape(str(body or "")).replace("\n", "<br>")
     return (
         "<!doctype html><html><head>"
         '<meta name="viewport" content="width=device-width,initial-scale=1">'
         '<meta http-equiv="Content-Type" content="text/html; charset=utf-8">'
-        '</head><body style="margin:0;padding:0;background:#f4f6fa;">'
-        '<div style="width:100%;margin:0;padding:24px 16px;box-sizing:border-box;'
-        "font-family:Inter,Segoe UI,Roboto,Helvetica,Arial,sans-serif;"
-        "font-size:15px;line-height:1.65;color:#0f172a;overflow-wrap:break-word;"
-        'word-wrap:break-word;">'
+        '</head><body style="margin:0;background:#fff;color:#111;">'
+        '<div style="font-family:Arial,Helvetica,sans-serif;font-size:15px;line-height:1.5;">'
         f"{text}{html_footer(unsubscribe_url)}"
         "</div></body></html>"
     )

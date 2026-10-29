@@ -409,7 +409,7 @@ def create_website_draft(lead_id, recipient_email, service_id=None, tone="", ins
         raise OutreachError("There is not enough information to decide whether this business is relevant. "
                             "Retry the analysis, add what you know about the company, or override the decision.")
     email = _check_email(recipient_email)
-    sid, category = _check_service(service_id or a.get("recommended_service_id"), required=True)
+    sid, category = _check_service(service_id or a.get("recommended_service_id"))
     tone = _check_tone(tone)
     account_id = _account(sender_account_id)
 
@@ -461,7 +461,7 @@ def create_website_draft(lead_id, recipient_email, service_id=None, tone="", ins
     return {"draft": outreach.get_draft(draft["id"]), "existing": False}
 
 
-def create_verified_website_draft(lead_id, tone="", instructions="", sender_account_id=None, ai_factory=None):
+def create_verified_website_draft(lead_id, tone="", instructions="", sender_account_id=None, ai_factory=None, service_id=None):
     """Bulk helper: use only a website-found address validated as VALID."""
     lead = _lead(lead_id)
     a = _analysis(lead)
@@ -472,11 +472,11 @@ def create_verified_website_draft(lead_id, tone="", instructions="", sender_acco
     if not raw_email or str(lead.get("email_status") or "").upper() not in ("VALID", "VERIFIED"):
         raise OutreachError("No verified website email address is available.")
     email = _check_email(raw_email)
-    return create_website_draft(lead_id, email, a.get("recommended_service_id"), tone,
+    return create_website_draft(lead_id, email, service_id or a.get("recommended_service_id"), tone,
                                 instructions, sender_account_id, ai_factory)
 
 
-def create_verified_website_drafts_batch(lead_ids, tone="", instructions="", sender_account_id=None):
+def create_verified_website_drafts_batch(lead_ids, tone="", instructions="", sender_account_id=None, service_id=None):
     """Create one standard reviewable draft per eligible lead; isolate errors per row."""
     if len(lead_ids) > 50:
         raise OutreachError("At most 50 websites can be drafted in one batch.")
@@ -514,7 +514,7 @@ def create_verified_website_drafts_batch(lead_ids, tone="", instructions="", sen
                 else:
                     results.append({"lead_id": lid, "status": "skipped", "reason": "This lead already has an active draft from another workflow."})
                 continue
-            result = create_verified_website_draft(lid, tone, instructions, sender_account_id)
+            result = create_verified_website_draft(lid, tone, instructions, sender_account_id, service_id=service_id)
             results.append({"lead_id": lid, "status": "existing" if result["existing"] else "created",
                             "draft": result["draft"]})
         except Exception as exc:  # continue to other selected websites
