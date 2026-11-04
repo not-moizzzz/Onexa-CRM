@@ -40,7 +40,7 @@ export default function SearchView() {
   }, []);
 
   useEffect(() => {
-    api.emirates().then((r) => setEmirates(r.emirates)).catch(() => setEmirates([]));
+    api.uaeProvinces().then((r) => setEmirates(r.provinces)).catch(() => setEmirates([]));
   }, []);
 
   useEffect(() => {
@@ -148,18 +148,18 @@ export default function SearchView() {
               <select id="country" className={inputCls} value={criteria.country} onChange={(e) => setCriteria({ country: e.target.value, state: "", province: "", emirate: "", county: "" })}>
                 <option value="United States">United States</option>
                 <option value="Canada">Canada</option>
-                <option value="United Arab Emirates">United Arab Emirates (UAE)</option>
+                <option value="United Arab Emirates">United Arab Emirates (AE)</option>
               </select>
             </Field>
 
-            <Field label={criteria.country === "Canada" ? "Province" : criteria.country === "United Arab Emirates" ? "Emirate" : "State"} htmlFor="state">
+            <Field label={criteria.country === "Canada" || criteria.country === "United Arab Emirates" ? "Province" : "State"} htmlFor={criteria.country === "Canada" ? "province" : criteria.country === "United Arab Emirates" ? "emirate" : "state"}>
               <select
-                id="state"
+                id={criteria.country === "Canada" ? "province" : criteria.country === "United Arab Emirates" ? "emirate" : "state"}
                 className={inputCls}
                 value={criteria.state}
                 onChange={(e) => setCriteria({ state: e.target.value, province: criteria.country === "Canada" ? e.target.value : "", emirate: criteria.country === "United Arab Emirates" ? e.target.value : "", county: "" })}
               >
-                <option value="">{criteria.country === "Canada" ? "Select a Province" : criteria.country === "United Arab Emirates" ? "Select an Emirate" : "Select a State"}</option>
+                <option value="">{criteria.country === "Canada" || criteria.country === "United Arab Emirates" ? "Select a Province" : "Select a State"}</option>
                 {(criteria.country === "Canada" ? provinces : criteria.country === "United Arab Emirates" ? emirates : states).map((entry) => {
                   const option = typeof entry === "string" ? { value: entry, label: entry } : { value: entry.name, label: `${entry.name} (${entry.code})` };
                   return (

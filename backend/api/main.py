@@ -224,6 +224,11 @@ def list_emirates():
     return {"emirates": [{"name": name, "code": code} for name, code in services_catalog.UAE_EMIRATES]}
 
 
+@app.get("/api/locations/provinces/uae")
+def list_uae_provinces():
+    return {"provinces": [{"name": name, "code": code} for name, code in services_catalog.UAE_EMIRATES]}
+
+
 @app.get("/api/locations/counties")
 def list_counties(state: str):
     if state not in services_catalog.COUNTIES_BY_STATE:
@@ -343,6 +348,7 @@ def search_leads(req: SearchRequest):
         emirate = req.emirate or req.state
         if emirate not in {name for name, _ in services_catalog.UAE_EMIRATES}:
             raise HTTPException(422, "Please select a UAE Emirate.")
+        req.emirate = emirate
         req.state = emirate
         req.county = ""
     elif req.country == "Canada":
@@ -430,6 +436,7 @@ def find_and_qualify(req: SearchRequest):
         emirate = req.emirate or req.state
         if emirate not in {name for name, _ in services_catalog.UAE_EMIRATES}:
             raise HTTPException(422, "Please select a UAE Emirate.")
+        req.emirate = emirate
         req.state = emirate
         req.county = ""
     elif req.country == "Canada":

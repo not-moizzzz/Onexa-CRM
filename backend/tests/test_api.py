@@ -247,8 +247,8 @@ class T01Basics(unittest.TestCase):
             {"name": "Ontario", "code": "ON"}, {"name": "Prince Edward Island", "code": "PE"},
             {"name": "Quebec", "code": "QC"}, {"name": "Saskatchewan", "code": "SK"},
         ])
-        _, emirates, _ = call("GET", "/api/locations/emirates")
-        self.assertEqual(emirates["emirates"], [
+        _, emirates, _ = call("GET", "/api/locations/provinces/uae")
+        self.assertEqual(emirates["provinces"], [
             {"name": "Abu Dhabi", "code": "AZ"}, {"name": "Dubai", "code": "DU"},
             {"name": "Sharjah", "code": "SH"}, {"name": "Ajman", "code": "AJ"},
             {"name": "Umm Al Quwain", "code": "UQ"}, {"name": "Ras Al Khaimah", "code": "RK"},
