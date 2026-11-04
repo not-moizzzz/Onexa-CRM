@@ -106,6 +106,7 @@ export default function LeadGenView() {
   const [states, setStates] = useState<string[]>([]);
   const [provinces, setProvinces] = useState<Array<{ name: string; code: string }>>([]);
   const [emirates, setEmirates] = useState<Array<{ name: string; code: string }>>([]);
+  const [pakistanRegions, setPakistanRegions] = useState<Array<{ name: string; code: string }>>([]);
   const [counties, setCounties] = useState<string[]>([]);
   const [loadErr, setLoadErr] = useState<string | null>(null);
   const [warning, setWarning] = useState<string | null>(null);
@@ -141,6 +142,10 @@ export default function LeadGenView() {
 
   useEffect(() => {
     api.uaeProvinces().then((r) => setEmirates(r.provinces)).catch(() => setEmirates([]));
+  }, []);
+
+  useEffect(() => {
+    api.pakistanRegions().then((r) => setPakistanRegions(r.provinces)).catch(() => setPakistanRegions([]));
   }, []);
 
   useEffect(() => {
@@ -181,8 +186,8 @@ export default function LeadGenView() {
     setStartError(null);
 
     if (!criteria.keyword.trim()) return setWarning("Please enter a business type or keyword.");
-    if (!criteria.state) return setWarning(criteria.country === "Canada" ? "Please select a Province." : criteria.country === "United Arab Emirates" ? "Please select an Emirate." : "Please select a U.S. State.");
-    if (!["Canada", "United Arab Emirates"].includes(criteria.country) && !criteria.county) return setWarning("Please select a County.");
+    if (!criteria.state) return setWarning(criteria.country === "Pakistan" ? "Please select a Province / Administrative Region." : criteria.country === "Canada" || criteria.country === "United Arab Emirates" ? "Please select a Province." : "Please select a U.S. State.");
+    if (!["Canada", "United Arab Emirates", "Pakistan"].includes(criteria.country) && !criteria.county) return setWarning("Please select a County.");
 
     setStarting(true);
     setNewlyQualifiedIds(new Set());
@@ -273,32 +278,33 @@ export default function LeadGenView() {
                       id="country"
                       className={inputCls}
                       value={criteria.country}
-                      onChange={(e) => setCriteria({ country: e.target.value, state: "", province: "", emirate: "", county: "" })}
+                      onChange={(e) => setCriteria({ country: e.target.value, state: "", province: "", emirate: "", administrative_region: "", district: "", county: "" })}
                       disabled={busy}
                     >
                       <option value="United States">United States</option>
                       <option value="Canada">Canada</option>
                       <option value="United Arab Emirates">United Arab Emirates (AE)</option>
+                      <option value="Pakistan">Pakistan (PK)</option>
                     </select>
                   </Field>
 
-                  <Field label={criteria.country === "Canada" || criteria.country === "United Arab Emirates" ? "Province" : "State"} htmlFor={criteria.country === "Canada" ? "province" : criteria.country === "United Arab Emirates" ? "emirate" : "state"}>
+                  <Field label={criteria.country === "Pakistan" ? "Province / Administrative Region" : criteria.country === "Canada" || criteria.country === "United Arab Emirates" ? "Province" : "State"} htmlFor={criteria.country === "Canada" ? "province" : criteria.country === "United Arab Emirates" ? "emirate" : criteria.country === "Pakistan" ? "administrative-region" : "state"}>
                     <select
-                      id={criteria.country === "Canada" ? "province" : criteria.country === "United Arab Emirates" ? "emirate" : "state"}
+                      id={criteria.country === "Canada" ? "province" : criteria.country === "United Arab Emirates" ? "emirate" : criteria.country === "Pakistan" ? "administrative-region" : "state"}
                       className={inputCls}
                       value={criteria.state}
-                      onChange={(e) => setCriteria({ state: e.target.value, province: criteria.country === "Canada" ? e.target.value : "", emirate: criteria.country === "United Arab Emirates" ? e.target.value : "", county: "" })}
+                      onChange={(e) => setCriteria({ state: e.target.value, province: criteria.country === "Canada" ? e.target.value : "", emirate: criteria.country === "United Arab Emirates" ? e.target.value : "", administrative_region: criteria.country === "Pakistan" ? e.target.value : "", county: "" })}
                       disabled={busy}
                     >
-                      <option value="">{criteria.country === "Canada" || criteria.country === "United Arab Emirates" ? "Select a Province" : "Select a State"}</option>
-                      {(criteria.country === "Canada" ? provinces : criteria.country === "United Arab Emirates" ? emirates : states).map((entry) => {
+                      <option value="">{criteria.country === "Pakistan" ? "Select a Province / Administrative Region" : criteria.country === "Canada" || criteria.country === "United Arab Emirates" ? "Select a Province" : "Select a State"}</option>
+                      {(criteria.country === "Canada" ? provinces : criteria.country === "United Arab Emirates" ? emirates : criteria.country === "Pakistan" ? pakistanRegions : states).map((entry) => {
                         const option = typeof entry === "string" ? { value: entry, label: entry } : { value: entry.name, label: `${entry.name} (${entry.code})` };
                         return <option key={option.value} value={option.value}>{option.label}</option>;
                       })}
                     </select>
                   </Field>
 
-                  {!(["Canada", "United Arab Emirates"].includes(criteria.country)) && <Field label="County" htmlFor="county">
+                  {!(["Canada", "United Arab Emirates", "Pakistan"].includes(criteria.country)) && <Field label="County" htmlFor="county">
                     <select
                       id="county"
                       className={inputCls}
@@ -322,10 +328,20 @@ export default function LeadGenView() {
                         disabled={busy}
                       />
                     </Field>
-                    <Field label={criteria.country === "Canada" ? "Postal code (optional)" : "ZIP (optional)"} htmlFor="zip">
+                    {criteria.country === "Pakistan" && <Field label="District / Area (optional)" htmlFor="district">
+                      <input
+                        id="district"
+                        className={inputCls}
+                        value={criteria.district || ""}
+                        onChange={(e) => setCriteria({ district: e.target.value })}
+                        disabled={busy}
+                      />
+                    </Field>}
+                    <Field label={criteria.country === "Canada" || criteria.country === "Pakistan" ? "Postal code (optional)" : "ZIP (optional)"} htmlFor="zip">
                       <input
                         id="zip"
                         className={inputCls}
+                        placeholder={criteria.country === "Pakistan" ? "e.g. 54000" : criteria.country === "Canada" ? "e.g. M5V 2T6" : ""}
                         value={criteria.zip_code}
                         onChange={(e) => setCriteria({ zip_code: e.target.value })}
                         disabled={busy}

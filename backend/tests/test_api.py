@@ -254,6 +254,13 @@ class T01Basics(unittest.TestCase):
             {"name": "Umm Al Quwain", "code": "UQ"}, {"name": "Ras Al Khaimah", "code": "RK"},
             {"name": "Fujairah", "code": "FU"},
         ])
+        _, pakistan_regions, _ = call("GET", "/api/locations/provinces/pakistan")
+        self.assertEqual(pakistan_regions["provinces"], [
+            {"name": "Punjab", "code": "PB"}, {"name": "Sindh", "code": "SD"},
+            {"name": "Khyber Pakhtunkhwa", "code": "KP"}, {"name": "Balochistan", "code": "BA"},
+            {"name": "Islamabad Capital Territory", "code": "ICT"}, {"name": "Gilgit-Baltistan", "code": "GB"},
+            {"name": "Azad Jammu and Kashmir", "code": "AJK"},
+        ])
         _, c, _ = call("GET", "/api/locations/counties?state=Georgia")
         self.assertIn("Chatham County", c["counties"])
         s, _, _ = call("GET", "/api/locations/counties?state=Atlantis")
@@ -371,6 +378,22 @@ class T02Search(unittest.TestCase):
         status, body, _ = call("POST", "/api/leads/search", request)
         self.assertEqual(status, 422)
         self.assertEqual(body["detail"], "Please select a UAE Emirate.")
+
+    def test_pakistan_region_city_district_postal_code_reach_foursquare(self):
+        request = {
+            "keyword": "Construction Companies", "country": "Pakistan",
+            "administrative_region": "Punjab", "state": "Punjab", "district": "Lahore",
+            "county": "", "city": "Lahore", "zip_code": "54000", "limit": 10,
+        }
+        status, body, _ = call("POST", "/api/leads/search", request)
+        self.assertEqual(status, 200, body)
+        self.assertEqual(FSQ_CALLS[-1]["params"]["near"], "Lahore, Lahore, 54000, Punjab, Pakistan")
+
+    def test_pakistan_search_requires_supported_region(self):
+        request = {"keyword": "Construction", "country": "Pakistan", "administrative_region": "Karachi", "state": "Karachi", "city": "Karachi", "zip_code": "", "limit": 10}
+        status, body, _ = call("POST", "/api/leads/search", request)
+        self.assertEqual(status, 422)
+        self.assertEqual(body["detail"], "Please select a Pakistan Province / Administrative Region.")
 
     def test_d_last_search_reports_batch(self):
         # The UI reads this to show exactly what QUALIFY will process.

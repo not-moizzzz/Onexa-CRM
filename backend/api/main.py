@@ -229,6 +229,11 @@ def list_uae_provinces():
     return {"provinces": [{"name": name, "code": code} for name, code in services_catalog.UAE_EMIRATES]}
 
 
+@app.get("/api/locations/provinces/pakistan")
+def list_pakistan_regions():
+    return {"provinces": [{"name": name, "code": code} for name, code in services_catalog.PAKISTAN_REGIONS]}
+
+
 @app.get("/api/locations/counties")
 def list_counties(state: str):
     if state not in services_catalog.COUNTIES_BY_STATE:
@@ -344,7 +349,16 @@ def restore(lead_id: int):
 
 @app.post("/api/leads/search")
 def search_leads(req: SearchRequest):
-    if req.country == "United Arab Emirates":
+    if req.country == "Pakistan":
+        region = req.administrative_region or req.state
+        if region not in {name for name, _ in services_catalog.PAKISTAN_REGIONS}:
+            raise HTTPException(422, "Please select a Pakistan Province / Administrative Region.")
+        if req.district:
+            req.district = req.district.strip()
+        req.administrative_region = region
+        req.state = region
+        req.county = req.district
+    elif req.country == "United Arab Emirates":
         emirate = req.emirate or req.state
         if emirate not in {name for name, _ in services_catalog.UAE_EMIRATES}:
             raise HTTPException(422, "Please select a UAE Emirate.")
@@ -432,7 +446,16 @@ def find_and_qualify(req: SearchRequest):
     progress. The two underlying steps are the same functions the separate
     FIND BUSINESSES and QUALIFY LEADS endpoints use.
     """
-    if req.country == "United Arab Emirates":
+    if req.country == "Pakistan":
+        region = req.administrative_region or req.state
+        if region not in {name for name, _ in services_catalog.PAKISTAN_REGIONS}:
+            raise HTTPException(422, "Please select a Pakistan Province / Administrative Region.")
+        if req.district:
+            req.district = req.district.strip()
+        req.administrative_region = region
+        req.state = region
+        req.county = req.district
+    elif req.country == "United Arab Emirates":
         emirate = req.emirate or req.state
         if emirate not in {name for name, _ in services_catalog.UAE_EMIRATES}:
             raise HTTPException(422, "Please select a UAE Emirate.")

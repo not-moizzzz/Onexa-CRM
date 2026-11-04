@@ -241,6 +241,7 @@ export const api = {
   states: () => get<{ states: string[]; error: string }>("/api/locations/states"),
   provinces: () => get<{ provinces: Array<{ name: string; code: string }> }>("/api/locations/provinces"),
   uaeProvinces: () => get<{ provinces: Array<{ name: string; code: string }> }>("/api/locations/provinces/uae"),
+  pakistanRegions: () => get<{ provinces: Array<{ name: string; code: string }> }>("/api/locations/provinces/pakistan"),
   counties: (state: string) =>
     get<{ counties: string[] }>(`/api/locations/counties?state=${encodeURIComponent(state)}`),
 

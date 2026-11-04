@@ -200,6 +200,8 @@ export interface SearchRequest {
   county: string;
   province?: string;
   emirate?: string;
+  administrative_region?: string;
+  district?: string;
   city: string;
   zip_code: string;
   limit: number;

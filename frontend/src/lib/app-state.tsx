@@ -16,6 +16,8 @@ export interface Criteria {
   county: string;
   province?: string;
   emirate?: string;
+  administrative_region?: string;
+  district?: string;
   city: string;
   zip_code: string;
   limit: number;
@@ -28,6 +30,8 @@ export const DEFAULT_CRITERIA: Criteria = {
   county: "",
   province: "",
   emirate: "",
+  administrative_region: "",
+  district: "",
   city: "",
   zip_code: "",
   limit: 20,

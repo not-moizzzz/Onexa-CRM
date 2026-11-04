@@ -10,6 +10,8 @@ class SearchRequest(BaseModel):
     county: str = ""
     province: Optional[str] = None
     emirate: Optional[str] = None
+    administrative_region: Optional[str] = None
+    district: str = ""
     city: str = ""
     zip_code: str = ""
     limit: int = Field(20, ge=1, le=50, description="Search limit (1-50)")

@@ -47,6 +47,16 @@ UAE_EMIRATES = [
     ("Fujairah", "FU"),
 ]
 
+PAKISTAN_REGIONS = [
+    ("Punjab", "PB"),
+    ("Sindh", "SD"),
+    ("Khyber Pakhtunkhwa", "KP"),
+    ("Balochistan", "BA"),
+    ("Islamabad Capital Territory", "ICT"),
+    ("Gilgit-Baltistan", "GB"),
+    ("Azad Jammu and Kashmir", "AJK"),
+]
+
 
 def get_counties(state_name):
 
