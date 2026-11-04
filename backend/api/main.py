@@ -216,7 +216,7 @@ def list_states():
 
 @app.get("/api/locations/provinces")
 def list_provinces():
-    return {"provinces": services_catalog.CANADIAN_PROVINCES}
+    return {"provinces": [{"name": name, "code": code} for name, code in services_catalog.CANADIAN_PROVINCES]}
 
 
 @app.get("/api/locations/counties")
@@ -336,7 +336,7 @@ def restore(lead_id: int):
 def search_leads(req: SearchRequest):
     if req.country == "Canada":
         province = req.province or req.state
-        if province not in services_catalog.CANADIAN_PROVINCES:
+        if province not in {name for name, _ in services_catalog.CANADIAN_PROVINCES}:
             raise HTTPException(422, "Please select a Canadian Province.")
         req.state = province
         req.province = province
@@ -417,7 +417,7 @@ def find_and_qualify(req: SearchRequest):
     """
     if req.country == "Canada":
         province = req.province or req.state
-        if province not in services_catalog.CANADIAN_PROVINCES:
+        if province not in {name for name, _ in services_catalog.CANADIAN_PROVINCES}:
             raise HTTPException(422, "Please select a Canadian Province.")
         req.state = province
         req.province = province

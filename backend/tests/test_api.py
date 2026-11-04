@@ -241,9 +241,11 @@ class T01Basics(unittest.TestCase):
         self.assertEqual(len(b["states"]), 50)
         _, provinces, _ = call("GET", "/api/locations/provinces")
         self.assertEqual(provinces["provinces"], [
-            "Alberta", "British Columbia", "Manitoba", "New Brunswick",
-            "Newfoundland and Labrador", "Nova Scotia", "Ontario",
-            "Prince Edward Island", "Quebec", "Saskatchewan",
+            {"name": "Alberta", "code": "AB"}, {"name": "British Columbia", "code": "BC"},
+            {"name": "Manitoba", "code": "MB"}, {"name": "New Brunswick", "code": "NB"},
+            {"name": "Newfoundland and Labrador", "code": "NL"}, {"name": "Nova Scotia", "code": "NS"},
+            {"name": "Ontario", "code": "ON"}, {"name": "Prince Edward Island", "code": "PE"},
+            {"name": "Quebec", "code": "QC"}, {"name": "Saskatchewan", "code": "SK"},
         ])
         _, c, _ = call("GET", "/api/locations/counties?state=Georgia")
         self.assertIn("Chatham County", c["counties"])

@@ -14,7 +14,7 @@ import type { Lead, SearchResult } from "@/lib/types";
 export default function SearchView() {
   const { criteria, setCriteria, refreshStats, bumpData } = useAppState();
   const [states, setStates] = useState<string[]>([]);
-  const [provinces, setProvinces] = useState<string[]>([]);
+  const [provinces, setProvinces] = useState<Array<{ name: string; code: string }>>([]);
   const [counties, setCounties] = useState<string[]>([]);
   const [suggestions, setSuggestions] = useState<string[]>([]);
   const [loadErr, setLoadErr] = useState<string | null>(null);
@@ -154,9 +154,9 @@ export default function SearchView() {
                 onChange={(e) => setCriteria({ state: e.target.value, province: criteria.country === "Canada" ? e.target.value : "", county: "" })}
               >
                 <option value="">{criteria.country === "Canada" ? "Select a Province" : "Select a State"}</option>
-                {(criteria.country === "Canada" ? provinces : states).map((s) => (
-                  <option key={s} value={s}>
-                    {s}
+                {(criteria.country === "Canada" ? provinces.map((p) => ({ value: p.name, label: `${p.name} (${p.code})` })) : states.map((s) => ({ value: s, label: s }))).map((s) => (
+                  <option key={s.value} value={s.value}>
+                    {s.label}
                   </option>
                 ))}
               </select>

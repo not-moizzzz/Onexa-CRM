@@ -104,7 +104,7 @@ const columns: Column<Lead>[] = [
 export default function LeadGenView() {
   const { criteria, setCriteria, refreshStats, bumpData, jobIds, setJobId } = useAppState();
   const [states, setStates] = useState<string[]>([]);
-  const [provinces, setProvinces] = useState<string[]>([]);
+  const [provinces, setProvinces] = useState<Array<{ name: string; code: string }>>([]);
   const [counties, setCounties] = useState<string[]>([]);
   const [loadErr, setLoadErr] = useState<string | null>(null);
   const [warning, setWarning] = useState<string | null>(null);
@@ -285,7 +285,7 @@ export default function LeadGenView() {
                       disabled={busy}
                     >
                       <option value="">{criteria.country === "Canada" ? "Select a Province" : "Select a State"}</option>
-                      {(criteria.country === "Canada" ? provinces : states).map((s) => <option key={s} value={s}>{s}</option>)}
+                      {(criteria.country === "Canada" ? provinces.map((p) => ({ value: p.name, label: `${p.name} (${p.code})` })) : states.map((s) => ({ value: s, label: s }))).map((s) => <option key={s.value} value={s.value}>{s.label}</option>)}
                     </select>
                   </Field>
 

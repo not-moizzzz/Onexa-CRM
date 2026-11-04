@@ -25,16 +25,16 @@ except Exception as e:  # surfaced through /api/locations/states
 
 
 CANADIAN_PROVINCES = [
-    "Alberta",
-    "British Columbia",
-    "Manitoba",
-    "New Brunswick",
-    "Newfoundland and Labrador",
-    "Nova Scotia",
-    "Ontario",
-    "Prince Edward Island",
-    "Quebec",
-    "Saskatchewan",
+    ("Alberta", "AB"),
+    ("British Columbia", "BC"),
+    ("Manitoba", "MB"),
+    ("New Brunswick", "NB"),
+    ("Newfoundland and Labrador", "NL"),
+    ("Nova Scotia", "NS"),
+    ("Ontario", "ON"),
+    ("Prince Edward Island", "PE"),
+    ("Quebec", "QC"),
+    ("Saskatchewan", "SK"),
 ]
 
 
