@@ -78,7 +78,7 @@ def _lead_dedupe_key(item):
 # ============================================================
 
 def find_businesses(keyword, country, state, county, city, zip_code, limit,
-                    log: Callable = _noop):
+                    log: Callable = _noop, quantity_enabled=False):
 
     if not str(keyword or "").strip():
         raise PipelineError("Please enter a business keyword.")
@@ -89,22 +89,44 @@ def find_businesses(keyword, country, state, county, city, zip_code, limit,
 
     log("Searching businesses with Foursquare...")
 
-    raw = search_foursquare(
-        keyword=keyword,
-        country=country,
-        state=state,
-        county=county,
-        city=city,
-        zip_code=zip_code,
-        limit=int(limit),
-    )
+    page_size = max(1, min(int(limit or 50), 50))
+    target = max(1, int(limit)) if quantity_enabled else None
+    raw, seen = [], set()
+    offset = 0
+    max_pages = (target + page_size - 1) // page_size if quantity_enabled else 1
+    for _ in range(max_pages):
+        remaining = target - len(raw) if target is not None else page_size
+        request_limit = page_size if target is None else min(page_size, max(1, remaining))
+        page = search_foursquare(
+            keyword=keyword, country=country, state=state, county=county,
+            city=city, zip_code=zip_code, limit=request_limit, offset=offset,
+        )
+        if not page:
+            break
+        page_count = len(page)
+        for item in page:
+            identity = str(item.get("fsq_place_id") or "").strip() or _lead_dedupe_key(item)
+            if identity and identity not in seen:
+                seen.add(identity)
+                raw.append(item)
+        if quantity_enabled and target is not None and len(raw) >= target:
+            raw = raw[:target]
+            break
+        offset += page_count
+        if page_count < request_limit and quantity_enabled:
+            break
 
     normalized = [normalize(x, "Foursquare") for x in raw]
 
-    leads = deduplicate(normalized)
+    leads_by_key = {}
+    for item in normalized:
+        identity = str(item.get("fsq_place_id") or "").strip() or _lead_dedupe_key(item)
+        if identity and identity not in leads_by_key:
+            leads_by_key[identity] = item
+    leads = list(leads_by_key.values())
 
-    # One id for this whole search. It is written to every lead so QUALIFY
-    # can process just this batch instead of the entire database.
+    # Persist each discovered business as before; existing CRM rows are updated
+    # by the established upsert behavior, never excluded from this result.
     run_id = start_search_run(keyword, country, state, county, city, zip_code, limit)
     for lead in leads:
         lead["search_batch"] = str(run_id)
@@ -114,10 +136,7 @@ def find_businesses(keyword, country, state, county, city, zip_code, limit,
     # upsert_leads intentionally drops search-only metadata and does not
     # mutate input rows with IDs. Resolve this search's saved rows by the same
     # dedupe identity so coordinates can be handed through qualification.
-    saved_by_key = {
-        _lead_dedupe_key(item): item
-        for item in get_by_search_batch(str(run_id))
-    }
+    saved_by_key = {_lead_dedupe_key(item): item for item in get_by_search_batch(str(run_id))}
 
     finish_search_run(run_id, len(raw), len(leads))
 
@@ -135,9 +154,7 @@ def find_businesses(keyword, country, state, county, city, zip_code, limit,
     for lead in leads:
         key = _lead_dedupe_key(lead)
         source_latitude, source_longitude = native_coordinates.get(key, (None, None))
-        saved = saved_by_key.get(key)
-        if saved and saved.get("id") is not None:
-            lead["id"] = saved["id"]
+        saved = saved_by_key.get(_lead_dedupe_key(lead))
         if source_latitude is not None and source_longitude is not None:
             lead["search_latitude"] = source_latitude
             lead["search_longitude"] = source_longitude

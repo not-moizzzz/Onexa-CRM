@@ -22,6 +22,7 @@ def search_foursquare(
     city,
     zip_code,
     limit,
+    offset=0,
 ):
     """
     Search businesses using the Foursquare Places API.
@@ -106,6 +107,7 @@ def search_foursquare(
             50,
         ),
     )
+    offset = max(0, int(offset or 0))
 
     # --------------------------------------------------------
     # FOURSQUARE API
@@ -139,6 +141,9 @@ def search_foursquare(
             "email"
         ),
     }
+
+    if offset:
+        params["offset"] = offset
 
     # --------------------------------------------------------
     # REQUEST

@@ -14,7 +14,8 @@ class SearchRequest(BaseModel):
     district: str = ""
     city: str = ""
     zip_code: str = ""
-    limit: int = Field(20, ge=1, le=50, description="Search limit (1-50)")
+    limit: Optional[int] = Field(None, ge=1, le=5000, description="Optional maximum results")
+    quantity_enabled: bool = False
 
     @field_validator("keyword")
     @classmethod

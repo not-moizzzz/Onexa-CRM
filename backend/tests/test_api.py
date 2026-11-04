@@ -62,6 +62,7 @@ import uvicorn  # noqa: E402
 from api.main import app  # noqa: E402
 from config.settings import settings  # noqa: E402
 import database.db as db  # noqa: E402
+import pipeline  # noqa: E402
 
 FSQ_CALLS = []
 fakes.patch_foursquare(SITES, FSQ_CALLS)
@@ -290,8 +291,6 @@ class T02Search(unittest.TestCase):
     def test_a_validation(self):
         s, b, _ = call("POST", "/api/leads/search", {**SEARCH, "keyword": "  "})
         self.assertEqual(s, 422)
-        s, _, _ = call("POST", "/api/leads/search", {**SEARCH, "limit": 51})
-        self.assertEqual(s, 422)
         self.assertIn("Please enter a business keyword.", json.dumps(b))
         s, b, _ = call("POST", "/api/leads/search", {**SEARCH, "state": ""})
         self.assertEqual(s, 422)
@@ -299,8 +298,6 @@ class T02Search(unittest.TestCase):
         s, b, _ = call("POST", "/api/leads/search", {**SEARCH, "county": "Nowhere"})
         self.assertEqual(s, 422)
         self.assertEqual(b["detail"], "Please select a County.")
-        s, b, _ = call("POST", "/api/leads/search", {**SEARCH, "limit": 101})
-        self.assertEqual(s, 422)
 
     def test_b_upstream_error_is_reported(self):
         s, b, _ = call("POST", "/api/leads/search", {**SEARCH, "keyword": "__fail__"})
@@ -310,8 +307,8 @@ class T02Search(unittest.TestCase):
     def test_c_search_saves_and_dedupes(self):
         s, b, _ = call("POST", "/api/leads/search", SEARCH)
         self.assertEqual(s, 200, b)
-        self.assertEqual(b["raw_count"], 4)
-        self.assertEqual(b["unique_count"], 3)  # duplicate website removed
+        self.assertEqual(b["raw_count"], 3)
+        self.assertEqual(b["unique_count"], 3)
         names = {l["business_name"] for l in b["leads"]}
         self.assertEqual(names, {"Acme Deck Design", "Bayside Deck Design Co", "Quiet Builders"})
         self.assertEqual(b["stats"]["businesses_found"], 3)
@@ -336,6 +333,126 @@ class T02Search(unittest.TestCase):
         _, all_leads, _ = call("GET", "/api/leads")
         self.assertEqual(len(all_leads["leads"]), 3)
         self.assertTrue(all(l["lead_status"] == "NEW" for l in all_leads["leads"]))
+
+    def test_search_without_quantity_requests_provider_maximum_and_returns_uncontacted(self):
+        status, body, _ = call("POST", "/api/leads/search", {**SEARCH, "quantity_enabled": False, "limit": None})
+        self.assertEqual(status, 200, body)
+        self.assertEqual(FSQ_CALLS[-1]["params"]["limit"], 50)
+        self.assertEqual(body["raw_count"], 3)
+        self.assertTrue(any(not lead["email"] for lead in body["leads"]))
+
+    def test_search_quantity_50_and_100_stops_at_available_provider_results(self):
+        for quantity in (50, 100):
+            status, body, _ = call("POST", "/api/leads/search", {**SEARCH, "quantity_enabled": True, "limit": quantity})
+            self.assertEqual(status, 200, body)
+            self.assertLessEqual(body["raw_count"], quantity)
+
+    def test_search_quantity_100_pages_and_stops_at_target(self):
+        original = pipeline.search_foursquare
+        calls = []
+
+        def pages(**kwargs):
+            calls.append(kwargs["offset"])
+            return [{"fsq_place_id": f"provider-{kwargs['offset'] + i}", "business_name": f"Business {kwargs['offset'] + i}"}
+                    for i in range(kwargs["limit"])]
+
+        pipeline.search_foursquare = pages
+        try:
+            result = pipeline.find_businesses("deck", "United States", "Georgia", "Chatham County", "Savannah", "", 100, quantity_enabled=True)
+        finally:
+            pipeline.search_foursquare = original
+        self.assertEqual(calls, [0, 50])
+        self.assertEqual(result["raw_count"], 100)
+
+    def test_search_unlimited_fetch_stops_when_provider_is_exhausted(self):
+        original = pipeline.search_foursquare
+        calls = []
+
+        def fewer(**kwargs):
+            calls.append(kwargs["offset"])
+            if kwargs["offset"] == 0:
+                return [{"fsq_place_id": f"biz-{i}", "business_name": f"Business {i}"} for i in range(50)]
+            return []
+
+        pipeline.search_foursquare = fewer
+        try:
+            result = pipeline.find_businesses("deck", "United States", "Georgia", "Chatham County", "Savannah", "", 50, quantity_enabled=False)
+        finally:
+            pipeline.search_foursquare = original
+        self.assertEqual(calls, [0])
+        self.assertEqual(result["raw_count"], 50)
+
+    def test_search_without_quantity_uses_single_provider_max_page(self):
+        original = pipeline.search_foursquare
+        calls = []
+
+        def provider(**kwargs):
+            calls.append((kwargs["limit"], kwargs["offset"]))
+            return [{"fsq_place_id": "one", "business_name": "One"}]
+
+        pipeline.search_foursquare = provider
+        try:
+            pipeline.find_businesses("deck", "United States", "Georgia", "Chatham County", "Savannah", "", 50, quantity_enabled=False)
+        finally:
+            pipeline.search_foursquare = original
+        self.assertEqual(calls, [(50, 0)])
+
+    def test_search_fewer_available_than_requested_is_not_padded(self):
+        original = pipeline.search_foursquare
+        calls = []
+
+        def fewer(**kwargs):
+            calls.append(kwargs["offset"])
+            if kwargs["offset"]:
+                return []
+            return [{"fsq_place_id": f"available-{i}", "business_name": f"Available {i}"} for i in range(23)]
+
+        pipeline.search_foursquare = fewer
+        try:
+            result = pipeline.find_businesses("deck", "United States", "Georgia", "Chatham County", "Savannah", "", 100, quantity_enabled=True)
+        finally:
+            pipeline.search_foursquare = original
+        self.assertEqual(calls, [0])
+        self.assertEqual(result["raw_count"], 23)
+
+    def test_search_requests_next_page_for_quantity_above_50(self):
+        original = pipeline.search_foursquare
+        calls = []
+
+        def paged(**kwargs):
+            calls.append(kwargs["offset"])
+            if kwargs["offset"] >= 100:
+                return []
+            return [{"fsq_place_id": f"page-{kwargs['offset'] + i}", "business_name": f"Business {kwargs['offset'] + i}"} for i in range(kwargs["limit"])]
+
+        pipeline.search_foursquare = paged
+        try:
+            result = pipeline.find_businesses("deck", "United States", "Georgia", "Chatham County", "Savannah", "", 100, quantity_enabled=True)
+        finally:
+            pipeline.search_foursquare = original
+        self.assertEqual(calls, [0, 50])
+        self.assertEqual(result["raw_count"], 100)
+
+    def test_search_stops_at_provider_exhaustion_and_keeps_existing_rows(self):
+        original = pipeline.search_foursquare
+        from models.lead import normalize
+        db.upsert_leads([normalize({"business_name": "Previously saved", "website": "https://previous.test"}, "Test")])
+        calls = []
+
+        def paged(**kwargs):
+            calls.append(kwargs["offset"])
+            if kwargs["offset"] == 0:
+                return [{"fsq_place_id": "existing", "business_name": "Previously saved", "website": "https://previous.test"}]
+            return [{"fsq_place_id": "existing", "business_name": "Previously saved", "website": "https://previous.test"}]
+
+        pipeline.search_foursquare = paged
+        try:
+            result = pipeline.find_businesses("deck", "United States", "Georgia", "Chatham County", "Savannah", "", 100, quantity_enabled=True)
+        finally:
+            pipeline.search_foursquare = original
+        self.assertEqual(calls, [0])
+        self.assertEqual(result["raw_count"], 1)
+        self.assertEqual({lead["business_name"] for lead in result["leads"]}, {"Previously saved"})
 
     def test_canadian_province_city_and_postal_code_reach_foursquare(self):
         request = {

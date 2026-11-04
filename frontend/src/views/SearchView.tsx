@@ -87,7 +87,7 @@ export default function SearchView() {
 
     setBusy(true);
     try {
-      const r = await api.searchBusinesses({ ...criteria, limit: Number(criteria.limit) || 20 });
+      const r = await api.searchBusinesses({ ...criteria, limit: criteria.quantity_enabled ? Number(criteria.limit) || 50 : undefined, quantity_enabled: !!criteria.quantity_enabled });
       setResult(r);
       await refreshStats();
       bumpData();
@@ -206,17 +206,13 @@ export default function SearchView() {
               <input id="zip" className={inputCls} placeholder={criteria.country === "Canada" ? "e.g. M5V 2T6" : criteria.country === "Pakistan" ? "e.g. 54000" : ""} value={criteria.zip_code} onChange={(e) => setCriteria({ zip_code: e.target.value })} />
             </Field>
 
-            <Field label="Search limit" htmlFor="limit" hint="1–50 results per search">
-              <input
-                id="limit"
-                type="number"
-                min={1}
-                max={50}
-                className={inputCls}
-                value={criteria.limit}
-                onChange={(e) => setCriteria({ limit: Math.max(1, Math.min(50, Number(e.target.value) || 1)) })}
-              />
-            </Field>
+            <label className="flex items-center gap-2 text-sm text-slate-700">
+              <input type="checkbox" checked={!!criteria.quantity_enabled} onChange={(e) => setCriteria({ quantity_enabled: e.target.checked })} />
+              Set a maximum number of businesses
+            </label>
+            {criteria.quantity_enabled && <Field label="Maximum businesses" htmlFor="limit" hint="1–5000 businesses">
+              <input id="limit" type="number" min={1} max={5000} className={inputCls} value={criteria.limit} onChange={(e) => setCriteria({ limit: Math.max(1, Math.min(5000, Number(e.target.value) || 1)) })} />
+            </Field>}
 
             {warning && <Alert tone="warning">{warning}</Alert>}
 

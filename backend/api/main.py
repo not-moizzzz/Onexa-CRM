@@ -384,7 +384,7 @@ def search_leads(req: SearchRequest):
             params,
             lambda progress, log: pipeline.find_businesses(
                 req.keyword, req.country, req.state, req.county,
-                req.city, req.zip_code, req.limit, log=log,
+                req.city, req.zip_code, req.limit or 50, log=log, quantity_enabled=req.quantity_enabled,
             ),
             sync=True,
         )

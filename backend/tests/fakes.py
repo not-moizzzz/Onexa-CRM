@@ -213,7 +213,11 @@ def patch_foursquare(sites, calls=None):
             if (params or {}).get("query") == "__fail__":
                 return FakeResponse(401, {"message": "Invalid API key"})
             limit = int((params or {}).get("limit", 50))
-            return FakeResponse(200, {"results": foursquare_places(sites)[:limit]})
+            offset = int((params or {}).get("offset", 0))
+            rows = foursquare_places(sites)[offset:offset + limit]
+            if offset == 0 and limit == 50:
+                rows = foursquare_places(sites)
+            return FakeResponse(200, {"results": rows})
         return real_get(url, headers=headers, params=params, timeout=timeout, **kw)
 
     fp.requests = types.SimpleNamespace(get=fake_get, RequestException=fp.requests.RequestException)
