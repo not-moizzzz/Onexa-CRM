@@ -198,6 +198,7 @@ export interface SearchRequest {
   country: string;
   state: string;
   county: string;
+  province?: string;
   city: string;
   zip_code: string;
   limit: number;

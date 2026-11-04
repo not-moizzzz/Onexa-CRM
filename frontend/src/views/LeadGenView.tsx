@@ -104,6 +104,7 @@ const columns: Column<Lead>[] = [
 export default function LeadGenView() {
   const { criteria, setCriteria, refreshStats, bumpData, jobIds, setJobId } = useAppState();
   const [states, setStates] = useState<string[]>([]);
+  const [provinces, setProvinces] = useState<string[]>([]);
   const [counties, setCounties] = useState<string[]>([]);
   const [loadErr, setLoadErr] = useState<string | null>(null);
   const [warning, setWarning] = useState<string | null>(null);
@@ -131,6 +132,10 @@ export default function LeadGenView() {
         if (r.error) setLoadErr(r.error);
       })
       .catch((e) => setLoadErr(e instanceof ApiError ? e.message : String(e)));
+  }, []);
+
+  useEffect(() => {
+    api.provinces().then((r) => setProvinces(r.provinces)).catch(() => setProvinces([]));
   }, []);
 
   useEffect(() => {
@@ -171,8 +176,8 @@ export default function LeadGenView() {
     setStartError(null);
 
     if (!criteria.keyword.trim()) return setWarning("Please enter a business type or keyword.");
-    if (!criteria.state) return setWarning("Please select a U.S. State.");
-    if (!criteria.county) return setWarning("Please select a County.");
+    if (!criteria.state) return setWarning(criteria.country === "Canada" ? "Please select a Province." : "Please select a U.S. State.");
+    if (criteria.country !== "Canada" && !criteria.county) return setWarning("Please select a County.");
 
     setStarting(true);
     setNewlyQualifiedIds(new Set());
@@ -258,20 +263,33 @@ export default function LeadGenView() {
                     />
                   </Field>
 
-                  <Field label="State" htmlFor="state">
+                  <Field label="Country" htmlFor="country">
+                    <select
+                      id="country"
+                      className={inputCls}
+                      value={criteria.country}
+                      onChange={(e) => setCriteria({ country: e.target.value, state: "", province: "", county: "" })}
+                      disabled={busy}
+                    >
+                      <option value="United States">United States</option>
+                      <option value="Canada">Canada</option>
+                    </select>
+                  </Field>
+
+                  <Field label={criteria.country === "Canada" ? "Province" : "State"} htmlFor="state">
                     <select
                       id="state"
                       className={inputCls}
                       value={criteria.state}
-                      onChange={(e) => setCriteria({ state: e.target.value, county: "" })}
+                      onChange={(e) => setCriteria({ state: e.target.value, province: criteria.country === "Canada" ? e.target.value : "", county: "" })}
                       disabled={busy}
                     >
-                      <option value="">Select a State</option>
-                      {states.map((s) => <option key={s} value={s}>{s}</option>)}
+                      <option value="">{criteria.country === "Canada" ? "Select a Province" : "Select a State"}</option>
+                      {(criteria.country === "Canada" ? provinces : states).map((s) => <option key={s} value={s}>{s}</option>)}
                     </select>
                   </Field>
 
-                  <Field label="County" htmlFor="county">
+                  {criteria.country !== "Canada" && <Field label="County" htmlFor="county">
                     <select
                       id="county"
                       className={inputCls}
@@ -282,7 +300,7 @@ export default function LeadGenView() {
                       <option value="">{criteria.state ? "Select a County" : "Select a State First"}</option>
                       {counties.map((c) => <option key={c} value={c}>{c}</option>)}
                     </select>
-                  </Field>
+                  </Field>}
 
                   <div className="lead-location-fields">
                     <Field label="City (optional)" htmlFor="city">
@@ -295,7 +313,7 @@ export default function LeadGenView() {
                         disabled={busy}
                       />
                     </Field>
-                    <Field label="ZIP (optional)" htmlFor="zip">
+                    <Field label={criteria.country === "Canada" ? "Postal code (optional)" : "ZIP (optional)"} htmlFor="zip">
                       <input
                         id="zip"
                         className={inputCls}

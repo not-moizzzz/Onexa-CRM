@@ -239,6 +239,7 @@ export const api = {
   suggestServices: (q: string) =>
     get<{ suggestions: string[] }>(`/api/services/suggest?q=${encodeURIComponent(q)}`),
   states: () => get<{ states: string[]; error: string }>("/api/locations/states"),
+  provinces: () => get<{ provinces: string[] }>("/api/locations/provinces"),
   counties: (state: string) =>
     get<{ counties: string[] }>(`/api/locations/counties?state=${encodeURIComponent(state)}`),
 

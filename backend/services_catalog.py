@@ -24,6 +24,20 @@ except Exception as e:  # surfaced through /api/locations/states
     COUNTIES_ERROR = f"Could not load counties.json: {e}"
 
 
+CANADIAN_PROVINCES = [
+    "Alberta",
+    "British Columbia",
+    "Manitoba",
+    "New Brunswick",
+    "Newfoundland and Labrador",
+    "Nova Scotia",
+    "Ontario",
+    "Prince Edward Island",
+    "Quebec",
+    "Saskatchewan",
+]
+
+
 def get_counties(state_name):
 
     if not state_name:

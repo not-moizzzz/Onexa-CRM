@@ -6,8 +6,9 @@ from pydantic import BaseModel, Field, field_validator
 class SearchRequest(BaseModel):
     keyword: str = Field(..., description="Service / Keyword")
     country: str = "United States"
-    state: str
-    county: str
+    state: str = ""
+    county: str = ""
+    province: Optional[str] = None
     city: str = ""
     zip_code: str = ""
     limit: int = Field(20, ge=1, le=50, description="Search limit (1-50)")

@@ -69,6 +69,9 @@ def search_foursquare(
             county.strip()
         )
 
+    if country == "Canada" and zip_code:
+        location_parts.append(zip_code.strip())
+
     if state:
         location_parts.append(
             state.strip()

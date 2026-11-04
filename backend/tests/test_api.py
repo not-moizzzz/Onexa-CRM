@@ -239,6 +239,12 @@ class T01Basics(unittest.TestCase):
     def test_states_and_counties(self):
         _, b, _ = call("GET", "/api/locations/states")
         self.assertEqual(len(b["states"]), 50)
+        _, provinces, _ = call("GET", "/api/locations/provinces")
+        self.assertEqual(provinces["provinces"], [
+            "Alberta", "British Columbia", "Manitoba", "New Brunswick",
+            "Newfoundland and Labrador", "Nova Scotia", "Ontario",
+            "Prince Edward Island", "Quebec", "Saskatchewan",
+        ])
         _, c, _ = call("GET", "/api/locations/counties?state=Georgia")
         self.assertIn("Chatham County", c["counties"])
         s, _, _ = call("GET", "/api/locations/counties?state=Atlantis")
@@ -314,6 +320,32 @@ class T02Search(unittest.TestCase):
         _, all_leads, _ = call("GET", "/api/leads")
         self.assertEqual(len(all_leads["leads"]), 3)
         self.assertTrue(all(l["lead_status"] == "NEW" for l in all_leads["leads"]))
+
+    def test_canadian_province_city_and_postal_code_reach_foursquare(self):
+        request = {
+            "keyword": "Roofing Companies",
+            "country": "Canada",
+            "province": "Ontario",
+            "state": "Ontario",
+            "county": "",
+            "city": "Toronto",
+            "zip_code": "M5V 2T6",
+            "limit": 10,
+        }
+        status, body, _ = call("POST", "/api/leads/search", request)
+        self.assertEqual(status, 200, body)
+        self.assertEqual(FSQ_CALLS[-1]["params"]["near"], "Toronto, M5V 2T6, Ontario, Canada")
+
+    def test_existing_us_search_still_includes_county_state_and_country(self):
+        status, body, _ = call("POST", "/api/leads/search", SEARCH)
+        self.assertEqual(status, 200, body)
+        self.assertEqual(FSQ_CALLS[-1]["params"]["near"], "Savannah, Chatham County, Georgia, United States")
+
+    def test_canadian_search_requires_supported_province(self):
+        request = {"keyword": "Roofing", "country": "Canada", "province": "Yukon", "state": "Yukon", "city": "Whitehorse", "zip_code": "", "limit": 10}
+        status, body, _ = call("POST", "/api/leads/search", request)
+        self.assertEqual(status, 422)
+        self.assertEqual(body["detail"], "Please select a Canadian Province.")
 
     def test_d_last_search_reports_batch(self):
         # The UI reads this to show exactly what QUALIFY will process.

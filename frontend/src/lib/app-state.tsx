@@ -14,6 +14,7 @@ export interface Criteria {
   country: string;
   state: string;
   county: string;
+  province?: string;
   city: string;
   zip_code: string;
   limit: number;
@@ -24,6 +25,7 @@ export const DEFAULT_CRITERIA: Criteria = {
   country: "United States",
   state: "",
   county: "",
+  province: "",
   city: "",
   zip_code: "",
   limit: 20,

@@ -14,6 +14,7 @@ import type { Lead, SearchResult } from "@/lib/types";
 export default function SearchView() {
   const { criteria, setCriteria, refreshStats, bumpData } = useAppState();
   const [states, setStates] = useState<string[]>([]);
+  const [provinces, setProvinces] = useState<string[]>([]);
   const [counties, setCounties] = useState<string[]>([]);
   const [suggestions, setSuggestions] = useState<string[]>([]);
   const [loadErr, setLoadErr] = useState<string | null>(null);
@@ -31,6 +32,10 @@ export default function SearchView() {
         if (r.error) setLoadErr(r.error);
       })
       .catch((e) => setLoadErr(e instanceof ApiError ? e.message : String(e)));
+  }, []);
+
+  useEffect(() => {
+    api.provinces().then((r) => setProvinces(r.provinces)).catch(() => setProvinces([]));
   }, []);
 
   useEffect(() => {
@@ -67,8 +72,8 @@ export default function SearchView() {
 
     // Same checks and messages as the Streamlit FIND BUSINESSES button.
     if (!criteria.keyword.trim()) return setWarning("Please enter a business keyword.");
-    if (!criteria.state) return setWarning("Please select a U.S. State.");
-    if (!criteria.county) return setWarning("Please select a County.");
+    if (!criteria.state) return setWarning(criteria.country === "Canada" ? "Please select a Province." : "Please select a U.S. State.");
+    if (criteria.country !== "Canada" && !criteria.county) return setWarning("Please select a County.");
 
     setBusy(true);
     try {
@@ -135,18 +140,21 @@ export default function SearchView() {
             </Field>
 
             <Field label="Country" htmlFor="country">
-              <input id="country" className={inputCls} value={criteria.country} onChange={(e) => setCriteria({ country: e.target.value })} />
+              <select id="country" className={inputCls} value={criteria.country} onChange={(e) => setCriteria({ country: e.target.value, state: "", province: "", county: "" })}>
+                <option value="United States">United States</option>
+                <option value="Canada">Canada</option>
+              </select>
             </Field>
 
-            <Field label="State" htmlFor="state">
+            <Field label={criteria.country === "Canada" ? "Province" : "State"} htmlFor="state">
               <select
                 id="state"
                 className={inputCls}
                 value={criteria.state}
-                onChange={(e) => setCriteria({ state: e.target.value, county: "" })}
+                onChange={(e) => setCriteria({ state: e.target.value, province: criteria.country === "Canada" ? e.target.value : "", county: "" })}
               >
-                <option value="">Select a State</option>
-                {states.map((s) => (
+                <option value="">{criteria.country === "Canada" ? "Select a Province" : "Select a State"}</option>
+                {(criteria.country === "Canada" ? provinces : states).map((s) => (
                   <option key={s} value={s}>
                     {s}
                   </option>
@@ -154,7 +162,7 @@ export default function SearchView() {
               </select>
             </Field>
 
-            <Field label="County" htmlFor="county">
+            {criteria.country !== "Canada" && <Field label="County" htmlFor="county">
               <select
                 id="county"
                 className={inputCls}
@@ -169,14 +177,14 @@ export default function SearchView() {
                   </option>
                 ))}
               </select>
-            </Field>
+            </Field>}
 
             <Field label="City (Optional)" htmlFor="city">
               <input id="city" className={inputCls} placeholder="e.g. Savannah" value={criteria.city} onChange={(e) => setCriteria({ city: e.target.value })} />
             </Field>
 
             <Field label="ZIP Code" htmlFor="zip">
-              <input id="zip" className={inputCls} value={criteria.zip_code} onChange={(e) => setCriteria({ zip_code: e.target.value })} />
+              <input id="zip" className={inputCls} placeholder={criteria.country === "Canada" ? "e.g. M5V 2T6" : ""} value={criteria.zip_code} onChange={(e) => setCriteria({ zip_code: e.target.value })} />
             </Field>
 
             <Field label="Search limit" htmlFor="limit" hint="1–50 results per search">

@@ -214,6 +214,11 @@ def list_states():
     }
 
 
+@app.get("/api/locations/provinces")
+def list_provinces():
+    return {"provinces": services_catalog.CANADIAN_PROVINCES}
+
+
 @app.get("/api/locations/counties")
 def list_counties(state: str):
     if state not in services_catalog.COUNTIES_BY_STATE:
@@ -329,10 +334,17 @@ def restore(lead_id: int):
 
 @app.post("/api/leads/search")
 def search_leads(req: SearchRequest):
-    if req.state not in services_catalog.COUNTIES_BY_STATE:
-        raise HTTPException(422, "Please select a U.S. State.")
-    if req.county not in services_catalog.get_counties(req.state):
-        raise HTTPException(422, "Please select a County.")
+    if req.country == "Canada":
+        province = req.province or req.state
+        if province not in services_catalog.CANADIAN_PROVINCES:
+            raise HTTPException(422, "Please select a Canadian Province.")
+        req.state = province
+        req.province = province
+    else:
+        if req.state not in services_catalog.COUNTIES_BY_STATE:
+            raise HTTPException(422, "Please select a U.S. State.")
+        if req.county not in services_catalog.get_counties(req.state):
+            raise HTTPException(422, "Please select a County.")
 
     params = req.model_dump()
     try:
@@ -403,10 +415,17 @@ def find_and_qualify(req: SearchRequest):
     progress. The two underlying steps are the same functions the separate
     FIND BUSINESSES and QUALIFY LEADS endpoints use.
     """
-    if req.state not in services_catalog.COUNTIES_BY_STATE:
-        raise HTTPException(422, "Please select a U.S. State.")
-    if req.county not in services_catalog.get_counties(req.state):
-        raise HTTPException(422, "Please select a County.")
+    if req.country == "Canada":
+        province = req.province or req.state
+        if province not in services_catalog.CANADIAN_PROVINCES:
+            raise HTTPException(422, "Please select a Canadian Province.")
+        req.state = province
+        req.province = province
+    else:
+        if req.state not in services_catalog.COUNTIES_BY_STATE:
+            raise HTTPException(422, "Please select a U.S. State.")
+        if req.county not in services_catalog.get_counties(req.state):
+            raise HTTPException(422, "Please select a County.")
 
     try:
         job = jobs.start_job(
