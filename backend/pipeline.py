@@ -84,7 +84,7 @@ def find_businesses(keyword, country, state, county, city, zip_code, limit,
         raise PipelineError("Please enter a business keyword.")
     if not state:
         raise PipelineError("Please select a U.S. State.")
-    if not county and country != "Canada":
+    if not county and country not in {"Canada", "United Arab Emirates"}:
         raise PipelineError("Please select a County.")
 
     log("Searching businesses with Foursquare...")

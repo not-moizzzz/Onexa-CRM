@@ -37,6 +37,16 @@ CANADIAN_PROVINCES = [
     ("Saskatchewan", "SK"),
 ]
 
+UAE_EMIRATES = [
+    ("Abu Dhabi", "AZ"),
+    ("Dubai", "DU"),
+    ("Sharjah", "SH"),
+    ("Ajman", "AJ"),
+    ("Umm Al Quwain", "UQ"),
+    ("Ras Al Khaimah", "RK"),
+    ("Fujairah", "FU"),
+]
+
 
 def get_counties(state_name):
 

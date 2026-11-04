@@ -9,6 +9,7 @@ class SearchRequest(BaseModel):
     state: str = ""
     county: str = ""
     province: Optional[str] = None
+    emirate: Optional[str] = None
     city: str = ""
     zip_code: str = ""
     limit: int = Field(20, ge=1, le=50, description="Search limit (1-50)")

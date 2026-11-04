@@ -15,6 +15,7 @@ export default function SearchView() {
   const { criteria, setCriteria, refreshStats, bumpData } = useAppState();
   const [states, setStates] = useState<string[]>([]);
   const [provinces, setProvinces] = useState<Array<{ name: string; code: string }>>([]);
+  const [emirates, setEmirates] = useState<Array<{ name: string; code: string }>>([]);
   const [counties, setCounties] = useState<string[]>([]);
   const [suggestions, setSuggestions] = useState<string[]>([]);
   const [loadErr, setLoadErr] = useState<string | null>(null);
@@ -36,6 +37,10 @@ export default function SearchView() {
 
   useEffect(() => {
     api.provinces().then((r) => setProvinces(r.provinces)).catch(() => setProvinces([]));
+  }, []);
+
+  useEffect(() => {
+    api.emirates().then((r) => setEmirates(r.emirates)).catch(() => setEmirates([]));
   }, []);
 
   useEffect(() => {
@@ -72,8 +77,8 @@ export default function SearchView() {
 
     // Same checks and messages as the Streamlit FIND BUSINESSES button.
     if (!criteria.keyword.trim()) return setWarning("Please enter a business keyword.");
-    if (!criteria.state) return setWarning(criteria.country === "Canada" ? "Please select a Province." : "Please select a U.S. State.");
-    if (criteria.country !== "Canada" && !criteria.county) return setWarning("Please select a County.");
+    if (!criteria.state) return setWarning(criteria.country === "Canada" ? "Please select a Province." : criteria.country === "United Arab Emirates" ? "Please select an Emirate." : "Please select a U.S. State.");
+    if (!["Canada", "United Arab Emirates"].includes(criteria.country) && !criteria.county) return setWarning("Please select a County.");
 
     setBusy(true);
     try {
@@ -140,29 +145,33 @@ export default function SearchView() {
             </Field>
 
             <Field label="Country" htmlFor="country">
-              <select id="country" className={inputCls} value={criteria.country} onChange={(e) => setCriteria({ country: e.target.value, state: "", province: "", county: "" })}>
+              <select id="country" className={inputCls} value={criteria.country} onChange={(e) => setCriteria({ country: e.target.value, state: "", province: "", emirate: "", county: "" })}>
                 <option value="United States">United States</option>
                 <option value="Canada">Canada</option>
+                <option value="United Arab Emirates">United Arab Emirates (UAE)</option>
               </select>
             </Field>
 
-            <Field label={criteria.country === "Canada" ? "Province" : "State"} htmlFor="state">
+            <Field label={criteria.country === "Canada" ? "Province" : criteria.country === "United Arab Emirates" ? "Emirate" : "State"} htmlFor="state">
               <select
                 id="state"
                 className={inputCls}
                 value={criteria.state}
-                onChange={(e) => setCriteria({ state: e.target.value, province: criteria.country === "Canada" ? e.target.value : "", county: "" })}
+                onChange={(e) => setCriteria({ state: e.target.value, province: criteria.country === "Canada" ? e.target.value : "", emirate: criteria.country === "United Arab Emirates" ? e.target.value : "", county: "" })}
               >
-                <option value="">{criteria.country === "Canada" ? "Select a Province" : "Select a State"}</option>
-                {(criteria.country === "Canada" ? provinces.map((p) => ({ value: p.name, label: `${p.name} (${p.code})` })) : states.map((s) => ({ value: s, label: s }))).map((s) => (
-                  <option key={s.value} value={s.value}>
-                    {s.label}
-                  </option>
-                ))}
+                <option value="">{criteria.country === "Canada" ? "Select a Province" : criteria.country === "United Arab Emirates" ? "Select an Emirate" : "Select a State"}</option>
+                {(criteria.country === "Canada" ? provinces : criteria.country === "United Arab Emirates" ? emirates : states).map((entry) => {
+                  const option = typeof entry === "string" ? { value: entry, label: entry } : { value: entry.name, label: `${entry.name} (${entry.code})` };
+                  return (
+                    <option key={option.value} value={option.value}>
+                      {option.label}
+                    </option>
+                  );
+                })}
               </select>
             </Field>
 
-            {criteria.country !== "Canada" && <Field label="County" htmlFor="county">
+            {!(["Canada", "United Arab Emirates"].includes(criteria.country)) && <Field label="County" htmlFor="county">
               <select
                 id="county"
                 className={inputCls}

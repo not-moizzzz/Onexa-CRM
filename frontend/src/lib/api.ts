@@ -240,6 +240,7 @@ export const api = {
     get<{ suggestions: string[] }>(`/api/services/suggest?q=${encodeURIComponent(q)}`),
   states: () => get<{ states: string[]; error: string }>("/api/locations/states"),
   provinces: () => get<{ provinces: Array<{ name: string; code: string }> }>("/api/locations/provinces"),
+  emirates: () => get<{ emirates: Array<{ name: string; code: string }> }>("/api/locations/emirates"),
   counties: (state: string) =>
     get<{ counties: string[] }>(`/api/locations/counties?state=${encodeURIComponent(state)}`),
 

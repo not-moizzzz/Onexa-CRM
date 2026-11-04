@@ -64,7 +64,7 @@ def search_foursquare(
             city.strip()
         )
 
-    if county:
+    if county and country != "United Arab Emirates":
         location_parts.append(
             county.strip()
         )

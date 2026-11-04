@@ -199,6 +199,7 @@ export interface SearchRequest {
   state: string;
   county: string;
   province?: string;
+  emirate?: string;
   city: string;
   zip_code: string;
   limit: number;

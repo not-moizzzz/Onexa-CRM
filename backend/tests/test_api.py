@@ -247,6 +247,13 @@ class T01Basics(unittest.TestCase):
             {"name": "Ontario", "code": "ON"}, {"name": "Prince Edward Island", "code": "PE"},
             {"name": "Quebec", "code": "QC"}, {"name": "Saskatchewan", "code": "SK"},
         ])
+        _, emirates, _ = call("GET", "/api/locations/emirates")
+        self.assertEqual(emirates["emirates"], [
+            {"name": "Abu Dhabi", "code": "AZ"}, {"name": "Dubai", "code": "DU"},
+            {"name": "Sharjah", "code": "SH"}, {"name": "Ajman", "code": "AJ"},
+            {"name": "Umm Al Quwain", "code": "UQ"}, {"name": "Ras Al Khaimah", "code": "RK"},
+            {"name": "Fujairah", "code": "FU"},
+        ])
         _, c, _ = call("GET", "/api/locations/counties?state=Georgia")
         self.assertIn("Chatham County", c["counties"])
         s, _, _ = call("GET", "/api/locations/counties?state=Atlantis")
@@ -348,6 +355,22 @@ class T02Search(unittest.TestCase):
         status, body, _ = call("POST", "/api/leads/search", request)
         self.assertEqual(status, 422)
         self.assertEqual(body["detail"], "Please select a Canadian Province.")
+
+    def test_uae_emirate_city_reach_foursquare(self):
+        request = {
+            "keyword": "Real Estate Companies", "country": "United Arab Emirates",
+            "emirate": "Dubai", "state": "Dubai", "county": "", "city": "Business Bay",
+            "zip_code": "", "limit": 10,
+        }
+        status, body, _ = call("POST", "/api/leads/search", request)
+        self.assertEqual(status, 200, body)
+        self.assertEqual(FSQ_CALLS[-1]["params"]["near"], "Business Bay, Dubai, United Arab Emirates")
+
+    def test_uae_search_rejects_unlisted_emirate(self):
+        request = {"keyword": "Real Estate", "country": "United Arab Emirates", "emirate": "Al Ain", "state": "Al Ain", "city": "", "zip_code": "", "limit": 10}
+        status, body, _ = call("POST", "/api/leads/search", request)
+        self.assertEqual(status, 422)
+        self.assertEqual(body["detail"], "Please select a UAE Emirate.")
 
     def test_d_last_search_reports_batch(self):
         # The UI reads this to show exactly what QUALIFY will process.

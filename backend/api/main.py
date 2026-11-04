@@ -219,6 +219,11 @@ def list_provinces():
     return {"provinces": [{"name": name, "code": code} for name, code in services_catalog.CANADIAN_PROVINCES]}
 
 
+@app.get("/api/locations/emirates")
+def list_emirates():
+    return {"emirates": [{"name": name, "code": code} for name, code in services_catalog.UAE_EMIRATES]}
+
+
 @app.get("/api/locations/counties")
 def list_counties(state: str):
     if state not in services_catalog.COUNTIES_BY_STATE:
@@ -334,7 +339,13 @@ def restore(lead_id: int):
 
 @app.post("/api/leads/search")
 def search_leads(req: SearchRequest):
-    if req.country == "Canada":
+    if req.country == "United Arab Emirates":
+        emirate = req.emirate or req.state
+        if emirate not in {name for name, _ in services_catalog.UAE_EMIRATES}:
+            raise HTTPException(422, "Please select a UAE Emirate.")
+        req.state = emirate
+        req.county = ""
+    elif req.country == "Canada":
         province = req.province or req.state
         if province not in {name for name, _ in services_catalog.CANADIAN_PROVINCES}:
             raise HTTPException(422, "Please select a Canadian Province.")
@@ -415,7 +426,13 @@ def find_and_qualify(req: SearchRequest):
     progress. The two underlying steps are the same functions the separate
     FIND BUSINESSES and QUALIFY LEADS endpoints use.
     """
-    if req.country == "Canada":
+    if req.country == "United Arab Emirates":
+        emirate = req.emirate or req.state
+        if emirate not in {name for name, _ in services_catalog.UAE_EMIRATES}:
+            raise HTTPException(422, "Please select a UAE Emirate.")
+        req.state = emirate
+        req.county = ""
+    elif req.country == "Canada":
         province = req.province or req.state
         if province not in {name for name, _ in services_catalog.CANADIAN_PROVINCES}:
             raise HTTPException(422, "Please select a Canadian Province.")
