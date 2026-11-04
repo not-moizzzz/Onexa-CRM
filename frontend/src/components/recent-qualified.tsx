@@ -389,7 +389,7 @@ export function RecentQualifiedLeads({
                     key={id}
                     className={cx(
                       "flex items-center gap-2 px-2 py-1.5 text-sm",
-                      selected.has(id) ? "bg-cube-green-light/60" : "hover:bg-brand-50/40",
+                      selected.has(id) ? "bg-emerald-50/60" : "hover:bg-brand-50/40",
                     )}
                   >
                     <input

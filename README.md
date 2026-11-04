@@ -1,4 +1,4 @@
-# CUIBEX CRM — Lead Management & Email Automation
+# ONEXA CRM — Lead Management & Email Automation
 
 Next.js + FastAPI version of the original Streamlit app. The Python business
 logic (Foursquare search, website scraping, scoring, proposal engine, Gemini
@@ -6,7 +6,7 @@ prompts, SQLite, Excel export, SMTP) is the original code, served through a
 REST API.
 
 ```
-cuibex-crm/
+onexa-crm/
 ├── backend/                FastAPI + the original Python modules
 │   ├── api/                main.py (routes), schemas.py, jobs.py (background jobs)
 │   ├── pipeline.py         FIND / QUALIFY / SEND logic, moved from app.py
@@ -86,7 +86,7 @@ Open http://localhost:3000.
 
 For a production build: `npm run build`, then `npm start`. Set the frontend
 build/runtime environment variable `NEXT_PUBLIC_API_BASE_URL` to the public
-FastAPI origin (for example `https://cubix-crm-1.onrender.com`) before building
+FastAPI origin (for example `https://your-api.example.com`) before building
 and redeploying the frontend.
 
 ## Workflow
@@ -235,15 +235,15 @@ docker compose up --build
 ```
 
 The local frontend is at http://localhost:3000 and the API at http://localhost:8000.
-For the deployed CUIBEX frontend at `https://cuibexcrm.fineestimating.com`, set
-`NEXT_PUBLIC_API_BASE_URL=https://cubix-crm-1.onrender.com` in the frontend host's
+For the deployed ONEXA frontend at `https://onexacrm.fineestimating.com`, set
+`NEXT_PUBLIC_API_BASE_URL=https://your-api.example.com` in the frontend host's
 build environment, and set backend `CORS_ORIGINS` to include
-`https://cuibexcrm.fineestimating.com` (origin only: no trailing slash). Then
+`https://onexacrm.fineestimating.com` (origin only: no trailing slash). Then
 redeploy both services. Localhost URLs remain the defaults only for local development.
 In local development, set the frontend environment variable to
 `NEXT_PUBLIC_API_BASE_URL=http://127.0.0.1:8000` (for example in
 `frontend/.env.local`) and restart Next.js. Configure the local backend `.env`
-with `CORS_ORIGINS=http://localhost:3000,http://127.0.0.1:3000,https://cuibexcrm.fineestimating.com`
+with `CORS_ORIGINS=http://localhost:3000,http://127.0.0.1:3000,https://onexacrm.fineestimating.com`
 if you want both local and production origins to be allowed from that server.
 `backend\data` and `backend\exports` are mounted as volumes, so data persists.
 
@@ -263,7 +263,7 @@ frontend, run `npm run typecheck` in `frontend`.
 ## Business Website Extractor directory adapters
 
 The extractor returns HTTP 422 for an unregistered directory domain. The
-previous implementation accepted only the synthetic directory.cuibex.test
+previous implementation accepted only the synthetic directory.onexa.test
 search URL; that is the precise reason real directory URLs were rejected.
 The built-in demo adapter uses local HTML fixtures and never contacts a
 directory or claims its sample URLs are live findings.

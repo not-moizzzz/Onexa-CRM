@@ -418,7 +418,7 @@ export default function CampaignSetupView({
           <div className="min-w-0 space-y-4">
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-3" data-testid="setup-summary">
               <Metric label="Qualified Leads" value={leads.length} tone="good" />
-              <Metric label="Ready to Email" value={sendable.length} accentColor="bg-cube-green" />
+              <Metric label="Ready to Email" value={sendable.length} accentColor="bg-emerald-600" />
               <Metric label="No Email" value={noEmail.length} tone={noEmail.length ? "warn" : "default"} />
             </div>
 
@@ -530,7 +530,7 @@ export default function CampaignSetupView({
               <p
                 className={cx(
                   "rounded-lg px-3 py-2 text-xs",
-                  dryRun ? "bg-brand-50 text-brand-800" : "bg-cube-red-light text-[#7f1d1d]",
+                  dryRun ? "bg-brand-50 text-brand-800" : "bg-red-50 text-[#7f1d1d]",
                 )}
               >
                 {dryRun

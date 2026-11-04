@@ -73,7 +73,7 @@ state and county validation messages; county disabled until a state is
 chosen; search success message, 3 result rows and stats refresh; keyword
 carried over to Qualify; qualification job with progress, results and scraped
 email; Qualified Leads table (2 rows, AI analysis, ELIGIBLE status); **Export
-to Excel download** (real file, `cuibex_qualified_leads_<timestamp>.xlsx`,
+to Excel download** (real file, `onexa_qualified_leads_<timestamp>.xlsx`,
 opened with openpyxl: Sheet1, 28 columns, the 2 expected leads); export of a
 selected row (1 row); detail drawer; Rejected tab; dry-run default taken from
 `.env`; "Only 2 leads" warning with the "Set to 2" shortcut; dry run (0 SMTP

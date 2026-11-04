@@ -382,7 +382,7 @@ function AccountCard({
         {a.blocked_reason && <Alert tone="warning">{a.blocked_reason}</Alert>}
         {a.last_test_ok === false && a.last_test_error && <Alert tone="error">{a.last_test_error}</Alert>}
         {a.warmup_enabled && (
-          <p className="rounded-lg bg-cube-green-light px-3 py-2 text-xs text-[#14532d]">
+          <p className="rounded-lg bg-emerald-50 px-3 py-2 text-xs text-[#14532d]">
             Warm-up since {a.warmup_start_date}: started at {a.warmup_start_limit}/day, +{a.warmup_daily_increase} per day, up to {a.daily_limit}/day. Today’s limit:{" "}
             {a.effective_daily_limit}.
           </p>

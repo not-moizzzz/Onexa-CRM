@@ -6,13 +6,13 @@ import "./globals.css";
 import Providers from "./providers";
 
 export const metadata: Metadata = {
-  title: "CUIBEX CRM",
-  description: "CUIBEX — Innovation. Strategy. Precision. Lead Management & Email Automation",
+  title: "ONEXA CRM",
+  description: "ONEXA CRM - Lead Management & Email Automation",
 };
 
 // Runs before first paint so the intro never flashes the dashboard.
 // Sets data-intro on <html>; a 6s safety net reveals the app if React fails.
-const INTRO_BOOT = `(function(){try{var s=sessionStorage.getItem('cubix.intro.seen')==='1';var r=window.matchMedia&&window.matchMedia('(prefers-reduced-motion: reduce)').matches;var skip=s||r;document.documentElement.setAttribute('data-intro',skip?'skip':'play');if(!skip){setTimeout(function(){if(document.documentElement.getAttribute('data-intro')==='play'){document.documentElement.setAttribute('data-intro','done');}},6000);}}catch(e){document.documentElement.setAttribute('data-intro','skip');}})();`;
+const INTRO_BOOT = `(function(){try{var s=sessionStorage.getItem('onexa.intro.seen')==='1'||sessionStorage.getItem('cubix.intro.seen')==='1';if(s)sessionStorage.setItem('onexa.intro.seen','1');var r=window.matchMedia&&window.matchMedia('(prefers-reduced-motion: reduce)').matches;var skip=s||r;document.documentElement.setAttribute('data-intro',skip?'skip':'play');if(!skip){setTimeout(function(){if(document.documentElement.getAttribute('data-intro')==='play'){document.documentElement.setAttribute('data-intro','done');}},6000);}}catch(e){document.documentElement.setAttribute('data-intro','skip');}})();`;
 
 export default function RootLayout({ children }: { children: ReactNode }) {
   return (

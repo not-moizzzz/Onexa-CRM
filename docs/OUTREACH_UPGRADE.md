@@ -1,4 +1,4 @@
-# CUIBEX CRM — Outreach upgrade (October 2026)
+# ONEXA CRM — Outreach upgrade (October 2026)
 
 Branch: `crm-improvements` (the untouched original is `main`, commit `339746e`).
 

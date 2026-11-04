@@ -1,7 +1,7 @@
 "use client";
 
 // Chart primitives for the CRM analytics views, built on Recharts and
-// themed with the CUIBEX palette. Every chart is responsive and renders
+// themed with the ONEXA palette. Every chart is responsive and renders
 // inside a fixed-height box so it works in the Next.js app router.
 
 import {

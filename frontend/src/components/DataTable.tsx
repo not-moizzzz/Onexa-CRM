@@ -181,7 +181,7 @@ export function DataTable<T>({
       </div>
 
       {error && (
-        <div role="alert" className="mb-3 rounded-lg border border-l-4 border-cube-red/25 border-l-cube-red bg-cube-red-light px-4 py-3 text-sm text-[#7f1d1d]">
+        <div role="alert" className="mb-3 rounded-lg border border-l-4 border-red-200/25 border-l-red-600 bg-red-50 px-4 py-3 text-sm text-[#7f1d1d]">
           {error}
         </div>
       )}
@@ -205,7 +205,7 @@ export function DataTable<T>({
                   }
                 >
                   {c.header}
-                  {sort?.key === c.key && <span className="ml-1 text-cube-green">{sort.dir === "asc" ? "▲" : "▼"}</span>}
+                  {sort?.key === c.key && <span className="ml-1 text-emerald-700">{sort.dir === "asc" ? "▲" : "▼"}</span>}
                 </th>
               ))}
             </tr>
@@ -231,7 +231,7 @@ export function DataTable<T>({
                 return (
                   <tr
                     key={k}
-                    className={cx(onRowClick && "cursor-pointer", selected?.has(k) ? "bg-cube-green-light/70" : "hover:bg-brand-50/40")}
+                    className={cx(onRowClick && "cursor-pointer", selected?.has(k) ? "bg-emerald-50/70" : "hover:bg-brand-50/40")}
                     onClick={() => onRowClick?.(r)}
                   >
                     {selectable && (

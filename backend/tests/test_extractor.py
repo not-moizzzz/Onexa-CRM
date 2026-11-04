@@ -149,14 +149,14 @@ def public_resolver(_host, _port, type=None):
 
 class ExtractorValidationTests(unittest.TestCase):
     def test_demo_url_is_registered_and_normalized(self):
-        url, adapter = validate_search_url("https://directory.cuibex.test/search?q=sample")
-        self.assertEqual(url, "https://directory.cuibex.test/search?q=sample")
+        url, adapter = validate_search_url("https://directory.onexa.test/search?q=sample")
+        self.assertEqual(url, "https://directory.onexa.test/search?q=sample")
         self.assertEqual(adapter.name, "demo")
 
     def test_unsupported_and_lookalike_domains_are_rejected(self):
         for url in (
             "https://yellowpages.com/search?q=plumbers",
-            "https://directory.cuibex.test.attacker.invalid/search?q=x",
+            "https://directory.onexa.test.attacker.invalid/search?q=x",
         ):
             with self.subTest(url=url), self.assertRaises(UnsupportedDirectory):
                 validate_search_url(url)
@@ -188,7 +188,7 @@ class ExtractorValidationTests(unittest.TestCase):
         for url in (
             "javascript:alert(1)",
             "file:///etc/passwd",
-            "https://user:secret@directory.cuibex.test/search?q=x",
+            "https://user:secret@directory.onexa.test/search?q=x",
             "http://localhost/search?q=x",
             "http://127.0.0.1/search?q=x",
         ):
@@ -221,7 +221,7 @@ class ExtractorValidationTests(unittest.TestCase):
 
     def test_company_url_filter_rejects_social_directory_and_private_links(self):
         self.assertIsNone(normalize_company_url("https://facebook.com/business"))
-        self.assertIsNone(normalize_company_url("https://directory.cuibex.test/profile/1"))
+        self.assertIsNone(normalize_company_url("https://directory.onexa.test/profile/1"))
         self.assertIsNone(normalize_company_url("http://192.168.1.2/site"))
         self.assertEqual(
             normalize_company_url(

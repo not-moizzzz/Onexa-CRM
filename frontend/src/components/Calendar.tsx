@@ -11,16 +11,16 @@ import { cx } from "./ui";
 const WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 
 const STATUS_DOT: Record<CrmStatus, string> = {
-  healthy: "bg-cube-green",
-  warning: "bg-cube-yellow",
-  critical: "bg-cube-red",
+  healthy: "bg-emerald-600",
+  warning: "bg-amber-400",
+  critical: "bg-red-600",
   inactive: "bg-slate-300",
 };
 
 const STATUS_CELL: Record<CrmStatus, string> = {
-  healthy: "border-cube-green/30 bg-cube-green-light hover:border-cube-green",
-  warning: "border-cube-yellow/40 bg-cube-yellow-light hover:border-cube-yellow",
-  critical: "border-cube-red/30 bg-cube-red-light hover:border-cube-red",
+  healthy: "border-emerald-600/30 bg-emerald-50 hover:border-emerald-600",
+  warning: "border-amber-400/40 bg-amber-50 hover:border-amber-400",
+  critical: "border-red-200/30 bg-red-50 hover:border-red-200",
   inactive: "border-slate-200 bg-white hover:border-brand-300",
 };
 
@@ -126,9 +126,9 @@ export function Calendar({
       </div>
 
       <div className="mt-3 flex flex-wrap items-center gap-3 text-[11px] text-slate-500">
-        <Legend color="bg-cube-green" label="Healthy" />
-        <Legend color="bg-cube-yellow" label="Warning" />
-        <Legend color="bg-cube-red" label="Critical" />
+        <Legend color="bg-emerald-600" label="Healthy" />
+        <Legend color="bg-amber-400" label="Warning" />
+        <Legend color="bg-red-600" label="Critical" />
         <Legend color="bg-slate-300" label="No activity" />
       </div>
     </div>

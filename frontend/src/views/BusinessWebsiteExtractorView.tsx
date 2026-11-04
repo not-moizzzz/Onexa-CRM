@@ -6,7 +6,7 @@ import { api, ApiError } from "@/lib/api";
 import type { ExtractorJob, ExtractorHistoryItem } from "@/lib/types";
 
 const errorText = (e: unknown) => e instanceof ApiError ? e.message : String(e);
-const DEMO_DIRECTORY_URL = "https://directory.cuibex.test/search?q=sample";
+const DEMO_DIRECTORY_URL = "https://directory.onexa.test/search?q=sample";
 
 export default function BusinessWebsiteExtractorView() {
   const [section, setSection] = useState("extension");
@@ -32,7 +32,7 @@ export default function BusinessWebsiteExtractorView() {
     let rawValues: string[] = [];
     try {
       const parsedPayload = JSON.parse(importText);
-      if (parsedPayload?.source === "cuibex-chrome-extension" && Array.isArray(parsedPayload.urls)) {
+      if (parsedPayload?.source === "onexa-chrome-extension" && Array.isArray(parsedPayload.urls)) {
         rawValues = parsedPayload.urls;
         sourceExcluded = Number(parsedPayload.excludedCount || 0);
       } else rawValues = importText.split(/[\r\n\t ,]+/);
@@ -98,7 +98,7 @@ export default function BusinessWebsiteExtractorView() {
     <PageHeader title="Directory leads" description="Collect public company website links from permitted business directories, then review them in Website Outreach." />
     <Tabs active={section} onChange={setSection} tabs={[{ id: "extension", label: "Directory Website Extractor" }, { id: "server", label: "Local demo extractor" }]} />
     {section === "extension" ? <>
-      <Alert tone="info" title="Extract from the directory page open in Chrome">Open a public directory search page, run the Cuibex Chrome extension, and paste its JSON or URL list below. The extension reads only visible links on the current tab; it does not bypass sign-in, CAPTCHA, paywalls, or anti-bot controls. No real directory adapter is permission-verified yet, so extension results are unverified candidates until reviewed.</Alert>
+      <Alert tone="info" title="Extract from the directory page open in Chrome">Open a public directory search page, run the Onexa Chrome extension, and paste its JSON or URL list below. The extension reads only visible links on the current tab; it does not bypass sign-in, CAPTCHA, paywalls, or anti-bot controls. No real directory adapter is permission-verified yet, so extension results are unverified candidates until reviewed.</Alert>
       {extensionError && <Alert tone="warning" title="Extension import">{extensionError}</Alert>}
       {importMessage && <Alert tone="success" title="Import updated">{importMessage}</Alert>}
       <Card title="Directory Website Extractor" description="Review official-site candidates returned by the extension or paste URLs manually. No email is sent during import.">
@@ -107,7 +107,7 @@ export default function BusinessWebsiteExtractorView() {
             <input id="extension-directory-url" className={inputCls} type="url" value={url} onChange={e => setUrl(e.target.value)} placeholder="https://directory.example/search?..." />
           </Field>
           <Field label="Paste extension output or website URLs" htmlFor="extension-import" hint="Only business homepage URLs are kept. Internal paths (such as /membership, /contact, or /job-board), social, directory, localhost, and duplicate links are excluded.">
-            <textarea id="extension-import" rows={7} className={inputCls} value={importText} onChange={e => { const text = e.target.value; setImportText(text); setRemovedUrls(new Set()); setSelectedUrls(new Set()); setImportMessage(""); try { const payload = JSON.parse(text); if (payload?.source === "cuibex-chrome-extension" && Array.isArray(payload.urls)) setImportDiagnostics({ duplicate: Number(payload.duplicatesRemoved || 0), rejected: 0, sourceExcluded: Number(payload.excludedCount || 0) }); else setImportDiagnostics({ duplicate: 0, rejected: 0, sourceExcluded: 0 }); } catch { setImportDiagnostics({ duplicate: 0, rejected: 0, sourceExcluded: 0 }); } }} placeholder={'Paste extension JSON or URLs here\nhttps://company.example'} />
+            <textarea id="extension-import" rows={7} className={inputCls} value={importText} onChange={e => { const text = e.target.value; setImportText(text); setRemovedUrls(new Set()); setSelectedUrls(new Set()); setImportMessage(""); try { const payload = JSON.parse(text); if (payload?.source === "onexa-chrome-extension" && Array.isArray(payload.urls)) setImportDiagnostics({ duplicate: Number(payload.duplicatesRemoved || 0), rejected: 0, sourceExcluded: Number(payload.excludedCount || 0) }); else setImportDiagnostics({ duplicate: 0, rejected: 0, sourceExcluded: 0 }); } catch { setImportDiagnostics({ duplicate: 0, rejected: 0, sourceExcluded: 0 }); } }} placeholder={'Paste extension JSON or URLs here\nhttps://company.example'} />
           </Field>
           <div className="flex flex-wrap gap-2">
             <Button variant="secondary" onClick={async () => {

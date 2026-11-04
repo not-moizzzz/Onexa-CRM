@@ -64,7 +64,7 @@ def _hrefs(page, selector):
 class DemoDirectoryAdapter(DirectoryAdapter):
     """Local HTML fixtures. It never opens a network connection."""
     name = "demo"
-    domains = ("directory.cuibex.test",)
+    domains = ("directory.onexa.test",)
     access_authorized = True  # Local fixture only; not a real directory.
     is_local_fixture = True
     profile_selector = "a[data-profile]"

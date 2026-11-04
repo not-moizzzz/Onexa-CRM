@@ -27,30 +27,30 @@ const WORKFLOW = [
     href: "/website-outreach",
     title: "Website Outreach",
     text: "Analyze a company's website and write a context-based email for that one business.",
-    color: "bg-cube-green",
+    color: "bg-emerald-600",
     icon: "🌐",
   },
   {
     href: "/manual-email",
     title: "Manual Email",
     text: "Write a general introduction to US Archit's services for a recipient you already know.",
-    color: "bg-cube-yellow",
+    color: "bg-amber-400",
     icon: "✎",
   },
   {
     href: "/history",
     title: "Campaign History",
     text: "Review every campaign, its emails, deliverability and safety status.",
-    color: "bg-cube-red",
+    color: "bg-red-600",
     icon: "⟲",
   },
 ];
 
 const STATUS_BAR: Record<string, string> = {
-  QUALIFIED: "bg-cube-green",
-  READY: "bg-cube-green",
-  REVIEW: "bg-cube-yellow",
-  REJECTED: "bg-cube-red",
+  QUALIFIED: "bg-emerald-600",
+  READY: "bg-emerald-600",
+  REVIEW: "bg-amber-400",
+  REJECTED: "bg-red-600",
   SENT: "bg-brand-600",
   NEW: "bg-brand-300",
 };
@@ -122,7 +122,7 @@ export default function DashboardView() {
         >
           <div className="flex items-start justify-between gap-3">
             <div className="min-w-0">
-              <p className="text-xs font-semibold uppercase tracking-wider text-cube-green-dark">
+              <p className="text-xs font-semibold uppercase tracking-wider text-emerald-800">
                 New registration request
               </p>
               <p className="mt-1 truncate font-semibold text-brand-900">
@@ -172,13 +172,13 @@ export default function DashboardView() {
         <div className="flex flex-col gap-6 p-6 sm:flex-row sm:items-center sm:p-8">
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img
-            src="/cuibex-logo.png"
-            alt="CUIBEX — Innovation. Strategy. Precision"
-            className="h-28 w-28 shrink-0 rounded-xl object-contain sm:h-32 sm:w-32"
+            src="/onexa-logo.png"
+            alt="ONEXA"
+            className="h-28 w-56 shrink-0 object-contain object-left sm:h-32 sm:w-64"
           />
           <div className="min-w-0 flex-1">
-            <p className="text-xs font-semibold uppercase tracking-[0.18em] text-cube-green-dark">
-              CUIBEX CRM
+            <p className="text-xs font-semibold uppercase tracking-[0.18em] text-emerald-800">
+              ONEXA CRM
             </p>
             <h1 className="mt-1 text-2xl font-semibold tracking-tight text-brand-900 sm:text-[28px]">
               Lead Management &amp; Email Automation
@@ -204,11 +204,11 @@ export default function DashboardView() {
           </div>
         </div>
         <div
-          className="pointer-events-none absolute -right-16 -top-16 h-56 w-56 rounded-full bg-cube-yellow/10"
+          className="pointer-events-none absolute -right-16 -top-16 h-56 w-56 rounded-full bg-amber-400/10"
           aria-hidden="true"
         />
         <div
-          className="pointer-events-none absolute -bottom-20 right-24 h-48 w-48 rounded-full bg-cube-green/10"
+          className="pointer-events-none absolute -bottom-20 right-24 h-48 w-48 rounded-full bg-emerald-600/10"
           aria-hidden="true"
         />
       </section>

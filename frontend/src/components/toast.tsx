@@ -31,9 +31,9 @@ const Ctx = createContext<ToastApi | null>(null);
 
 const TONES: Record<ToastTone, { ring: string; bar: string; icon: string }> = {
   info: { ring: "ring-brand-200", bar: "bg-brand-500", icon: "i" },
-  success: { ring: "ring-cube-green/30", bar: "bg-cube-green", icon: "✓" },
-  warning: { ring: "ring-cube-yellow/40", bar: "bg-cube-yellow", icon: "!" },
-  error: { ring: "ring-cube-red/30", bar: "bg-cube-red", icon: "✕" },
+  success: { ring: "ring-emerald-600/30", bar: "bg-emerald-600", icon: "✓" },
+  warning: { ring: "ring-amber-400/40", bar: "bg-amber-400", icon: "!" },
+  error: { ring: "ring-red-600/30", bar: "bg-red-600", icon: "✕" },
 };
 
 export function ToastProvider({ children }: { children: ReactNode }) {

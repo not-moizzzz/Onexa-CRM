@@ -1,5 +1,5 @@
 """
-End-to-end API tests for the CUIBEX CRM backend.
+End-to-end API tests for the ONEXA CRM backend.
 
 Runs the real FastAPI app in a real uvicorn server against a temporary
 SQLite database. Only external services are faked (see tests/fakes.py).
@@ -52,7 +52,7 @@ os.environ.update(
         "DRY_RUN": "true",
         "MAX_EMAILS_PER_RUN": "100",
         "CAMPAIGN_SEND_RATE_PER_SECOND": "1",
-        "CORS_ORIGINS": "http://localhost:3000,http://127.0.0.1:3000,https://cuibexcrm.fineestimating.com",
+        "CORS_ORIGINS": "http://localhost:3000,http://127.0.0.1:3000,https://onexacrm.fineestimating.com",
     }
 )
 os.environ["AUTH_ENABLED"] = "false"  # legacy API regression suite runs without a browser login
@@ -251,7 +251,7 @@ class T01Basics(unittest.TestCase):
         self.assertNotIn("access-control-allow-origin", {k.lower() for k in h})
 
     def test_auth_cors_preflight_for_local_and_production(self):
-        for origin in ("http://localhost:3000", "https://cuibexcrm.fineestimating.com"):
+        for origin in ("http://localhost:3000", "https://onexacrm.fineestimating.com"):
             req = urllib.request.Request(
                 BASE + "/api/auth/login",
                 data=b"{}",
@@ -481,7 +481,7 @@ class T04Export(unittest.TestCase):
         names = {ws.cell(r, 2).value for r in range(2, ws.max_row + 1)}
         self.assertEqual(names, {"Acme Deck Design", "Bayside Deck Design Co"})
         self.assertEqual(h["x-export-rows"], "2")
-        self.assertRegex(h["content-disposition"], r"cuibex_qualified_leads_\d{8}-\d{6}\.xlsx")
+        self.assertRegex(h["content-disposition"], r"onexa_qualified_leads_\d{8}-\d{6}\.xlsx")
 
     def test_all_export_matches_original(self):
         wb, h = self._wb("/api/leads/export?scope=all")
@@ -998,7 +998,7 @@ class T09Outreach(unittest.TestCase):
         _, b, _ = call("GET", "/api/settings")
         self.assertEqual(b["settings"]["ai_max_words"], 120)
         self.assertEqual(b["settings"]["max_emails_per_run"], 100)
-        self.assertEqual(b["settings"]["unsubscribe_base_url"], "https://cuibexcrm.fineestimating.com")
+        self.assertEqual(b["settings"]["unsubscribe_base_url"], "https://onexacrm.fineestimating.com")
         self.assertEqual(b["identity"]["company"], "US Archit LLC")
         self.assertIn("1 Test St", b["footer_preview"])
         _, cfg, _ = call("GET", "/api/config")

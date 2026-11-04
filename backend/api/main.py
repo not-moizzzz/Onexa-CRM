@@ -1,5 +1,5 @@
 """
-CUIBEX CRM — FastAPI backend.
+ONEXA CRM — FastAPI backend.
 
 Run from the backend/ directory:
     uvicorn api.main:app --reload --port 8000
@@ -83,7 +83,7 @@ async def lifespan(_app):
 
 app = FastAPI(
     lifespan=lifespan,
-    title="CUIBEX CRM API",
+    title="ONEXA CRM API",
     description="Lead Management & Email Automation",
     version="2.0.0",
 )
@@ -455,7 +455,7 @@ def export_leads(
 
         ts = datetime.now().strftime("%Y%m%d-%H%M%S")
         label = "selected" if ids else scope
-        filename = f"cuibex_{label}_leads_{ts}.xlsx"
+        filename = f"onexa_{label}_leads_{ts}.xlsx"
 
         # Read into memory so a concurrent export can't swap the file mid-send.
         data = Path(path).read_bytes()

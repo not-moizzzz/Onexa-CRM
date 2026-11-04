@@ -63,7 +63,7 @@ def extractor_export(run_id: str | None = Query(None)):
         writer.writerow({k: item.get(k, "") for k in writer.fieldnames})
     data = io.BytesIO(out.getvalue().encode("utf-8-sig"))
     return StreamingResponse(data, media_type="text/csv; charset=utf-8",
-                             headers={"Content-Disposition": 'attachment; filename="cuibex_extracted_company_urls.csv"'})
+                             headers={"Content-Disposition": 'attachment; filename="onexa_extracted_company_urls.csv"'})
 
 class HandoffIn(BaseModel):
     urls: list[str] = Field(..., min_length=1, max_length=50)

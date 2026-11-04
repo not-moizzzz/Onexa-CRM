@@ -1,6 +1,6 @@
 "use client";
 
-// Experience A — the cinematic CUIBEX branded opening.
+// Experience A — the cinematic ONEXA branded opening.
 //
 // Lifecycle policy (documented, predictable):
 //   * The intro plays once per browser *session* (sessionStorage), so a hard
@@ -15,16 +15,15 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { CuibexMark } from "./brand";
+import { OnexaLogo } from "./brand";
 import { cx } from "./ui";
 
-const SESSION_KEY = "cubix.intro.seen";
+const SESSION_KEY = "onexa.intro.seen";
 
 /** Timeline in ms at speed 1. */
 const TIMELINE = {
   logo: 250,
-  wordmark: 750,
-  tagline: 1150,
+  tagline: 750,
   bar: 1500,
   statement: 1750,
   exit: 2800,
@@ -106,7 +105,7 @@ function IntroOverlay({ leaving, speed, onSkip }: { leaving: boolean; speed: num
     <div
       role="dialog"
       aria-modal="true"
-      aria-label="CUIBEX introduction"
+      aria-label="ONEXA introduction"
       className={cx(
         "fixed inset-0 z-[100] flex items-center justify-center overflow-hidden bg-brand-950 transition-opacity duration-slower ease-exit",
         leaving ? "opacity-0" : "opacity-100",
@@ -126,9 +125,9 @@ function IntroOverlay({ leaving, speed, onSkip }: { leaving: boolean; speed: num
             backgroundSize: "46px 46px",
           }}
         />
-        <div className="absolute left-[10%] top-[16%] h-64 w-64 rounded-full bg-cube-green/10 blur-3xl animate-float" />
-        <div className="absolute bottom-[12%] right-[8%] h-72 w-72 rounded-full bg-cube-yellow/10 blur-3xl animate-float" style={{ animationDelay: "1.6s" }} />
-        <div className="absolute bottom-[6%] left-[42%] h-56 w-56 rounded-full bg-cube-red/10 blur-3xl animate-float" style={{ animationDelay: "3.1s" }} />
+        <div className="absolute left-[10%] top-[16%] h-64 w-64 rounded-full bg-brand-600/10 blur-3xl animate-float" />
+        <div className="absolute bottom-[12%] right-[8%] h-72 w-72 rounded-full bg-brand-400/10 blur-3xl animate-float" style={{ animationDelay: "1.6s" }} />
+        <div className="absolute bottom-[6%] left-[42%] h-56 w-56 rounded-full bg-brand-700/10 blur-3xl animate-float" style={{ animationDelay: "3.1s" }} />
       </div>
 
       {/* Slow light sweep for a sense of depth. */}
@@ -139,16 +138,10 @@ function IntroOverlay({ leaving, speed, onSkip }: { leaving: boolean; speed: num
 
       <div className="relative flex flex-col items-center px-6 text-center">
         <div className="relative animate-logo-reveal" style={{ animationDelay: d(TIMELINE.logo) }}>
-          <span className="absolute inset-0 -z-10 rounded-full bg-cube-green/25 blur-2xl animate-pulse-soft" aria-hidden="true" />
-          <CuibexMark className="h-24 w-24 drop-shadow-2xl sm:h-28 sm:w-28" />
+          <span className="absolute inset-0 -z-10 rounded-full bg-brand-600/25 blur-2xl animate-pulse-soft" aria-hidden="true" />
+          <OnexaLogo className="h-24 w-auto sm:h-28" priority />
         </div>
 
-        <p
-          className="mt-7 text-3xl font-semibold tracking-[0.34em] text-white animate-fade-up sm:text-4xl"
-          style={{ animationDelay: d(TIMELINE.wordmark) }}
-        >
-          CUIBEX
-        </p>
         <p
           className="mt-3 text-[11px] font-medium tracking-[0.28em] text-brand-200 animate-fade-up"
           style={{ animationDelay: d(TIMELINE.tagline) }}
@@ -157,9 +150,9 @@ function IntroOverlay({ leaving, speed, onSkip }: { leaving: boolean; speed: num
         </p>
 
         <div className="mt-6 flex h-1 w-44 overflow-hidden rounded-full animate-fade-in" style={{ animationDelay: d(TIMELINE.bar) }} aria-hidden="true">
-          <span className="flex-1 bg-cube-green" />
-          <span className="flex-1 bg-cube-red" />
-          <span className="flex-1 bg-cube-yellow" />
+          <span className="flex-1 bg-brand-600" />
+          <span className="flex-1 bg-brand-700" />
+          <span className="flex-1 bg-brand-400" />
         </div>
 
         <p

@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
-  "name": "Cuibex Directory Website Collector",
+  "name": "Onexa Directory Website Collector",
   "version": "1.0.0",
-  "description": "Collect visible business website links from an open directory page for review in Cuibex CRM.",
+  "description": "Collect visible business website links from an open directory page for review in Onexa CRM.",
   "permissions": ["activeTab", "scripting", "clipboardWrite"],
   "action": {
     "default_title": "Collect business websites",

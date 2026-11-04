@@ -10,27 +10,27 @@ import { Sparkline } from "./charts";
 import { cx } from "./ui";
 
 const TONE_TEXT: Record<CrmTone, string> = {
-  good: "text-cube-green-dark",
-  warn: "text-cube-yellow-dark",
-  bad: "text-cube-red",
+  good: "text-emerald-800",
+  warn: "text-amber-800",
+  bad: "text-red-700",
 };
 
 const TONE_PILL: Record<CrmTone, string> = {
-  good: "bg-cube-green-light text-[#14532d] ring-cube-green/25",
-  warn: "bg-cube-yellow-light text-[#713f12] ring-cube-yellow/40",
-  bad: "bg-cube-red-light text-[#7f1d1d] ring-cube-red/25",
+  good: "bg-emerald-50 text-[#14532d] ring-emerald-600/25",
+  warn: "bg-amber-50 text-[#713f12] ring-amber-400/40",
+  bad: "bg-red-50 text-[#7f1d1d] ring-red-600/25",
 };
 
 const TONE_ACCENT: Record<CrmTone, string> = {
-  good: "bg-cube-green",
-  warn: "bg-cube-yellow",
-  bad: "bg-cube-red",
+  good: "bg-emerald-600",
+  warn: "bg-amber-400",
+  bad: "bg-red-600",
 };
 
 const STATUS_PILL: Record<CrmStatus, string> = {
-  healthy: "bg-cube-green-light text-[#14532d] ring-cube-green/25",
-  warning: "bg-cube-yellow-light text-[#713f12] ring-cube-yellow/40",
-  critical: "bg-cube-red-light text-[#7f1d1d] ring-cube-red/25",
+  healthy: "bg-emerald-50 text-[#14532d] ring-emerald-600/25",
+  warning: "bg-amber-50 text-[#713f12] ring-amber-400/40",
+  critical: "bg-red-50 text-[#7f1d1d] ring-red-600/25",
   inactive: "bg-slate-100 text-slate-500 ring-slate-400/25",
 };
 

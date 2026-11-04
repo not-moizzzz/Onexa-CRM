@@ -33,7 +33,13 @@ export default function WebsiteOutreachView() {
   const [bulkUrls, setBulkUrls] = useState("");
   const [bulkRows, setBulkRows] = useState<WebsiteBatchRow[]>([]);
   const [bulkBusy, setBulkBusy] = useState(false);
-  const [batchId, setBatchId] = useState<string>();
+  const [batchId, setBatchId] = useState<string>(() => {
+    try {
+      const saved = window.localStorage.getItem("onexa.websiteOutreachBatch");
+      if (saved) window.localStorage.setItem("onexa.websiteOutreachBatch", saved);
+      return saved || undefined;
+    } catch { return undefined; }
+  });
   const [batchJobId, setBatchJobId] = useState<string>();
   const [batchProgress, setBatchProgress] = useState({ current: 0, total: 0, message: "" });
   const [batchJobProgress, setBatchJobProgress] = useState<{ current: number; total: number; message: string }>({ current: 0, total: 0, message: "" });
@@ -84,7 +90,7 @@ export default function WebsiteOutreachView() {
   const loadBatch = useCallback(async (id: string, restoreInput = false) => {
     const batch = await api.websiteBatch(id);
     setBatchId(batch.id);
-    window.localStorage.setItem("cuibex.websiteOutreachBatch", batch.id);
+    window.localStorage.setItem("onexa.websiteOutreachBatch", batch.id);
     if (restoreInput) setBulkUrls(batch.items.map((item) => item.url).join("\n"));
     setBulkRows(await Promise.all(batch.items.map(async (item) => {
       if (["QUALIFIED", "NO_EMAIL", "REJECTED", "REVIEW"].includes(item.status)) {
@@ -145,7 +151,7 @@ export default function WebsiteOutreachView() {
     const result = job.result;
     if (result) {
       setBatchId(result.batch_id || batchId);
-      if (result.batch_id) window.localStorage.setItem("cuibex.websiteOutreachBatch", result.batch_id);
+      if (result.batch_id) window.localStorage.setItem("onexa.websiteOutreachBatch", result.batch_id);
       setBulkRows(result.results);
       setBatchProgress({ current: result.total, total: result.total, message: "Completed" });
       setBatchJobProgress({ current: result.total, total: result.total, message: "Completed" });
@@ -242,7 +248,7 @@ export default function WebsiteOutreachView() {
       const response = await api.analyzeWebsites(urls, source, sourceIds, originalSources, sourceCampaignIds, sourceStatuses);
       setBatchJobId(response.id);
       setBatchId(response.params?.batch_id || response.id);
-      window.localStorage.setItem("cuibex.websiteOutreachBatch", response.params?.batch_id || response.id || "");
+      window.localStorage.setItem("onexa.websiteOutreachBatch", response.params?.batch_id || response.id || "");
       setBatchProgress(response.progress || { current: 0, total: urls.length, message: "Processing websites…" });
       setBatchJobProgress(response.progress || { current: 0, total: urls.length, message: "Processing websites…" });
       setBulkRows(urls.map((website) => ({ url: website, status: "FAILED", error: "Processing…" })));
@@ -278,7 +284,7 @@ export default function WebsiteOutreachView() {
       const response = await api.analyzeWebsites([value], batch?.source || "manual", [item?.source_lead_id ?? null], [item?.original_source || value], [item?.source_campaign_id || ""], [item?.source_status || ""]);
       setBatchJobId(response.id);
       setBatchId(response.params?.batch_id || response.id);
-      window.localStorage.setItem("cuibex.websiteOutreachBatch", response.params?.batch_id || response.id || "");
+      window.localStorage.setItem("onexa.websiteOutreachBatch", response.params?.batch_id || response.id || "");
       setBulkBusy(true);
       setBatchJobProgress(response.progress || { current: 0, total: 1, message: "Retrying website…" });
       setBulkRows([{ url: value, status: "FAILED", error: "Retrying…" }]);
@@ -392,7 +398,7 @@ export default function WebsiteOutreachView() {
               {bulkWriteMessage && bulkRows.length === 0 && <p role="status" className="text-sm text-slate-600">{bulkWriteMessage}</p>}
               {bulkBusy && <div className="space-y-2" role="status" aria-live="polite">
                 <p className="text-xs text-slate-600">Websites processed: {batchJobProgress.current}/{batchJobProgress.total} · {batchJobProgress.message}</p>
-                <div className="h-2 overflow-hidden rounded-full bg-slate-100"><div className="h-full rounded-full bg-cube-green transition-[width]" style={{ width: `${Math.min(100, (batchJobProgress.current / Math.max(1, batchJobProgress.total)) * 100)}%` }} /></div>
+                <div className="h-2 overflow-hidden rounded-full bg-slate-100"><div className="h-full rounded-full bg-emerald-600 transition-[width]" style={{ width: `${Math.min(100, (batchJobProgress.current / Math.max(1, batchJobProgress.total)) * 100)}%` }} /></div>
               </div>}
               {batchId && !bulkBusy && <p className="text-xs font-medium text-emerald-700">Processing complete. {bulkRows.filter((r) => r.status === "QUALIFIED").length} relevant · {bulkRows.filter((r) => r.status === "REJECTED").length} not relevant · {bulkRows.filter((r) => r.status === "REVIEW").length} need review · {bulkRows.filter((r) => r.status === "NO_EMAIL").length} no email · {bulkRows.filter((r) => r.status === "FAILED").length} failed.</p>}
             <div className="flex flex-wrap gap-2">

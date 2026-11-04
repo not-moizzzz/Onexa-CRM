@@ -143,7 +143,7 @@ def export(
     """Download the period as CSV (per-campaign or day-by-day)."""
     csv_text = _call(crm.report_csv, from_date, to_date, days, kind)
     label = f"{from_date or 'all'}_{to_date or crm.today_iso()}"
-    filename = f"cuibex_crm_{kind}_{label}.csv"
+    filename = f"onexa_crm_{kind}_{label}.csv"
     return Response(
         content=csv_text,
         media_type="text/csv",

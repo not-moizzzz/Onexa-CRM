@@ -41,10 +41,10 @@ export function QualifiedLeadsCard({
     <>
       <div id="qualified-leads-section" className="scroll-mt-6">
       <Card
-        className="border-cube-green/30 ring-1 ring-cube-green/10"
+        className="border-emerald-600/30 ring-1 ring-emerald-600/10"
         title={
           <span className="flex items-center gap-2">
-            <span className="flex h-6 w-6 items-center justify-center rounded-md bg-cube-green/15 text-sm text-cube-green-dark" aria-hidden="true">
+            <span className="flex h-6 w-6 items-center justify-center rounded-md bg-emerald-600/15 text-sm text-emerald-800" aria-hidden="true">
               ◎
             </span>
             Qualified Leads Results

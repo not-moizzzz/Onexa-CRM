@@ -14,8 +14,8 @@ type Variant = "primary" | "secondary" | "danger" | "ghost" | "success";
 const variants: Record<Variant, string> = {
   primary: "bg-brand-700 text-white hover:bg-brand-800 focus-visible:ring-brand-400 disabled:bg-brand-700/45",
   secondary: "bg-white text-brand-800 ring-1 ring-inset ring-slate-300 hover:bg-brand-50 hover:ring-brand-300 disabled:text-slate-400 disabled:hover:bg-white",
-  danger: "bg-cube-red text-white hover:bg-cube-red-dark focus-visible:ring-cube-red/50 disabled:bg-cube-red/45",
-  success: "bg-cube-green text-white hover:bg-cube-green-dark focus-visible:ring-cube-green/50 disabled:bg-cube-green/45",
+  danger: "bg-red-600 text-white hover:bg-red-700 focus-visible:ring-red-600/50 disabled:bg-red-600/45",
+  success: "bg-emerald-600 text-white hover:bg-emerald-800 focus-visible:ring-emerald-600/50 disabled:bg-emerald-600/45",
   ghost: "text-slate-600 hover:bg-slate-100 hover:text-brand-800 disabled:text-slate-400",
 };
 
@@ -84,9 +84,9 @@ type Tone = "info" | "success" | "warning" | "error";
 
 const tones: Record<Tone, string> = {
   info: "border-brand-100 border-l-brand-500 bg-brand-50 text-brand-900",
-  success: "border-cube-green/25 border-l-cube-green bg-cube-green-light text-[#14532d]",
-  warning: "border-cube-yellow/40 border-l-cube-yellow bg-cube-yellow-light text-[#713f12]",
-  error: "border-cube-red/25 border-l-cube-red bg-cube-red-light text-[#7f1d1d]",
+  success: "border-emerald-600/25 border-l-emerald-600 bg-emerald-50 text-[#14532d]",
+  warning: "border-amber-400/40 border-l-amber-400 bg-amber-50 text-[#713f12]",
+  error: "border-red-200/25 border-l-red-600 bg-red-50 text-[#7f1d1d]",
 };
 
 export function Alert({
@@ -188,7 +188,7 @@ export function Badge({ value, title }: { value: string | null | undefined; titl
 
 export function ScoreBar({ score }: { score: number | null | undefined }) {
   const s = Math.max(0, Math.min(100, Number(score || 0)));
-  const color = s >= 80 ? "bg-cube-green" : s >= 40 ? "bg-cube-yellow" : "bg-cube-red";
+  const color = s >= 80 ? "bg-emerald-600" : s >= 40 ? "bg-amber-400" : "bg-red-600";
   return (
     <div className="flex items-center gap-2">
       <span className="w-7 text-right tabular-nums text-sm font-medium text-slate-700">{s}</span>
@@ -204,7 +204,7 @@ export function ProgressBar({ current, total }: { current: number; total: number
   return (
     <div className="h-2 w-full overflow-hidden rounded-full bg-slate-100" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100}>
       <div
-        className={cx("h-2 rounded-full bg-gradient-to-r from-cube-green to-cube-yellow transition-all", total === 0 && "w-1/3 animate-pulse")}
+        className={cx("h-2 rounded-full bg-gradient-to-r from-emerald-600 to-amber-400 transition-all", total === 0 && "w-1/3 animate-pulse")}
         style={total > 0 ? { width: `${pct}%` } : undefined}
       />
     </div>
@@ -227,20 +227,20 @@ export function Metric({
 }) {
   const toneCls =
     tone === "good"
-      ? "text-cube-green-dark"
+      ? "text-emerald-800"
       : tone === "warn"
-        ? "text-cube-yellow-dark"
+        ? "text-amber-800"
         : tone === "bad"
-          ? "text-cube-red"
+          ? "text-red-700"
           : "text-brand-900";
 
   const accent =
     tone === "good"
-      ? "bg-cube-green"
+      ? "bg-emerald-600"
       : tone === "warn"
-        ? "bg-cube-yellow"
+        ? "bg-amber-400"
         : tone === "bad"
-          ? "bg-cube-red"
+          ? "bg-red-600"
           : accentColor || "bg-brand-600";
 
   return (
@@ -289,7 +289,7 @@ export function Toggle({ checked, onChange, label, id }: { checked: boolean; onC
         role="switch"
         aria-checked={checked}
         onClick={() => onChange(!checked)}
-        className={cx("relative inline-flex h-6 w-11 shrink-0 rounded-full transition", checked ? "bg-cube-green" : "bg-slate-300")}
+        className={cx("relative inline-flex h-6 w-11 shrink-0 rounded-full transition", checked ? "bg-emerald-600" : "bg-slate-300")}
       >
         <span className={cx("absolute top-0.5 h-5 w-5 rounded-full bg-white shadow transition", checked ? "left-[22px]" : "left-0.5")} />
       </button>
@@ -341,7 +341,7 @@ export function Stepper({
             <span
               className={cx(
                 "flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs font-semibold ring-1 ring-inset",
-                done && "bg-cube-green/15 text-emerald-700 ring-emerald-600/30",
+                done && "bg-emerald-600/15 text-emerald-700 ring-emerald-600/30",
                 active && "bg-brand-700 text-white ring-brand-700",
                 !done && !active && "bg-slate-50 text-slate-400 ring-slate-200",
               )}
@@ -458,7 +458,7 @@ export function Tabs({
             onClick={() => onChange(t.id)}
             className={cx(
               "-mb-px inline-flex items-center gap-2 border-b-2 px-3 py-2 text-sm font-medium transition focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-400",
-              on ? "border-cube-green text-brand-900" : "border-transparent text-slate-500 hover:border-slate-300 hover:text-brand-800",
+              on ? "border-emerald-600 text-brand-900" : "border-transparent text-slate-500 hover:border-slate-300 hover:text-brand-800",
             )}
           >
             {t.label}

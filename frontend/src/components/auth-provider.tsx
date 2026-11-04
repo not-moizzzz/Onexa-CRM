@@ -82,5 +82,5 @@ export function useAuth() {
 }
 
 function LoadingScreen() {
-  return <main className="grid min-h-screen place-items-center bg-slate-50"><div role="status" className="flex items-center gap-3 text-sm text-slate-600"><span className="h-3 w-3 animate-pulse rounded-full bg-cube-green motion-reduce:animate-none" />Checking your sign-in…</div></main>;
+  return <main className="grid min-h-screen place-items-center bg-slate-50"><div role="status" className="flex items-center gap-3 text-sm text-slate-600"><span className="h-3 w-3 animate-pulse rounded-full bg-emerald-600 motion-reduce:animate-none" />Checking your sign-in…</div></main>;
 }

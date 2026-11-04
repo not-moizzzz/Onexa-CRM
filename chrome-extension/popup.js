@@ -91,7 +91,7 @@ function inspectPage() {
     excluded,
     excludedCount: Object.values(excluded).reduce((sum, count) => sum + count, 0),
   };
-  console.info("[Cuibex directory extraction]", JSON.stringify({
+  console.info("[Onexa directory extraction]", JSON.stringify({
     firmListingsFound: summary.listingCardsFound,
     websiteLinksFound: summary.websiteLinksFound,
     homepagesExtracted: summary.urls.length,
@@ -126,7 +126,7 @@ $("collect").addEventListener("click", async () => {
     const result = execution?.result;
     if (!result || !Array.isArray(result.urls)) throw new Error("The page script returned no result. Reload the directory page and try again.");
     lastPayload = {
-      source: "cuibex-chrome-extension",
+      source: "onexa-chrome-extension",
       version: 1,
       sourceHost: result.pageHost,
       sourceUrl: result.pageUrl,
@@ -167,9 +167,9 @@ $("copy").addEventListener("click", async () => {
   try {
     await navigator.clipboard.writeText(lastPayload.urls.join("\n"));
     $("status").textContent = lastPayload.urls.length
-      ? `Copied ${lastPayload.urls.length} website URL(s). Paste them directly into the Cuibex URL field.`
+      ? `Copied ${lastPayload.urls.length} website URL(s). Paste them directly into the Onexa URL field.`
       : "There are no website URLs to copy.";
   } catch {
-    $("status").textContent = "Clipboard access failed. Copy the listed URLs and paste them into Cuibex manually.";
+    $("status").textContent = "Clipboard access failed. Copy the listed URLs and paste them into Onexa manually.";
   }
 });

@@ -1,6 +1,6 @@
 import type { Config } from "tailwindcss";
 
-// CUIBEX brand: navy wordmark + the green / red / yellow cube.
+// ONEXA brand colors: navy and blue.
 const config: Config = {
   content: ["./src/**/*.{ts,tsx}"],
   theme: {
@@ -9,7 +9,7 @@ const config: Config = {
         sans: ["Inter", "ui-sans-serif", "system-ui", "Segoe UI", "Roboto", "sans-serif"],
       },
       colors: {
-        // Navy from the CUIBEX wordmark
+        // Navy from the ONEXA logo
         brand: {
           50: "#eef3f9",
           100: "#d9e4f1",
@@ -23,23 +23,11 @@ const config: Config = {
           900: "#0d2440",
           950: "#081931",
         },
-        // Cube faces
-        cube: {
-          green: "#2f9e52",
-          "green-dark": "#1e7b3f",
-          "green-light": "#e8f6ec",
-          red: "#dc3340",
-          "red-dark": "#b8222e",
-          "red-light": "#fdecee",
-          yellow: "#f6c51b",
-          "yellow-dark": "#c99a06",
-          "yellow-light": "#fff8e1",
-        },
       },
       boxShadow: {
         card: "0 1px 2px rgba(13, 36, 64, 0.04), 0 4px 16px -4px rgba(13, 36, 64, 0.08)",
         lift: "0 2px 4px rgba(13, 36, 64, 0.06), 0 12px 28px -8px rgba(13, 36, 64, 0.18)",
-        glow: "0 0 0 1px rgba(47, 158, 82, 0.18), 0 8px 30px -6px rgba(47, 158, 82, 0.35)",
+        glow: "0 0 0 1px rgba(29, 74, 128, 0.18), 0 8px 30px -6px rgba(29, 74, 128, 0.35)",
         inset: "inset 0 1px 0 rgba(255, 255, 255, 0.06)",
       },
       // Motion tokens: one shared vocabulary for durations and easings.

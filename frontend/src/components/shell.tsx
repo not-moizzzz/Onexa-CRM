@@ -7,7 +7,7 @@ import type { ReactNode } from "react";
 import { Fragment, useEffect, useRef, useState } from "react";
 import { useAppState } from "@/lib/app-state";
 import { API_BASE_URL, api } from "@/lib/api";
-import { CuibexMark, CuibexWordmark, TriBar } from "./brand";
+import { OnexaLogo, TriBar } from "./brand";
 import { Badge, cx, Metric, Modal, ProgressBar } from "./ui";
 import { AnimatedNumber } from "./motion";
 import type { CampaignQueueItem, Job } from "@/lib/types";
@@ -29,7 +29,7 @@ const NAV: { href: string; label: string; icon: string; section?: string }[] = [
   { href: "/settings", label: "Settings", icon: "⚙" },
 ];
 
-const COLLAPSE_KEY = "cubix.sidebar.collapsed";
+const COLLAPSE_KEY = "onexa.sidebar.collapsed";
 
 /** Exact match for index routes, prefix match for the rest. */
 function isActive(pathname: string, href: string) {
@@ -68,7 +68,8 @@ export function AppShell({ children }: { children: ReactNode }) {
   // first client render agree (no hydration mismatch).
   useEffect(() => {
     try {
-      if (localStorage.getItem(COLLAPSE_KEY) === "1") setCollapsed(true);
+      const savedCollapse = localStorage.getItem(COLLAPSE_KEY) || localStorage.getItem(["cubix", "sidebar", "collapsed"].join("."));
+      if (savedCollapse === "1") setCollapsed(true);
     } catch {
       /* storage unavailable — keep the default */
     }
@@ -90,7 +91,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       }
     }).catch(() => { if (alive) { setActiveCampaigns(null); setRunningCampaigns([]); } });
     try {
-      const saved = localStorage.getItem("cuibex.activeCampaignBadge");
+      const saved = localStorage.getItem("onexa.activeCampaignBadge");
       if (saved) setCampaignBadgePos(JSON.parse(saved));
     } catch { /* use the default position */ }
     void refresh();
@@ -121,8 +122,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       {/* Mobile top bar */}
       <div className="sticky top-0 z-40 flex items-center justify-between bg-brand-950 px-4 py-3 text-white lg:hidden">
         <div className="flex items-center gap-2.5">
-          <CuibexMark className="h-8 w-8" />
-          <CuibexWordmark dark tagline={false} />
+          <OnexaLogo className="h-12 w-auto" priority />
         </div>
 
         <button
@@ -165,10 +165,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             className="flex min-w-0 items-center gap-3"
             onClick={() => setOpen(false)}
           >
-            <CuibexMark className="h-11 w-11 shrink-0 drop-shadow" />
-            <span className={cx(collapsed && "lg:hidden")}>
-              <CuibexWordmark dark />
-            </span>
+            <OnexaLogo className={cx("h-12 w-44 shrink-0", collapsed && "lg:w-11")} priority />
           </Link>
         </div>
 
@@ -215,7 +212,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                   <span
                     className={cx(
                       "absolute left-0 top-1/2 h-5 w-1 -translate-y-1/2 rounded-r-full transition duration-base ease-standard",
-                      active ? "bg-cube-green" : "bg-transparent group-hover:bg-white/20"
+                      active ? "bg-brand-600" : "bg-transparent group-hover:bg-white/20"
                     )}
                     aria-hidden="true"
                   />
@@ -224,7 +221,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                     className={cx(
                       "flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-sm transition duration-fast ease-standard",
                       active
-                        ? "bg-cube-green/20 text-cube-yellow"
+                        ? "bg-brand-700/20 text-brand-200"
                         : "bg-white/5 text-brand-200 group-hover:text-white"
                     )}
                   >
@@ -275,8 +272,8 @@ export function AppShell({ children }: { children: ReactNode }) {
               className={cx(
                 "rounded-md px-2 py-0.5 font-semibold",
                 dryRun
-                  ? "bg-cube-yellow/15 text-cube-yellow"
-                  : "bg-cube-red/20 text-[#ff9aa2]"
+                  ? "bg-brand-700/20 text-brand-200"
+                  : "bg-red-100 text-red-700"
               )}
             >
               {dryRun ? "DRY RUN" : "LIVE SEND"}
@@ -380,7 +377,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           {configError && (
             <div
               role="alert"
-              className="mb-6 rounded-lg border border-l-4 border-cube-red/25 border-l-cube-red bg-cube-red-light px-4 py-3 text-sm text-[#7f1d1d]"
+              className="mb-6 rounded-lg border border-l-4 border-red-200 border-l-red-500 bg-red-50 px-4 py-3 text-sm text-[#7f1d1d]"
             >
               <p className="font-semibold">Backend unavailable</p>
               <p>{configError}</p>
@@ -393,7 +390,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           </div>
 
           <footer className="mt-12 flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 pt-4 text-xs text-slate-400">
-            <span>© CUIBEX · Innovation. Strategy. Precision</span>
+            <span>ONEXA - Innovation. Strategy. Precision</span>
             <span>Lead Management & Email Automation</span>
           </footer>
         </div>
@@ -419,12 +416,12 @@ export function AppShell({ children }: { children: ReactNode }) {
         onPointerUp={() => {
           dragOffset.current = null;
           dragOrigin.current = null;
-          if (campaignBadgePos) try { localStorage.setItem("cuibex.activeCampaignBadge", JSON.stringify(campaignBadgePos)); } catch { /* ignore */ }
+          if (campaignBadgePos) try { localStorage.setItem("onexa.activeCampaignBadge", JSON.stringify(campaignBadgePos)); } catch { /* ignore */ }
         }}
         className="fixed z-40 flex touch-none cursor-grab items-center gap-2 rounded-full border border-brand-200 bg-white px-3 py-2 text-xs font-semibold text-brand-900 shadow-lg active:cursor-grabbing sm:text-sm"
         style={campaignBadgePos ? { left: campaignBadgePos.x, top: campaignBadgePos.y } : { right: 20, bottom: 84 }}
       >
-        <span className={`h-2 w-2 rounded-full ${activeCampaigns ? "animate-pulse bg-cube-green motion-reduce:animate-none" : "bg-slate-400"}`} />
+        <span className={`h-2 w-2 rounded-full ${activeCampaigns ? "animate-pulse bg-brand-400 motion-reduce:animate-none" : "bg-slate-400"}`} />
         Active Campaigns: {activeCampaigns === null ? "—" : activeCampaigns}{activeCampaigns ? " Running" : ""}
       </button>}
       <Modal open={campaignPopupOpen} title={`Running campaigns (${activeCampaigns ?? "—"})`} onClose={() => setCampaignPopupOpen(false)}>
@@ -444,9 +441,9 @@ function Integration({ name, ok }: { name: string; ok: boolean }) {
   return (
     <div className="flex items-center justify-between">
       <span className="text-brand-200">{name}</span>
-      <span className={cx("flex items-center gap-1.5", ok ? "text-[#7fd99a]" : "text-cube-yellow")}>
+      <span className={cx("flex items-center gap-1.5", ok ? "text-[#7fd99a]" : "text-brand-400")}>
         <span
-          className={cx("h-1.5 w-1.5 rounded-full", ok ? "bg-cube-green" : "bg-cube-yellow")}
+          className={cx("h-1.5 w-1.5 rounded-full", ok ? "bg-brand-600" : "bg-brand-400")}
           aria-hidden="true"
         />
         {ok ? "configured" : "not set"}
@@ -477,31 +474,31 @@ const STAT_DEFS: {
     key: "emails_found",
     label: "Emails Found",
     hint: "Leads with an email address",
-    accent: "bg-cube-yellow",
+    accent: "bg-brand-400",
   },
   {
     key: "verified_emails",
     label: "Verified Emails",
     hint: "Email status VALID / VERIFIED",
-    accent: "bg-cube-yellow",
+    accent: "bg-brand-400",
   },
   {
     key: "quality_leads",
     label: "Quality Leads",
     hint: "Lead status QUALIFIED",
-    accent: "bg-cube-green",
+    accent: "bg-brand-600",
   },
   {
     key: "ready_to_send",
     label: "Ready To Send",
     hint: "Passes all sending rules",
-    accent: "bg-cube-green",
+    accent: "bg-brand-600",
   },
   {
     key: "emails_sent",
     label: "Emails Sent",
     hint: "email_sent = 1",
-    accent: "bg-cube-red",
+    accent: "bg-brand-700",
   },
 ];
 
@@ -513,7 +510,7 @@ export function StatsRow() {
       {statsError && (
         <div
           role="alert"
-          className="mb-3 rounded-lg border border-l-4 border-cube-red/25 border-l-cube-red bg-cube-red-light px-4 py-2 text-sm text-[#7f1d1d]"
+          className="mb-3 rounded-lg border border-l-4 border-red-200 border-l-red-500 bg-red-50 px-4 py-2 text-sm text-[#7f1d1d]"
         >
           Could not load statistics: {statsError}
         </div>
@@ -599,8 +596,8 @@ export function JobPanel({
           <div className="space-y-3" aria-live="polite" aria-atomic="true">
             <div className="flex items-center gap-3 rounded-xl bg-brand-50 px-3 py-3 ring-1 ring-inset ring-brand-100">
               <span className="relative flex h-3 w-3 shrink-0" aria-hidden="true">
-                <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-cube-green opacity-60 motion-reduce:animate-none" />
-                <span className="relative inline-flex h-3 w-3 rounded-full bg-cube-green" />
+                <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-brand-600 opacity-60 motion-reduce:animate-none" />
+                <span className="relative inline-flex h-3 w-3 rounded-full bg-brand-600" />
               </span>
 
               <div className="min-w-0 flex-1">
@@ -649,7 +646,7 @@ export function JobPanel({
                       <span
                         className={`h-1.5 w-1.5 shrink-0 rounded-full ${
                           active
-                            ? "animate-pulse bg-cube-green motion-reduce:animate-none"
+                            ? "animate-pulse bg-brand-400 motion-reduce:animate-none"
                             : done
                               ? "bg-emerald-500"
                               : "bg-slate-300"

@@ -554,12 +554,12 @@ def send_test_email(account_id, to_email, authorized, mailer_factory=None):
         raise AccountError(reason)
     conn = resolve(account_id)
     body = (
-        "This is a test message from your CUIBEX CRM sending account setup.\n\n"
+        "This is a test message from your ONEXA CRM sending account setup.\n\n"
         f"Sent from: {conn['from_email']}\nTime (UTC): {now_iso()}\n\n"
         "If it landed in spam, mark it as 'Not spam' and review your SPF/DKIM/DMARC records."
     )
     try:
-        mid = (mailer_factory or SMTPMailer)(conn).send(to_email, "CUIBEX CRM test message", body)
+        mid = (mailer_factory or SMTPMailer)(conn).send(to_email, "ONEXA CRM test message", body)
     except Exception as e:  # noqa: BLE001
         kind, message, _ = record_send_error(account_id, e)
         return {"ok": False, "message": message}

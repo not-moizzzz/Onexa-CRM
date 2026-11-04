@@ -1,5 +1,5 @@
 """
-CUIBEX CRM pipeline.
+ONEXA CRM pipeline.
 
 These functions are the bodies of the three Streamlit buttons in the
 original app.py (FIND BUSINESSES, QUALIFY LEADS, SEND 10 QUALITY EMAILS),

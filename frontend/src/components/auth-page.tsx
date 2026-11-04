@@ -5,7 +5,7 @@ import { useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { ApiError, api } from "@/lib/api";
 import { useAuth } from "@/components/auth-provider";
-import { CuibexMark, CuibexWordmark, TriBar } from "@/components/brand";
+import { OnexaLogo, TriBar } from "@/components/brand";
 
 /**
  * Authentication page (login + signup).
@@ -102,12 +102,9 @@ export function AuthPage({ mode }: { mode: "login" | "signup" }) {
       />
 
       <div className="relative w-full max-w-md">
-        {/* Brand: mark + wordmark + tagline, centered above the card. */}
+        {/* ONEXA logo, centered above the card. */}
         <div className="mb-8 flex flex-col items-center text-center">
-          <CuibexMark className="h-16 w-16 drop-shadow-lg" />
-          <div className="mt-4">
-            <CuibexWordmark dark />
-          </div>
+          <OnexaLogo className="h-20 w-auto" priority />
         </div>
 
         {/* Authentication card */}
@@ -274,7 +271,7 @@ export function AuthPage({ mode }: { mode: "login" | "signup" }) {
             </form>
 
             <p className="mt-6 text-center text-sm text-slate-400">
-              {isLogin ? "New to CUIBEX?" : "Already have an account?"}{" "}
+              {isLogin ? "New to ONEXA?" : "Already have an account?"}{" "}
               <Link
                 href={switchHref}
                 className="font-semibold text-indigo-300 transition duration-200 hover:text-indigo-200 hover:underline"
@@ -285,7 +282,7 @@ export function AuthPage({ mode }: { mode: "login" | "signup" }) {
           </div>
         </div>
 
-        <p className="mt-6 text-center text-xs text-slate-500">Secure sign-in · CUIBEX CRM</p>
+        <p className="mt-6 text-center text-xs text-slate-500">Secure sign-in - ONEXA CRM</p>
       </div>
     </main>
   );

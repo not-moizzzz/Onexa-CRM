@@ -351,7 +351,7 @@ export const api = {
     const res = await fetch(`${API_BASE_URL}/api/business-website-extractor/export.csv${suffix}`, { headers: authHeaders(), cache: "no-store" });
     if (!res.ok) throw new ApiError(res.status, `CSV export failed (HTTP ${res.status}).`);
     const blob = await res.blob(); const href = URL.createObjectURL(blob); const a = document.createElement("a");
-    a.href = href; a.download = "cuibex_extracted_company_urls.csv"; document.body.appendChild(a); a.click(); a.remove();
+    a.href = href; a.download = "onexa_extracted_company_urls.csv"; document.body.appendChild(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(href), 10_000);
   },
   analyzeWebsite: (url: string, notes = "") => post<WebsiteResult>("/api/website-outreach/analyze", { url, notes }),
@@ -443,7 +443,7 @@ export const api = {
 
     const disposition = res.headers.get("Content-Disposition") || "";
     const match = /filename="?([^"]+)"?/i.exec(disposition);
-    const filename = match ? match[1] : `cuibex_${scope}_leads.xlsx`;
+    const filename = match ? match[1] : `onexa_${scope}_leads.xlsx`;
     const rows = Number(res.headers.get("X-Export-Rows") || "0");
 
     const blob = await res.blob();
