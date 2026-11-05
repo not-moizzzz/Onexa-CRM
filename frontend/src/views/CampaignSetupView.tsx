@@ -425,7 +425,7 @@ export default function CampaignSetupView({
             {noEmail.length > 0 && (
               <Alert tone="warning" title={`${noEmail.length} qualified lead${noEmail.length === 1 ? "" : "s"} can’t be emailed`}>
                 These leads qualified but have no valid email address, so they are not included in the campaign. You can
-                still reach them from the CRM Overview.
+                still reach them from Business Overview.
               </Alert>
             )}
 

@@ -282,7 +282,7 @@ export function AuthPage({ mode }: { mode: "login" | "signup" }) {
           </div>
         </div>
 
-        <p className="mt-6 text-center text-xs text-slate-500">Secure sign-in - ONEXA CRM</p>
+        <p className="mt-6 text-center text-xs text-slate-500">Secure sign-in - ONEXA Insight</p>
       </div>
     </main>
   );

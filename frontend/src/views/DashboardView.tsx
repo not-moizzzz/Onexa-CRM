@@ -178,15 +178,11 @@ export default function DashboardView() {
           />
           <div className="min-w-0 flex-1">
             <p className="text-xs font-semibold uppercase tracking-[0.18em] text-emerald-800">
-              ONEXA CRM
+              ONEXA Insight
             </p>
             <h1 className="mt-1 text-2xl font-semibold tracking-tight text-brand-900 sm:text-[28px]">
-              Lead Management &amp; Email Automation
+              AI-Powered Business Automation Intelligence
             </h1>
-            <p className="mt-2 max-w-2xl text-sm text-slate-500">
-              Find US construction businesses, qualify them with AI, and send personal, reviewed
-              outreach for US Archit LLC.
-            </p>
             <div className="mt-4 flex flex-wrap gap-2">
               <Link
                 href="/leads"

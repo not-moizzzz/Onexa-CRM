@@ -48,7 +48,7 @@ function page(ok: boolean): string {
 <div style="max-width:520px;margin:0 auto;padding:64px 20px;">
   <div style="font-family:Inter,Segoe UI,Roboto,Helvetica,Arial,sans-serif;font-weight:700;
               font-size:20px;letter-spacing:.02em;color:#0d2440;margin-bottom:24px;">
-    ONEXA<span style="color:#2f9e52;">.</span>
+    ONEXA Insight
   </div>
   <div style="background:#ffffff;border:1px solid #d9e4f1;border-radius:14px;
               box-shadow:0 1px 2px rgba(13,36,64,.04),0 4px 16px -4px rgba(13,36,64,.08);

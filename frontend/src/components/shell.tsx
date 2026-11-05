@@ -22,10 +22,10 @@ const NAV: { href: string; label: string; icon: string; section?: string }[] = [
   { href: "/manual-email", label: "Manual Email", icon: "✎" },
   { href: "/history", label: "Campaign History", icon: "⟲" },
   { href: "/campaign-queue", label: "Campaign Queue", icon: "✉" },
-  { href: "/crm", label: "CRM Overview", icon: "▤", section: "CRM Analytics" },
-  { href: "/crm/campaigns", label: "Campaign Metrics", icon: "▥" },
-  { href: "/crm/calendar", label: "Active & Archive", icon: "▩" },
-  { href: "/crm/reports", label: "Reports", icon: "▧" },
+  { href: "/crm", label: "Business Overview", icon: "▤", section: "Business Analytics" },
+  { href: "/crm/campaigns", label: "Campaign Metrics", icon: "▥", section: "Business Analytics" },
+  { href: "/crm/calendar", label: "Active & Archive", icon: "▩", section: "Business Analytics" },
+  { href: "/crm/reports", label: "Reports", icon: "▧", section: "Business Analytics" },
   { href: "/settings", label: "Settings", icon: "⚙" },
 ];
 
@@ -175,7 +175,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             collapsed && "lg:hidden"
           )}
         >
-          Lead CRM
+          ONEXA Insight
         </p>
 
         <nav className="flex-1 space-y-0.5 overflow-y-auto px-3">
@@ -390,8 +390,8 @@ export function AppShell({ children }: { children: ReactNode }) {
           </div>
 
           <footer className="mt-12 flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 pt-4 text-xs text-slate-400">
-            <span>ONEXA - Innovation. Strategy. Precision</span>
-            <span>Lead Management & Email Automation</span>
+            <span>ONEXA Insight</span>
+            <span>AI-Powered Business Automation Intelligence</span>
           </footer>
         </div>
       </main>

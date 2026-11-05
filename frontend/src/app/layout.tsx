@@ -6,8 +6,20 @@ import "./globals.css";
 import Providers from "./providers";
 
 export const metadata: Metadata = {
-  title: "ONEXA CRM",
-  description: "ONEXA CRM - Lead Management & Email Automation",
+  title: "ONEXA Insight",
+  description: "AI-Powered Business Automation Intelligence",
+  applicationName: "ONEXA Insight",
+  icons: {
+    icon: "/onexa-logo.png",
+    shortcut: "/onexa-logo.png",
+    apple: "/onexa-logo.png",
+  },
+  openGraph: {
+    title: "ONEXA Insight",
+    description: "AI-Powered Business Automation Intelligence",
+    siteName: "ONEXA Insight",
+    type: "website",
+  },
 };
 
 // Runs before first paint so the intro never flashes the dashboard.
