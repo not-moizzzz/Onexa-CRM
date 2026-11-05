@@ -13,6 +13,7 @@ import { AnimatedNumber } from "./motion";
 import type { CampaignQueueItem, Job } from "@/lib/types";
 import { useAuth } from "./auth-provider";
 import { NotificationBell, NotificationsProvider, displayName } from "./notifications";
+import { applyLayout, DEFAULT_LAYOUT, LAYOUT_KEY } from "@/lib/layout";
 
 const NAV: { href: string; label: string; icon: string; section?: string }[] = [
   { href: "/", label: "Dashboard", icon: "▦" },
@@ -55,11 +56,13 @@ export function AppShell({ children }: { children: ReactNode }) {
   const { config, configError, dryRun } = useAppState();
   const { user, signOut } = useAuth();
   const [open, setOpen] = useState(false);
-  const [collapsed, setCollapsed] = useState(false);
+  const [layoutPosition, setLayoutPosition] = useState<"left" | "right" | "top" | "bottom">("left");
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [activeCampaigns, setActiveCampaigns] = useState<number | null>(null);
   const [runningCampaigns, setRunningCampaigns] = useState<CampaignQueueItem[]>([]);
   const [campaignPopupOpen, setCampaignPopupOpen] = useState(false);
   const [campaignBadgePos, setCampaignBadgePos] = useState<{ x: number; y: number } | null>(null);
+  const [layoutReady, setLayoutReady] = useState(false);
   const dragOffset = useRef<{ x: number; y: number } | null>(null);
   const dragOrigin = useRef<{ x: number; y: number } | null>(null);
   const didDrag = useRef(false);
@@ -68,12 +71,36 @@ export function AppShell({ children }: { children: ReactNode }) {
   // first client render agree (no hydration mismatch).
   useEffect(() => {
     try {
+      const raw = localStorage.getItem(`${LAYOUT_KEY}.${user?.id ?? "local"}`);
+      const next = raw ? { ...DEFAULT_LAYOUT, ...JSON.parse(raw) } : DEFAULT_LAYOUT;
       const savedCollapse = localStorage.getItem(COLLAPSE_KEY) || localStorage.getItem(["cubix", "sidebar", "collapsed"].join("."));
-      if (savedCollapse === "1") setCollapsed(true);
+      const legacyCollapsed = savedCollapse === "1";
+      const position = ["left", "right", "top", "bottom"].includes(next.position) ? next.position : "left";
+      setLayoutPosition(position);
+      setSidebarCollapsed(legacyCollapsed);
+      applyLayout({ position });
+      setLayoutReady(true);
     } catch {
       /* storage unavailable — keep the default */
+      setLayoutReady(true);
     }
-  }, []);
+  }, [user?.id]);
+
+  useEffect(() => {
+    const key = `${LAYOUT_KEY}.${user?.id ?? "local"}`;
+    const refreshPosition = () => {
+      try {
+        const raw = localStorage.getItem(key);
+        const saved = raw ? JSON.parse(raw) : DEFAULT_LAYOUT;
+        const position = ["left", "right", "top", "bottom"].includes(saved.position) ? saved.position : "left";
+        setLayoutPosition(position);
+        applyLayout({ position });
+      } catch { /* keep the current position */ }
+    };
+    window.addEventListener("onexa-layout-change", refreshPosition);
+    window.addEventListener("storage", refreshPosition);
+    return () => { window.removeEventListener("onexa-layout-change", refreshPosition); window.removeEventListener("storage", refreshPosition); };
+  }, [user?.id]);
 
   // Always close the mobile drawer when the route changes.
   useEffect(() => {
@@ -100,7 +127,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   }, [user]);
 
   const toggleCollapsed = () => {
-    setCollapsed((v) => {
+    setSidebarCollapsed((v) => {
       const next = !v;
 
       try {
@@ -112,43 +139,21 @@ export function AppShell({ children }: { children: ReactNode }) {
       return next;
     });
   };
+  const position = layoutPosition;
+  const collapsed = sidebarCollapsed;
 
   const crumb = currentNav(pathname);
   const crumbLabel = crumb?.label ?? "Dashboard";
 
   return (
     <NotificationsProvider>
-      <div className="min-h-screen">
-      {/* Mobile top bar */}
-      <div className="sticky top-0 z-40 flex items-center justify-between bg-brand-950 px-4 py-3 text-white lg:hidden">
-        <div className="flex items-center gap-2.5">
-          <OnexaLogo className="h-12 w-auto" priority />
-        </div>
-
-        <button
-          onClick={() => setOpen((v) => !v)}
-          aria-label="Toggle navigation"
-          aria-expanded={open}
-          className="rounded-lg px-2.5 py-1.5 ring-1 ring-white/25 transition duration-fast ease-standard hover:bg-white/10"
-        >
-          ☰
-        </button>
-      </div>
-
-      <TriBar className="rounded-none lg:hidden" />
-
-      {open && (
-        <div
-          className="fixed inset-0 z-20 animate-fade-in bg-brand-950/40 lg:hidden"
-          onClick={() => setOpen(false)}
-          aria-hidden="true"
-        />
-      )}
-
+      <div className="min-h-screen app-workspace" data-nav-position={layoutReady ? position : "left"}>
       <aside
         data-open={open ? "true" : "false"}
         className={cx(
-          "app-sidebar fixed inset-y-0 left-0 z-30 flex w-64 flex-col bg-gradient-to-b from-brand-950 via-brand-900 to-brand-950 text-brand-100",
+          "app-sidebar fixed inset-y-0 z-30 flex w-64 flex-col bg-gradient-to-b from-brand-950 via-brand-900 to-brand-950 text-brand-100",
+          position === "right" ? "right-0" : "left-0",
+          layoutReady && (position === "top" || position === "bottom") && "layout-horizontal-position",
           collapsed ? "lg:w-[4.75rem]" : "lg:w-64"
         )}
       >
@@ -299,10 +304,13 @@ export function AppShell({ children }: { children: ReactNode }) {
       <main
         className={cx(
           "min-w-0 transition-[padding] duration-slow ease-standard",
-          collapsed ? "lg:pl-[4.75rem]" : "lg:pl-64"
+          !layoutReady || position === "left" ? (collapsed ? "lg:pl-[4.75rem]" : "lg:pl-64") : "",
+          layoutReady && position === "right" ? (collapsed ? "lg:pr-[4.75rem]" : "lg:pr-64") : "",
+          layoutReady && position === "top" ? "layout-content-top" : "",
+          layoutReady && position === "bottom" ? "layout-content-bottom" : ""
         )}
       >
-        <div className="mx-auto w-full max-w-[1600px] min-w-0 px-3 py-4 sm:px-6 sm:py-6 lg:px-8 lg:py-8">
+          <div className="mx-auto w-full max-w-[1600px] min-w-0 px-3 py-4 sm:px-6 sm:py-6 lg:px-8 lg:py-8">
           <nav
             aria-label="Breadcrumb"
             className="mb-4 flex flex-wrap items-center gap-1.5 text-xs text-slate-500"

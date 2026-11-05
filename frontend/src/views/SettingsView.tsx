@@ -12,6 +12,8 @@ import { formatDate } from "@/lib/format";
 import type { AppSettings, DnsCheck, ProviderPreset, RecipientType, SenderAccount, SettingsResponse } from "@/lib/types";
 import { applyAppearance, APPEARANCE_KEY, COLOR_NAMES, DEFAULT_APPEARANCE, PALETTES, paletteColors, UI_STYLES } from "@/lib/appearance";
 import type { Appearance } from "@/lib/appearance";
+import { applyLayout, DEFAULT_LAYOUT, LAYOUT_KEY } from "@/lib/layout";
+import type { LayoutConfig } from "@/lib/layout";
 
 const errMsg = (e: unknown) => (e instanceof ApiError ? e.message : String(e));
 type TabKey = "general" | "accounts" | "suppression" | "appearance";
@@ -56,6 +58,16 @@ export default function SettingsView() {
 }
 
 function AppearanceSettings() {
+  const [subtab, setSubtab] = useState<"theme" | "layout">("theme");
+  return <div className="space-y-5">
+    <div className="flex gap-2 border-b border-slate-200" role="tablist" aria-label="Appearance settings">
+      {([ ["theme", "Theme"], ["layout", "Layout"] ] as const).map(([key, label]) => <button key={key} role="tab" aria-selected={subtab === key} onClick={() => setSubtab(key)} className={cx("border-b-2 px-4 py-2 text-sm font-medium", subtab === key ? "border-brand-600 text-brand-700" : "border-transparent text-slate-500")}>{label}</button>)}
+    </div>
+    {subtab === "theme" ? <ThemeSettings /> : <LayoutSettings />}
+  </div>;
+}
+
+function ThemeSettings() {
   const { user } = useAuth();
   const key = `${APPEARANCE_KEY}.${user?.id ?? user?.username ?? "local"}`;
   const [draft, setDraft] = useState<Appearance>(DEFAULT_APPEARANCE);
@@ -160,6 +172,43 @@ function AppearanceSettings() {
       <div className="flex flex-wrap items-center gap-3"><Button variant="secondary" onClick={reset}>Reset to default</Button><Button onClick={save}>Save appearance</Button>{notice && <span role="status" className="text-sm text-emerald-700">{notice}</span>}{JSON.stringify(draft) !== JSON.stringify(saved) && <span className="text-sm text-slate-500">Unsaved preview changes</span>}</div>
     </div>
   );
+}
+
+function LayoutSettings() {
+  const { user } = useAuth();
+  const key = `${LAYOUT_KEY}.${user?.id ?? user?.username ?? "local"}`;
+  const [draft, setDraft] = useState<LayoutConfig>(DEFAULT_LAYOUT);
+  const [saved, setSaved] = useState<LayoutConfig>(DEFAULT_LAYOUT);
+  const [notice, setNotice] = useState("");
+
+  useEffect(() => {
+    try {
+      const value = localStorage.getItem(key);
+      const loaded = value ? { ...DEFAULT_LAYOUT, ...JSON.parse(value) } : DEFAULT_LAYOUT;
+      const safe = { position: (["left", "right", "top", "bottom"].includes(loaded.position) ? loaded.position : "left") as LayoutConfig["position"] };
+      setDraft(safe); setSaved(safe); applyLayout(safe); window.dispatchEvent(new Event("onexa-layout-change"));
+    } catch { setDraft(DEFAULT_LAYOUT); setSaved(DEFAULT_LAYOUT); applyLayout(DEFAULT_LAYOUT); window.dispatchEvent(new Event("onexa-layout-change")); }
+  }, [key]);
+
+  const update = (value: LayoutConfig) => { setDraft(value); applyLayout(value); window.dispatchEvent(new Event("onexa-layout-change")); setNotice(""); };
+  const setPosition = (position: LayoutConfig["position"]) => update({ position });
+  const save = () => { localStorage.setItem(key, JSON.stringify(draft)); setSaved(draft); applyLayout(draft); window.dispatchEvent(new Event("onexa-layout-change")); setNotice("Navigation position saved for this account."); };
+  const reset = () => { localStorage.removeItem(key); setDraft(DEFAULT_LAYOUT); setSaved(DEFAULT_LAYOUT); applyLayout(DEFAULT_LAYOUT); window.dispatchEvent(new Event("onexa-layout-change")); setNotice("Left navigation restored."); };
+
+  return <div className="space-y-6">
+      <Card title="Live navigation preview" description="Preview the existing menu in the selected position. Themes and palettes remain unchanged.">
+        <div className={`layout-live-preview position-${draft.position}`}>
+          <div className="layout-preview-nav">{["▦ Dashboard", "⌕ Google leads", "↗ Directory leads", "🌐 Website Outreach", "✎ Manual Email", "⟲ Campaign History", "✉ Campaign Queue", "▤ Business Overview", "▥ Campaign Metrics", "▩ Active & Archive", "▧ Reports", "⚙ Settings"].map((item, i) => <span key={item} className={i === 0 ? "active" : ""}>{item}</span>)}</div>
+          <div className="layout-preview-work"><header /><div className="layout-preview-cards"><i /><i /><i /></div><div className="layout-preview-lines" /></div>
+        </div>
+      </Card>
+
+      <Card title="Navigation position" description="Reposition the existing CRM navigation. Page content automatically adjusts around it.">
+        <div className="grid gap-2 sm:grid-cols-2">{([["left","Left Navigation"],["right","Right Navigation"],["top","Top Navigation"],["bottom","Bottom Navigation"]] as const).map(([value,label]) => <button key={value} type="button" aria-pressed={draft.position === value} onClick={() => setPosition(value)} className={cx("layout-choice", draft.position === value && "is-selected")}>{label}</button>)}</div>
+      </Card>
+
+    <div className="flex flex-wrap items-center gap-3"><Button variant="secondary" onClick={reset}>Reset to default</Button><Button onClick={save}>Save layout</Button>{notice && <span role="status" className="text-sm text-emerald-700">{notice}</span>}{JSON.stringify(draft) !== JSON.stringify(saved) && <span className="text-sm text-slate-500">Live preview - unsaved</span>}</div>
+  </div>;
 }
 
 // ================================================================

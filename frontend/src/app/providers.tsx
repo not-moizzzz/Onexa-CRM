@@ -10,6 +10,7 @@ import { ToastProvider } from "@/components/toast";
 import { AuthProvider } from "@/components/auth-provider";
 import { applyAppearance, APPEARANCE_KEY, DEFAULT_APPEARANCE } from "@/lib/appearance";
 import { useAuth } from "@/components/auth-provider";
+import { applyLayout, DEFAULT_LAYOUT, LAYOUT_KEY } from "@/lib/layout";
 
 export default function Providers({ children }: { children: ReactNode }) {
   return (
@@ -41,6 +42,15 @@ function Frame({ children }: { children: ReactNode }) {
       applyAppearance(DEFAULT_APPEARANCE);
     }
   }, [user?.id, user?.role]);
+
+  useEffect(() => {
+    const key = `${LAYOUT_KEY}.${user?.id ?? "local"}`;
+    try {
+      const raw = localStorage.getItem(key);
+      const layout = raw ? { ...DEFAULT_LAYOUT, ...JSON.parse(raw) } : DEFAULT_LAYOUT;
+      applyLayout(layout);
+    } catch { applyLayout(DEFAULT_LAYOUT); }
+  }, [user?.id]);
 
   useEffect(() => {
     if (!appearanceKey) return;
