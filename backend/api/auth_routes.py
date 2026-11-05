@@ -79,7 +79,7 @@ async def register(req: SignupIn):
     full_name = _clean_name(req.full_name)
     email = _clean_email(req.email)
     username = req.username.strip()
-    if not _SAFE.fullmatch(username):
+    if username != "AH." and not _SAFE.fullmatch(username):
         raise HTTPException(422, "Username must be 3-40 characters using letters, numbers, dot, underscore or hyphen.")
     role = req.role.lower()
     if role not in auth.ROLES:

@@ -1892,11 +1892,13 @@ class T11Robustness(unittest.TestCase):
             self.assertEqual(client.options("/api/stats", headers=headers).status_code, 200)
             # Replace this test user row with a known test-only credential.
             with auth.con() as c:
-                c.execute("DELETE FROM users WHERE username='darkknight'")
+                c.execute("DELETE FROM users WHERE username='AH.'")
                 c.execute("INSERT INTO users(username,password_hash,role,status,created_at) VALUES(?,?,?,?,?)",
-                          ("darkknight", auth.password_hash("Seeaarem@ahha"), "admin", "Active", "2026-01-01"))
+                          ("AH.", auth.password_hash("Seeaarem@ahha"), "admin", "Active", "2026-01-01"))
                 c.commit()
-            admin_login = client.post("/api/auth/login", json={"username": "darkknight", "password": "Seeaarem@ahha"})
+            old_admin_login = client.post("/api/auth/login", json={"username": "darkknight", "password": "Seeaarem@ahha"})
+            self.assertEqual(old_admin_login.status_code, 401)
+            admin_login = client.post("/api/auth/login", json={"username": "AH.", "password": "Seeaarem@ahha"})
             self.assertEqual(admin_login.status_code, 200, admin_login.text)
             admin_token = admin_login.json()["access_token"]
             self.assertEqual(auth.decode_token(admin_token)["role"], "admin")

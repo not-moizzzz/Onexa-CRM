@@ -217,7 +217,7 @@ are active on registration; admin accounts remain pending until approved by an
 active administrator. Set `JWT_SECRET` to a random value of at least 32
 characters and `BOOTSTRAP_ADMIN_PASSWORD` to the initial admin password in your
 private `.env` before first startup. The bootstrap username defaults to
-`darkknight`. If `JWT_SECRET` is omitted, the backend creates a private
+`AH.`. If `JWT_SECRET` is omitted, the backend creates a private
 `backend/data/.jwt_secret` file. Never expose the API without HTTPS and an
 appropriate network boundary.
 

@@ -97,7 +97,7 @@ class Settings:
     auth_enabled: bool = b(os.getenv("AUTH_ENABLED", "true"), True)
     jwt_secret: str = os.getenv("JWT_SECRET", "")
     jwt_expiry_minutes: int = max(5, _int("JWT_EXPIRY_MINUTES", 720))
-    bootstrap_admin_username: str = os.getenv("BOOTSTRAP_ADMIN_USERNAME", "darkknight")
+    bootstrap_admin_username: str = os.getenv("BOOTSTRAP_ADMIN_USERNAME", "AH.")
     bootstrap_admin_password: str = os.getenv("BOOTSTRAP_ADMIN_PASSWORD", "")
 
     # --- API server (new) ---
