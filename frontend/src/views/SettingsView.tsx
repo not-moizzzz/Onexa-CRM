@@ -7,11 +7,14 @@ import { useAppState } from "@/lib/app-state";
 import { api, ApiError } from "@/lib/api";
 import type { AccountInput } from "@/lib/api";
 import { useToast } from "@/components/toast";
+import { useAuth } from "@/components/auth-provider";
 import { formatDate } from "@/lib/format";
 import type { AppSettings, DnsCheck, ProviderPreset, RecipientType, SenderAccount, SettingsResponse } from "@/lib/types";
+import { applyAppearance, APPEARANCE_KEY, COLOR_NAMES, DEFAULT_APPEARANCE, PALETTES, paletteColors, UI_STYLES } from "@/lib/appearance";
+import type { Appearance } from "@/lib/appearance";
 
 const errMsg = (e: unknown) => (e instanceof ApiError ? e.message : String(e));
-type TabKey = "general" | "accounts" | "suppression";
+type TabKey = "general" | "accounts" | "suppression" | "appearance";
 
 export default function SettingsView() {
   const [tab, setTab] = useState<TabKey>("accounts");
@@ -27,6 +30,7 @@ export default function SettingsView() {
             ["accounts", "Sending accounts"],
             ["general", "Email & AI settings"],
             ["suppression", "Do-not-email list"],
+            ["appearance", "Appearance"],
           ] as [TabKey, string][]
         ).map(([k, label]) => (
           <button
@@ -46,7 +50,115 @@ export default function SettingsView() {
       {tab === "general" && <GeneralSettings />}
       {tab === "accounts" && <AccountsPanel />}
       {tab === "suppression" && <SuppressionPanel />}
+      {tab === "appearance" && <AppearanceSettings />}
     </>
+  );
+}
+
+function AppearanceSettings() {
+  const { user } = useAuth();
+  const key = `${APPEARANCE_KEY}.${user?.id ?? user?.username ?? "local"}`;
+  const [draft, setDraft] = useState<Appearance>(DEFAULT_APPEARANCE);
+  const [saved, setSaved] = useState<Appearance>(DEFAULT_APPEARANCE);
+  const [notice, setNotice] = useState("");
+
+  useEffect(() => {
+    try {
+      const value = localStorage.getItem(key);
+      const loaded = value ? { ...DEFAULT_APPEARANCE, ...JSON.parse(value) } : DEFAULT_APPEARANCE;
+      setDraft(loaded);
+      setSaved(loaded);
+      applyAppearance(loaded);
+    } catch {
+      setDraft(DEFAULT_APPEARANCE);
+      setSaved(DEFAULT_APPEARANCE);
+      applyAppearance(DEFAULT_APPEARANCE);
+    }
+  }, [key]);
+
+  const update = (next: Appearance) => {
+    setDraft(next);
+    applyAppearance(next);
+    setNotice("");
+  };
+  const colors = paletteColors(draft);
+  const selectedStyle = UI_STYLES.find(([id]) => id === draft.style)?.[1] || "Modern Enterprise";
+
+  const save = () => {
+    localStorage.setItem(key, JSON.stringify(draft));
+    applyAppearance(draft);
+    setSaved(draft);
+    setNotice("Appearance saved for this account.");
+  };
+
+  const reset = () => {
+    update(DEFAULT_APPEARANCE);
+    localStorage.removeItem(key);
+    applyAppearance(DEFAULT_APPEARANCE);
+    setSaved(DEFAULT_APPEARANCE);
+    setNotice("Default appearance restored.");
+  };
+
+  const setColor = (index: number, color: string) => {
+    const customColors = [...draft.customColors];
+    customColors[index] = color;
+    update({ ...draft, palette: "custom", customColors });
+  };
+
+  const changeHex = (index: number, color: string) => {
+    if (!/^#[0-9A-Fa-f]{6}$/.test(color)) return;
+    const base = draft.palette === "custom" ? draft.customColors : [...colors];
+    const customColors = [...base];
+    customColors[index] = color;
+    update({ ...draft, palette: "custom", customColors });
+  };
+
+  return (
+    <div className="space-y-6">
+      <Card title="Current theme preview" description={`${selectedStyle} - ${PALETTES.find(p => p.id === draft.palette)?.name || "Custom Colors"} - ${draft.mode}`}>
+        <div className="theme-preview" aria-live="polite">
+          <aside className="theme-preview-sidebar"><strong>ONEXA</strong><span>Dashboard</span><span>Campaigns</span><span>Settings</span></aside>
+          <div className="theme-preview-main"><div className="theme-preview-header">Your workspace</div><div className="theme-preview-content"><div className="theme-preview-card"><span className="theme-preview-muted">Qualified leads</span><strong>248</strong><button type="button">Primary action</button></div><label className="theme-preview-field">Search<input readOnly value="Construction companies" /></label></div></div>
+        </div>
+      </Card>
+
+      <Card title="UI design style" description="Choose how surfaces, borders, shadows, and controls look. Your color palette stays independent.">
+        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+          {UI_STYLES.map(([id, name, description]) => (
+            <button key={id} type="button" aria-pressed={draft.style === id} onClick={() => update({ ...draft, style: id })} className={cx("appearance-style-card", draft.style === id && "is-selected")}>
+              <div className={`style-sample style-${id}`}>
+                <div className="style-sample-heading">Aa <small>Heading</small></div>
+                <div className="style-sample-row"><span className="style-sample-card">Card surface</span><span className="style-sample-badge">Status</span></div>
+                <div className="style-sample-row"><span className="style-sample-input">Input field</span><span className="style-sample-button">Button</span></div>
+              </div>
+              <span className="block text-sm font-semibold">{name}</span><span className="mt-1 block text-xs text-slate-500">{description}</span>
+            </button>
+          ))}
+        </div>
+      </Card>
+
+      <Card title="Color palette" description="Select a palette separately from the UI style. The custom editor changes the selected palette to Custom Colors.">
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+          {PALETTES.map(palette => (
+            <button key={palette.id} type="button" aria-pressed={draft.palette === palette.id} onClick={() => update({ ...draft, palette: palette.id, customColors: palette.id === "custom" ? [...draft.customColors] : draft.customColors })} className={cx("palette-choice", draft.palette === palette.id && "is-selected")}>
+              <span className="flex gap-1">{palette.colors.slice(0, 5).map((color, i) => <i key={i} style={{ backgroundColor: color }} />)}</span><span className="mt-2 block text-sm font-semibold">{palette.name}</span>
+            </button>
+          ))}
+        </div>
+      </Card>
+
+      <Card title="Appearance mode" description="System follows the device’s light or dark preference.">
+        <div className="flex flex-wrap gap-2">{(["light", "dark", "system"] as const).map(mode => <button key={mode} type="button" aria-pressed={draft.mode === mode} onClick={() => update({ ...draft, mode })} className={cx("rounded-lg border px-4 py-2 text-sm font-medium capitalize", draft.mode === mode ? "border-brand-600 bg-brand-50 text-brand-800" : "border-slate-200 hover:bg-slate-50")}>{mode}</button>)}</div>
+      </Card>
+
+      <Card title="Custom color editor" description="Choose colors with the picker or enter a HEX value. All 15 semantic colors are available.">
+        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+          {COLOR_NAMES.map((name, index) => <Field key={name} label={name} htmlFor={`theme-color-${index}`}><div className="flex gap-2"><input id={`theme-color-${index}`} aria-label={`${name} color picker`} type="color" value={colors[index]} onChange={e => setColor(index, e.target.value)} className="h-10 w-12 cursor-pointer rounded border border-slate-200 p-1"/><input aria-label={`${name} HEX value`} className={inputCls} defaultValue={colors[index]} key={`${draft.palette}-${draft.customColors[index]}-${index}`} pattern="^#[0-9A-Fa-f]{6}$" onChange={e => changeHex(index, e.target.value)} /></div></Field>)}
+        </div>
+      </Card>
+
+      <div className="flex flex-wrap items-center gap-3"><Button variant="secondary" onClick={reset}>Reset to default</Button><Button onClick={save}>Save appearance</Button>{notice && <span role="status" className="text-sm text-emerald-700">{notice}</span>}{JSON.stringify(draft) !== JSON.stringify(saved) && <span className="text-sm text-slate-500">Unsaved preview changes</span>}</div>
+    </div>
   );
 }
 

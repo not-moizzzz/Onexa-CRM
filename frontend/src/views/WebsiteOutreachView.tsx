@@ -33,7 +33,7 @@ export default function WebsiteOutreachView() {
   const [bulkUrls, setBulkUrls] = useState("");
   const [bulkRows, setBulkRows] = useState<WebsiteBatchRow[]>([]);
   const [bulkBusy, setBulkBusy] = useState(false);
-  const [batchId, setBatchId] = useState<string>(() => {
+  const [batchId, setBatchId] = useState<string | undefined>(() => {
     try {
       const saved = window.localStorage.getItem("onexa.websiteOutreachBatch");
       if (saved) window.localStorage.setItem("onexa.websiteOutreachBatch", saved);
