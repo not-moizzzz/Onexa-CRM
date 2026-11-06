@@ -206,6 +206,7 @@ export interface SearchRequest {
   zip_code: string;
   limit: number;
   quantity_enabled?: boolean;
+  search_sources?: string[];
 }
 
 export interface SearchResult {
@@ -216,6 +217,14 @@ export interface SearchResult {
   stats: Stats;
   batch?: string;
   batch_size?: number;
+  provider_summary?: {
+    returned: Record<string, number>;
+    duplicates: number;
+    unique: number;
+    regions_searched: number;
+    provider_errors: Record<string, string>;
+    partial: boolean;
+  };
 }
 
 export interface QualifyResult {

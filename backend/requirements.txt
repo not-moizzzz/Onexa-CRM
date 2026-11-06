@@ -18,3 +18,4 @@ cryptography>=42
 
 # Permitted browser-based directory adapters
 playwright>=1.48,<2
+duckdb>=1.1,<2

@@ -25,6 +25,7 @@ export default function SearchView() {
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<SearchResult | null>(null);
   const [detail, setDetail] = useState<Lead | null>(null);
+  const [searchSources, setSearchSources] = useState<string[]>(["foursquare", "osm", "overture"]);
 
   useEffect(() => {
     api
@@ -87,7 +88,7 @@ export default function SearchView() {
 
     setBusy(true);
     try {
-      const r = await api.searchBusinesses({ ...criteria, limit: criteria.quantity_enabled ? Number(criteria.limit) || 50 : 50 });
+      const r = await api.searchBusinesses({ ...criteria, limit: criteria.quantity_enabled ? Number(criteria.limit) || 50 : undefined, quantity_enabled: !!criteria.quantity_enabled, search_sources: searchSources });
       setResult(r);
       await refreshStats();
       bumpData();
@@ -103,7 +104,7 @@ export default function SearchView() {
     <>
       <PageHeader
         title="Find Businesses"
-        description="Searches the Foursquare Places API, normalises and de-duplicates the results, and saves them to the database."
+              description="Searches configured business sources, merges matching places, and saves results."
       />
       <StatsRow />
 
@@ -202,6 +203,16 @@ export default function SearchView() {
               <input id="district" className={inputCls} value={criteria.district || ""} onChange={(e) => setCriteria({ district: e.target.value })} />
             </Field>}
 
+            <fieldset className="space-y-2">
+              <legend className="text-sm font-medium text-slate-700">Business sources</legend>
+              {[["foursquare", "Foursquare"], ["osm", "OpenStreetMap"], ["overture", "Overture Maps"]].map(([id, label]) => (
+                <label key={id} className="flex items-center gap-2 text-sm text-slate-700">
+                  <input type="checkbox" checked={searchSources.includes(id)} onChange={(e) => setSearchSources((current) => e.target.checked ? [...current, id] : current.filter((item) => item !== id))} />
+                  {label}
+                </label>
+              ))}
+            </fieldset>
+
             <Field label={criteria.country === "Canada" || criteria.country === "Pakistan" ? "Postal Code" : "ZIP Code"} htmlFor="zip">
               <input id="zip" className={inputCls} placeholder={criteria.country === "Canada" ? "e.g. M5V 2T6" : criteria.country === "Pakistan" ? "e.g. 54000" : ""} value={criteria.zip_code} onChange={(e) => setCriteria({ zip_code: e.target.value })} />
             </Field>
@@ -228,7 +239,14 @@ export default function SearchView() {
               {error.replace(/^Business search failed: /, "")}
             </Alert>
           )}
-          {result && (
+            {result && (
+            <>
+            {result.provider_summary?.partial && <Alert tone="warning" title="Some sources were unavailable">
+              {Object.entries(result.provider_summary.provider_errors).map(([source, message]) => `${source}: ${message}`).join("; ")}
+            </Alert>}
+            <Alert tone="info">
+              Sources: {Object.entries(result.provider_summary?.returned || {}).map(([source, count]) => `${source} ${count}`).join(" · ") || "none"}. {result.provider_summary?.duplicates ?? 0} duplicates merged.
+            </Alert>
             <Alert tone={result.unique_count > 0 ? "success" : "info"}>
               {result.unique_count > 0
                 ? `Found ${result.unique_count} unique businesses.`
@@ -244,7 +262,8 @@ export default function SearchView() {
                 </>
               )}
             </Alert>
-          )}
+            </>
+            )}
           <Card title="Search results" description="Businesses returned by this search (saved to the database).">
             <DataTable
               testId="search-results"

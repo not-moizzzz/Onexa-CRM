@@ -65,6 +65,11 @@ class Settings:
 
     # --- Business search (original; read by app.py via os.getenv/getattr) ---
     foursquare_api_key: str = os.getenv("FOURSQUARE_API_KEY", "")
+    search_area_bboxes: dict = field(default_factory=lambda: {
+        key.strip().lower(): value.strip()
+        for key, value in (pair.split("=", 1) for pair in os.getenv("SEARCH_AREA_BBOXES", "").split(";") if "=" in pair)
+    })
+    overture_places_path: str = os.getenv("OVERTURE_PLACES_PATH", "")
 
     # --- Present in the original .env but NOT used by any original code ---
     email_finder_api_key: str = os.getenv("EMAIL_FINDER_API_KEY", "")

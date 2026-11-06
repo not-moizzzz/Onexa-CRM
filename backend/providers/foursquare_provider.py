@@ -23,6 +23,9 @@ def search_foursquare(
     zip_code,
     limit,
     offset=0,
+    near_override=None,
+    ll=None,
+    radius=None,
 ):
     """
     Search businesses using the Foursquare Places API.
@@ -86,9 +89,7 @@ def search_foursquare(
             country.strip()
         )
 
-    near = ", ".join(
-        location_parts
-    )
+    near = near_override.strip() if near_override else ", ".join(location_parts)
 
     if not near:
 
@@ -144,6 +145,10 @@ def search_foursquare(
 
     if offset:
         params["offset"] = offset
+    if ll:
+        params["ll"] = ll
+    if radius is not None:
+        params["radius"] = max(0, min(int(radius), 100000))
 
     # --------------------------------------------------------
     # REQUEST

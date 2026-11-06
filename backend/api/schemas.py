@@ -16,6 +16,7 @@ class SearchRequest(BaseModel):
     zip_code: str = ""
     limit: Optional[int] = Field(None, ge=1, le=5000, description="Optional maximum results")
     quantity_enabled: bool = False
+    search_sources: Optional[List[str]] = None
 
     @field_validator("keyword")
     @classmethod
