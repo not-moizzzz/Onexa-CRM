@@ -287,9 +287,26 @@ export function AppShell({ children }: { children: ReactNode }) {
 
           {config && (
             <>
-              <Integration name="Foursquare" ok={config.configured.foursquare} />
-              <Integration name="ONEXA Personalized Intelligence" ok={config.configured.gemini} />
-              <Integration name="SMTP" ok={config.configured.smtp} />
+              {config.integrations && config.integrations.length ? (
+                // Ordered by the backend: ONEXA Personalized Intelligence,
+                // Foursquare, SMTP, OpenStreetMap, Overture Maps, then any others.
+                config.integrations.map((item) => (
+                  <Integration
+                    key={item.key}
+                    name={item.name}
+                    ok={item.ok}
+                    label={item.label}
+                    detail={item.detail}
+                    checkKey={item.key === "osm" || item.key === "overture" ? item.key : undefined}
+                  />
+                ))
+              ) : (
+                <>
+                  <Integration name="ONEXA Personalized Intelligence" ok={config.configured.gemini} />
+                  <Integration name="Foursquare" ok={config.configured.foursquare} />
+                  <Integration name="SMTP" ok={config.configured.smtp} />
+                </>
+              )}
             </>
           )}
 
@@ -445,17 +462,57 @@ export function AppShell({ children }: { children: ReactNode }) {
   );
 }
 
-function Integration({ name, ok }: { name: string; ok: boolean }) {
+function Integration({
+  name,
+  ok,
+  label,
+  detail,
+  checkKey,
+}: {
+  name: string;
+  ok: boolean;
+  label?: string;
+  detail?: string;
+  checkKey?: "osm" | "overture";
+}) {
+  const [checked, setChecked] = useState<{ ok: boolean; text: string } | null>(null);
+  const [checking, setChecking] = useState(false);
+  const runCheck = async () => {
+    if (!checkKey) return;
+    setChecking(true);
+    try {
+      const r = await api.checkIntegration(checkKey);
+      setChecked({ ok: Boolean(r.live), text: r.check_detail || r.detail });
+    } catch (e) {
+      setChecked({ ok: false, text: e instanceof Error ? e.message : String(e) });
+    } finally {
+      setChecking(false);
+    }
+  };
+  const shownOk = checked ? checked.ok : ok;
+  const shownLabel = checked ? (checked.ok ? "reachable" : "connection error") : label || (ok ? "configured" : "not set");
   return (
-    <div className="flex items-center justify-between">
-      <span className="text-brand-200">{name}</span>
-      <span className={cx("flex items-center gap-1.5", ok ? "text-[#7fd99a]" : "text-brand-400")}>
-        <span
-          className={cx("h-1.5 w-1.5 rounded-full", ok ? "bg-brand-600" : "bg-brand-400")}
-          aria-hidden="true"
-        />
-        {ok ? "configured" : "not set"}
-      </span>
+    <div className="space-y-0.5">
+      <div className="flex items-center justify-between gap-2" title={checked?.text || detail}>
+        <span className="text-brand-200">{name}</span>
+        <span className={cx("flex items-center gap-1.5 whitespace-nowrap", shownOk ? "text-[#7fd99a]" : "text-brand-400")}>
+          <span
+            className={cx("h-1.5 w-1.5 rounded-full", shownOk ? "bg-brand-600" : "bg-brand-400")}
+            aria-hidden="true"
+          />
+          {shownLabel}
+        </span>
+      </div>
+      {checkKey && (
+        <button
+          type="button"
+          onClick={runCheck}
+          disabled={checking}
+          className="text-[10px] text-brand-300/70 underline-offset-2 hover:underline disabled:opacity-60"
+        >
+          {checking ? "checking…" : "test connection"}
+        </button>
+      )}
     </div>
   );
 }

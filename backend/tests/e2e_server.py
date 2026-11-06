@@ -38,6 +38,9 @@ os.environ.update(
         "SMTP_PASSWORD": "pw",
         "SMTP_USE_TLS": "false",
         "SENDER_NAME": os.environ.get("SENDER_NAME", "Mason Caldwell"),
+        # Discovery: Foursquare fake only, and no network boundary lookups.
+        "DISCOVERY_DEFAULT_SOURCES": "foursquare",
+        "GEOCODER_ENABLED": "false",
         "DRY_RUN": "true",
         "CORS_ORIGINS": "http://127.0.0.1:3000,http://localhost:3000,https://onexacrm.fineestimating.com",
     }

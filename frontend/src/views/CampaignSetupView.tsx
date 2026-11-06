@@ -21,7 +21,7 @@ import type { Draft, DraftStatus, GenerateResult, Lead, Proposal, RecipientType,
 
 const MAX_GENERATE = 100;
 
-const STEPS = ["Find & Qualify", "Set Up Campaign", "Write Emails"];
+const STEPS = ["Find Businesses", "Set Up Campaign", "Write Emails"];
 
 const TABS: { key: DraftStatus; label: string; hint: string }[] = [
   { key: "APPROVED", label: "Ready to send", hint: "Passed every check. Tick the ones to send, or open one to read or edit it." },

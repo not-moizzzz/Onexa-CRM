@@ -18,8 +18,8 @@ import { displayName, useNotifications } from "@/components/notifications";
 const WORKFLOW = [
   {
     href: "/leads",
-    title: "Find & Qualify Leads",
-    text: "Search businesses, qualify them with AI, write the emails and send the campaign — all in one place.",
+    title: "Find Businesses",
+    text: "Search Foursquare, OpenStreetMap and Overture Maps at once, then set up a campaign for the businesses you choose.",
     color: "bg-brand-700",
     icon: "⌕",
   },

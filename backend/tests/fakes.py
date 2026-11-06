@@ -179,9 +179,11 @@ def foursquare_places(sites):
             "location": {"locality": "Pooler", "region": "Georgia", "country": "US"},
             "website": sites["noemail"],
         },
-        # Duplicate website -> removed by leads.cleaner.deduplicate
+        # The same Foursquare place returned twice (as happens when
+        # neighbouring search regions overlap) -> merged by provider id.
+        # (Sharing a website alone never merges two places.)
         {
-            "fsq_place_id": "4",
+            "fsq_place_id": "1",
             "name": "Acme Deck Design (dup)",
             "categories": [{"name": "Deck Builder"}],
             "location": {"locality": "Savannah", "region": "Georgia"},

@@ -11,7 +11,9 @@ onexa-crm/
 │   ├── api/                main.py (routes), schemas.py, jobs.py (background jobs)
 │   ├── pipeline.py         FIND / QUALIFY / SEND logic, moved from app.py
 │   ├── services_catalog.py official services + autocomplete + counties
-│   ├── providers/          foursquare_provider.py (moved verbatim from app.py)
+│   ├── providers/          Foursquare, OpenStreetMap (Overpass) and Overture adapters
+│   ├── discovery/          multi-source search engine: areas, sub-areas, merging, status
+│   ├── scripts/            overture_extract.py (regional Overture dataset setup)
 │   ├── ai/ database/ enrichment/ exports/ leads/ mailer/ models/ scraper/ utils/
 │   ├── proposals/ proposal_engine.py counties.json config/
 │   ├── data/leads.db       your existing database (kept as-is)
@@ -91,13 +93,17 @@ and redeploying the frontend.
 
 ## Workflow
 
-1. **Find Businesses.** Enter a keyword (with related-service suggestions), a
-   state, a county, and optionally a city, ZIP and limit.
-2. **Qualify Leads.** Scrapes each website for emails, matches one of the 25
-   proposals (`proposals/proposal_keywords.json` + Gemini), scores the lead,
-   and asks Gemini whether the company is a likely **customer, partner,
-   competitor or uncertain**. It also sets a **recipient type** (see below).
-   A lead qualifies at a score of **40** or more.
+1. **Find Businesses.** Enter a keyword, a country and a location (state /
+   province / county / city / ZIP). One click searches **Foursquare,
+   OpenStreetMap and Overture Maps** together, splits large areas into
+   smaller ones, merges duplicates and lists **every** matching business:
+   with or without website/email/phone, and including ones found or
+   contacted before (shown with informational badges). Nothing is
+   qualified or filtered out. An optional maximum is off by default.
+   Setup and details: `docs/BUSINESS_DISCOVERY.md`.
+2. **Set Up Campaign (optional).** Collects and verifies emails for the
+   businesses you just found, scores them and opens campaign setup. This
+   only affects who can be emailed, never what the search shows.
 3. **Campaigns.** Nothing is sent without your confirmation:
    1. Tick eligible leads, give the campaign a name, choose the **proposal
       once** for the whole campaign (or the best match per lead) and click

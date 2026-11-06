@@ -69,7 +69,54 @@ class Settings:
         key.strip().lower(): value.strip()
         for key, value in (pair.split("=", 1) for pair in os.getenv("SEARCH_AREA_BBOXES", "").split(";") if "=" in pair)
     })
-    overture_places_path: str = os.getenv("OVERTURE_PLACES_PATH", "")
+    # Relative paths resolve against backend/ (like DATABASE_PATH).
+    overture_places_path: str = (
+        str(_path("OVERTURE_PLACES_PATH", Path(""))) if os.getenv("OVERTURE_PLACES_PATH", "").strip() else ""
+    )
+
+    # --- Multi-source business discovery (all optional, safe defaults) ---
+    # Sources used when a request does not list any.
+    discovery_default_sources: list = field(default_factory=lambda: [
+        x.strip().lower() for x in (os.getenv("DISCOVERY_DEFAULT_SOURCES", "").strip() or "foursquare,osm,overture").split(",") if x.strip()
+    ])
+    # Area boundary lookup (one request per area, cached 30 days). Set empty to disable.
+    # Empty = public OpenStreetMap Nominatim (used only to look up the boundary
+    # of the selected area, one cached request per area - never to find businesses).
+    geocoder_url: str = os.getenv("GEOCODER_URL", "").strip() or "https://nominatim.openstreetmap.org/search"
+    geocoder_enabled: bool = b(os.getenv("GEOCODER_ENABLED", "") or "true", True)
+    zip_fallback_radius_km: float = float(os.getenv("ZIP_FALLBACK_RADIUS_KM", "") or 4)
+    # Foursquare: adaptive bbox subdivision budget.
+    foursquare_max_requests: int = max(1, _int("FOURSQUARE_MAX_REQUESTS", 60))
+    foursquare_concurrency: int = min(8, max(1, _int("FOURSQUARE_CONCURRENCY", 4)))
+    foursquare_pages_per_cell: int = max(1, _int("FOURSQUARE_PAGES_PER_CELL", 3))
+    foursquare_min_cell_km: float = float(os.getenv("FOURSQUARE_MIN_CELL_KM", "0.75") or 0.75)
+    foursquare_timeout_seconds: int = max(10, _int("FOURSQUARE_TIMEOUT_SECONDS", 180))
+    # OpenStreetMap / Overpass.
+    # Empty = the public Overpass instances below (no API key exists or is needed).
+    overpass_urls_custom: bool = bool(os.getenv("OVERPASS_URLS", "").strip())
+    overpass_urls: list = field(default_factory=lambda: [
+        x.strip() for x in (os.getenv("OVERPASS_URLS", "").strip()
+                            or "https://overpass-api.de/api/interpreter,https://overpass.kumi.systems/api/interpreter"
+                            ).split(",") if x.strip()
+    ])
+    osm_enabled: bool = b(os.getenv("OSM_ENABLED", "") or "true", True)
+    osm_max_cell_deg: float = float(os.getenv("OSM_MAX_CELL_DEG", "0.5") or 0.5)
+    osm_max_requests: int = max(1, _int("OSM_MAX_REQUESTS", 24))
+    osm_min_interval_seconds: float = float(os.getenv("OSM_MIN_INTERVAL_SECONDS", "1.0") or 1.0)
+    osm_request_timeout_seconds: int = max(10, _int("OSM_REQUEST_TIMEOUT_SECONDS", 60))
+    osm_max_retries: int = max(0, _int("OSM_MAX_RETRIES", 2))
+    osm_cache_ttl_seconds: int = max(0, _int("OSM_CACHE_TTL_SECONDS", 24 * 3600))
+    osm_timeout_seconds: int = max(10, _int("OSM_TIMEOUT_SECONDS", 180))
+    # Overture Maps (public dataset; no API key).
+    # Overture data location: OVERTURE_PLACES_PATH (local regional extract,
+    # recommended, built with scripts/overture_extract.py) and/or
+    # OVERTURE_REMOTE_ENABLED=true (query the public S3 release directly).
+    overture_remote_enabled: bool = b(os.getenv("OVERTURE_REMOTE_ENABLED", "") or "false", False)
+    overture_release: str = os.getenv("OVERTURE_RELEASE", "")
+    overture_cache_ttl_seconds: int = max(0, _int("OVERTURE_CACHE_TTL_SECONDS", 7 * 24 * 3600))
+    overture_max_rows: int = max(0, _int("OVERTURE_MAX_ROWS", 20000))
+    overture_threads: int = max(1, _int("OVERTURE_THREADS", 4))
+    overture_timeout_seconds: int = max(10, _int("OVERTURE_TIMEOUT_SECONDS", 240))
 
     # --- Present in the original .env but NOT used by any original code ---
     email_finder_api_key: str = os.getenv("EMAIL_FINDER_API_KEY", "")

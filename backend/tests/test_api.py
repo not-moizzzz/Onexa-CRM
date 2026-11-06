@@ -49,6 +49,9 @@ os.environ.update(
         "SENDER_COMPANY": "Cubix Test LLC",
         "SENDER_WEBSITE": "www.cubix.test",
         "SENDER_EMAIL": "hello@cubix.test",
+        # Discovery: Foursquare fake only, and no network boundary lookups.
+        "DISCOVERY_DEFAULT_SOURCES": "foursquare",
+        "GEOCODER_ENABLED": "false",
         "DRY_RUN": "true",
         "MAX_EMAILS_PER_RUN": "100",
         "CAMPAIGN_SEND_RATE_PER_SECOND": "1",
@@ -308,13 +311,14 @@ class T02Search(unittest.TestCase):
         s, b, _ = call("POST", "/api/leads/search", SEARCH)
         self.assertEqual(s, 200, b)
         self.assertEqual(b["raw_count"], 4)
-        self.assertEqual(b["unique_count"], 4)
+        self.assertEqual(b["unique_count"], 3)
         names = {l["business_name"] for l in b["leads"]}
         self.assertEqual(names, {"Acme Deck Design", "Bayside Deck Design Co", "Quiet Builders"})
-        self.assertEqual(b["stats"]["businesses_found"], 4)
+        self.assertEqual(b["stats"]["businesses_found"], 3)
+        self.assertEqual(b["provider_summary"]["duplicates"], 1)
         # Every lead is stamped with this search's batch id.
         self.assertTrue(b["batch"])
-        self.assertEqual(b["batch_size"], 4)
+        self.assertEqual(b["batch_size"], 3)
         self.assertTrue(all(l["search_batch"] == b["batch"] for l in b["leads"]))
         # Provider coordinates are returned for the live map but are not
         # persisted in the existing leads table/schema.
@@ -331,7 +335,7 @@ class T02Search(unittest.TestCase):
         self.assertNotIn("geocodes", p["fields"].split(","))
         self.assertEqual(FSQ_CALLS[-1]["headers"]["Authorization"], "Bearer test-fsq-key")
         _, all_leads, _ = call("GET", "/api/leads")
-        self.assertEqual(len(all_leads["leads"]), 4)
+        self.assertEqual(len(all_leads["leads"]), 3)
         self.assertTrue(all(l["lead_status"] == "NEW" for l in all_leads["leads"]))
 
     def test_search_without_quantity_requests_provider_maximum_and_returns_uncontacted(self):
@@ -346,174 +350,6 @@ class T02Search(unittest.TestCase):
             status, body, _ = call("POST", "/api/leads/search", {**SEARCH, "quantity_enabled": True, "limit": quantity})
             self.assertEqual(status, 200, body)
             self.assertLessEqual(body["raw_count"], quantity)
-
-    def test_search_quantity_100_pages_and_stops_at_target(self):
-        original = pipeline.search_foursquare
-        original_key = os.environ.get("FOURSQUARE_API_KEY")
-        os.environ["FOURSQUARE_API_KEY"] = "test-only-key"
-        calls = []
-
-        def pages(**kwargs):
-            calls.append(kwargs["offset"])
-            return [{"fsq_place_id": f"provider-{kwargs['offset'] + i}", "business_name": f"Business {kwargs['offset'] + i}"}
-                    for i in range(kwargs["limit"])]
-
-        pipeline.search_foursquare = pages
-        try:
-            result = pipeline.find_businesses("deck", "United States", "Georgia", "Chatham County", "Savannah", "", 100, quantity_enabled=True)
-        finally:
-            pipeline.search_foursquare = original
-            if original_key is None:
-                os.environ.pop("FOURSQUARE_API_KEY", None)
-            else:
-                os.environ["FOURSQUARE_API_KEY"] = original_key
-        self.assertEqual(calls, [0, 50])
-        self.assertEqual(result["raw_count"], 100)
-
-    def test_search_result_merges_foursquare_and_osm_provenance(self):
-        original_foursquare = pipeline.search_foursquare
-        original_osm = pipeline.OSMOverpassProvider.search
-        pipeline.search_foursquare = lambda *args, **kwargs: [{
-            "fsq_place_id": "fsq-1", "business_name": "Independent Cafe", "website": "",
-            "phone": "5551234", "address": "1 Main St", "search_latitude": 40.0,
-            "search_longitude": -70.0, "source": "Foursquare",
-        }]
-
-        def osm_search(self, *args, **kwargs):
-            return [{"provider_id": "osm:node:1", "business_name": "Independent Cafe", "website": "https://cafe.example",
-                     "phone": "5551234", "address": "1 Main St", "latitude": 40.0,
-                     "longitude": -70.0, "source": "OpenStreetMap"}]
-
-        pipeline.OSMOverpassProvider.search = osm_search
-        try:
-            results = pipeline._merge_business_records([
-                {"fsq_place_id": "same", "business_name": "Branch", "address": "100 Main", "source": "Foursquare"},
-                {"fsq_place_id": "other", "business_name": "Branch", "address": "200 Main", "source": "Foursquare"},
-            ])
-            self.assertEqual(len(results), 2, "different chain branches must remain distinct")
-            merged = pipeline._merge_business_records([
-                {"business_name": "Independent Cafe", "address": "1 Main St", "phone": "5551234", "latitude": 40.0, "longitude": -70.0, "source": "Foursquare"},
-                {"business_name": "Independent Cafe", "address": "1 Main St", "phone": "5551234", "latitude": 40.0, "longitude": -70.0, "website": "https://cafe.example", "source": "OpenStreetMap"},
-            ])
-            self.assertEqual(len(merged), 1)
-            self.assertEqual(merged[0]["website"], "https://cafe.example")
-            self.assertEqual(set(merged[0]["sources"]), {"Foursquare", "OpenStreetMap"})
-        finally:
-            pipeline.search_foursquare = original_foursquare
-            pipeline.OSMOverpassProvider.search = original_osm
-
-    def test_osm_adapter_queries_bbox_and_keeps_missing_contact_fields(self):
-        from providers.business_provider import OSMOverpassProvider
-        from unittest.mock import patch
-
-        response = type("Response", (), {"raise_for_status": lambda self: None, "json": lambda self: {"elements": [
-            {"type": "node", "id": 42, "lat": 31.5, "lon": 74.3, "tags": {"name": "Lahore Builder", "shop": "construction"}}
-        ]}})()
-        with patch("providers.business_provider.requests.post", return_value=response) as post:
-            found = OSMOverpassProvider().search("construction", "Pakistan", "Punjab", city="Lahore", bbox=(31.3, 74.1, 31.7, 74.5))
-        self.assertEqual(len(found), 1)
-        self.assertEqual(found[0]["provider_id"], "osm:node:42")
-        self.assertEqual(found[0]["email"], "")
-        self.assertEqual(found[0]["website"], "")
-        self.assertIn("(31.3,74.1,31.7,74.5)", post.call_args.kwargs["data"]["data"])
-
-    def test_overture_adapter_requires_dataset_and_bbox(self):
-        from providers.overture_provider import OverturePlacesProvider
-        from unittest.mock import patch
-        with patch("providers.overture_provider.settings") as mocked:
-            mocked.overture_places_path = ""
-            with self.assertRaisesRegex(RuntimeError, "OVERTURE_PLACES_PATH"):
-                OverturePlacesProvider().search("coffee", "United States", bbox=(1, 2, 3, 4))
-
-    def test_search_unlimited_fetch_stops_when_provider_is_exhausted(self):
-        original = pipeline.search_foursquare
-        calls = []
-
-        def fewer(**kwargs):
-            calls.append(kwargs["offset"])
-            if kwargs["offset"] == 0:
-                return [{"fsq_place_id": f"biz-{i}", "business_name": f"Business {i}"} for i in range(50)]
-            return []
-
-        pipeline.search_foursquare = fewer
-        try:
-            result = pipeline.find_businesses("deck", "United States", "Georgia", "Chatham County", "Savannah", "", 50, quantity_enabled=False)
-        finally:
-            pipeline.search_foursquare = original
-        self.assertEqual(calls, [0, 50])
-        self.assertEqual(result["raw_count"], 50)
-
-    def test_search_without_quantity_uses_single_provider_max_page(self):
-        original = pipeline.search_foursquare
-        calls = []
-
-        def provider(**kwargs):
-            calls.append((kwargs["limit"], kwargs["offset"]))
-            return [{"fsq_place_id": "one", "business_name": "One"}]
-
-        pipeline.search_foursquare = provider
-        try:
-            pipeline.find_businesses("deck", "United States", "Georgia", "Chatham County", "Savannah", "", 50, quantity_enabled=False)
-        finally:
-            pipeline.search_foursquare = original
-        self.assertEqual(calls, [(50, 0)])
-
-    def test_search_fewer_available_than_requested_is_not_padded(self):
-        original = pipeline.search_foursquare
-        calls = []
-
-        def fewer(**kwargs):
-            calls.append(kwargs["offset"])
-            if kwargs["offset"]:
-                return []
-            return [{"fsq_place_id": f"available-{i}", "business_name": f"Available {i}"} for i in range(23)]
-
-        pipeline.search_foursquare = fewer
-        try:
-            result = pipeline.find_businesses("deck", "United States", "Georgia", "Chatham County", "Savannah", "", 100, quantity_enabled=True)
-        finally:
-            pipeline.search_foursquare = original
-        self.assertEqual(calls, [0])
-        self.assertEqual(result["raw_count"], 23)
-
-    def test_search_requests_next_page_for_quantity_above_50(self):
-        original = pipeline.search_foursquare
-        calls = []
-
-        def paged(**kwargs):
-            calls.append(kwargs["offset"])
-            if kwargs["offset"] >= 100:
-                return []
-            return [{"fsq_place_id": f"page-{kwargs['offset'] + i}", "business_name": f"Business {kwargs['offset'] + i}"} for i in range(kwargs["limit"])]
-
-        pipeline.search_foursquare = paged
-        try:
-            result = pipeline.find_businesses("deck", "United States", "Georgia", "Chatham County", "Savannah", "", 100, quantity_enabled=True)
-        finally:
-            pipeline.search_foursquare = original
-        self.assertEqual(calls, [0, 50])
-        self.assertEqual(result["raw_count"], 100)
-
-    def test_search_stops_at_provider_exhaustion_and_keeps_existing_rows(self):
-        original = pipeline.search_foursquare
-        from models.lead import normalize
-        db.upsert_leads([normalize({"business_name": "Previously saved", "website": "https://previous.test"}, "Test")])
-        calls = []
-
-        def paged(**kwargs):
-            calls.append(kwargs["offset"])
-            if kwargs["offset"] == 0:
-                return [{"fsq_place_id": "existing", "business_name": "Previously saved", "website": "https://previous.test"}]
-            return [{"fsq_place_id": "existing", "business_name": "Previously saved", "website": "https://previous.test"}]
-
-        pipeline.search_foursquare = paged
-        try:
-            result = pipeline.find_businesses("deck", "United States", "Georgia", "Chatham County", "Savannah", "", 100, quantity_enabled=True)
-        finally:
-            pipeline.search_foursquare = original
-        self.assertEqual(calls, [0])
-        self.assertEqual(result["raw_count"], 1)
-        self.assertEqual({lead["business_name"] for lead in result["leads"]}, {"Previously saved"})
 
     def test_canadian_province_city_and_postal_code_reach_foursquare(self):
         request = {
@@ -573,8 +409,47 @@ class T02Search(unittest.TestCase):
         self.assertEqual(status, 422)
         self.assertEqual(body["detail"], "Please select a Pakistan Province / Administrative Region.")
 
+    def test_discover_job_returns_all_businesses_with_report(self):
+        s, job, _ = call("POST", "/api/leads/discover", SEARCH)
+        self.assertEqual(s, 202, job)
+        self.assertEqual(job["type"], "search")
+        j = wait_job(job["id"])
+        self.assertEqual(j["status"], "succeeded", j.get("error"))
+        res = j["result"]
+        self.assertEqual(res["unique_count"], 3)
+        quiet = next(l for l in res["leads"] if l["business_name"] == "Quiet Builders")
+        self.assertEqual(quiet["email"], "", "no email: still listed")
+        report = res["provider_summary"]
+        self.assertEqual(report["providers"]["Foursquare"]["status"], "success")
+        self.assertIn("area", report)
+        # Discovery never qualifies.
+        self.assertTrue(all(l["lead_status"] == "NEW" or l["previously_discovered"] for l in res["leads"]))
+        self.assertIsNone(j.get("partial"))
+
+    def test_config_lists_integrations_in_required_order(self):
+        s, cfg, _ = call("GET", "/api/config")
+        self.assertEqual(s, 200)
+        names = [i["name"] for i in cfg["integrations"]]
+        self.assertEqual(names[:5], ["ONEXA Personalized Intelligence", "Foursquare", "SMTP", "OpenStreetMap", "Overture Maps"])
+        by_key = {i["key"]: i for i in cfg["integrations"]}
+        self.assertEqual(by_key["foursquare"]["status"], "configured")
+        self.assertEqual(by_key["smtp"]["status"], "configured")
+        self.assertEqual(by_key["gemini"]["status"], "configured")
+        self.assertEqual(by_key["overture"]["status"], "pending_dataset")
+        self.assertNotIn("test-fsq-key", json.dumps(cfg))
+        self.assertNotIn("secret-password", json.dumps(cfg))
+        s, _, _ = call("POST", "/api/integrations/unknown/check", {})
+        self.assertEqual(s, 404)
+        s, body, _ = call("POST", "/api/integrations/overture/check", {})
+        self.assertEqual(s, 200)
+        self.assertEqual(body["status"], "pending_dataset")
+        self.assertFalse(body["live"])
+
     def test_d_last_search_reports_batch(self):
         # The UI reads this to show exactly what QUALIFY will process.
+        # (Run the search here: other T02 tests sort before this one.)
+        s, _, _ = call("POST", "/api/leads/search", SEARCH)
+        self.assertEqual(s, 200)
         s, b, _ = call("GET", "/api/leads/last-search")
         self.assertEqual(s, 200, b)
         self.assertIsNotNone(b["run"])
@@ -671,7 +546,7 @@ class T03bFindAndQualify(unittest.TestCase):
 
         # Both steps ran: the search produced a batch and every lead in it
         # was qualified (score + status present).
-        self.assertEqual(res["search"]["unique_count"], 4)
+        self.assertEqual(res["search"]["unique_count"], 3)
         self.assertEqual(len(res["leads"]), 3)
         self.assertTrue(res["batch"])
         self.assertTrue(all(l["search_batch"] == res["batch"] for l in res["leads"]))

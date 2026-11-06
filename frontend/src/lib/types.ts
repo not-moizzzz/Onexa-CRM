@@ -3,9 +3,18 @@
 
 export interface Lead {
   id?: number;
-  /** Native Foursquare coordinates present only on live search results. */
+  /** Coordinates of the physical place, present on live discovery results. */
   search_latitude?: number | null;
   search_longitude?: number | null;
+  /** Multi-source discovery provenance (informational only). */
+  sources?: string[];
+  provider_ids?: string[];
+  field_sources?: Record<string, string>;
+  /** Informational history flags. They never hide a result. */
+  previously_discovered?: boolean;
+  previously_contacted?: boolean;
+  last_contacted_at?: string;
+  campaigns?: string[];
   business_name: string;
   website: string;
   industry: string;
@@ -139,7 +148,11 @@ export interface PublicConfig {
     smtp: boolean;
     email_finder: boolean;
     email_verification: boolean;
+    osm?: boolean;
+    overture?: boolean;
   };
+  /** Ordered integrations for the status panel (status only, never secrets). */
+  integrations?: IntegrationStatus[];
   smtp: { host: string; port: number; tls: boolean };
   counties_error: string;
 }
@@ -149,6 +162,8 @@ export type JobStatus = "queued" | "running" | "succeeded" | "failed";
 export interface Job<R = unknown> {
   id: string;
   type: "search" | "qualify" | "find_qualify" | "send" | "drafts";
+  /** Intermediate results published while the job runs (business discovery). */
+  partial?: DiscoveryPartial | null;
   params: Record<string, unknown>;
   status: JobStatus;
   progress: { current: number; total: number; message: string };
@@ -204,7 +219,8 @@ export interface SearchRequest {
   district?: string;
   city: string;
   zip_code: string;
-  limit: number;
+  /** Optional maximum; used only when quantity_enabled is true. */
+  limit?: number | null;
   quantity_enabled?: boolean;
   search_sources?: string[];
 }
@@ -225,6 +241,77 @@ export interface SearchResult {
     provider_errors: Record<string, string>;
     partial: boolean;
   };
+}
+
+export type ProviderRunStatus = "success" | "partial" | "failed" | "not_configured" | "pending" | "running";
+
+export interface ProviderReport {
+  status: ProviderRunStatus;
+  returned: number;
+  in_results: number;
+  unique_contributed: number;
+  regions_searched: number;
+  regions_not_searched: number;
+  requests: number;
+  errors: string[];
+  timeouts: number;
+  seconds: number;
+  note: string;
+}
+
+export interface DiscoveryArea {
+  bbox: number[] | null;
+  label: string;
+  source: string;
+  precision: "polygon" | "bbox" | "approximate" | "none";
+  note: string;
+  matched_name: string;
+  has_polygon: boolean;
+}
+
+export interface DiscoverySummary {
+  returned: Record<string, number>;
+  raw_total: number;
+  duplicates: number;
+  unique: number;
+  displayed: number;
+  regions_searched: Record<string, number>;
+  providers: Record<string, ProviderReport>;
+  provider_errors: Record<string, string>;
+  partial: boolean;
+  area: DiscoveryArea;
+  previously_discovered: number;
+  max_results: number | null;
+  outside_boundary: number;
+  not_configured: string[];
+}
+
+export interface DiscoveryResult {
+  raw_count: number;
+  unique_count: number;
+  leads: Lead[];
+  batch: string;
+  batch_size: number;
+  provider_summary: DiscoverySummary;
+}
+
+export interface DiscoveryPartial {
+  leads: Lead[];
+  unique_count: number;
+  finished: string[];
+  pending: string[];
+  counts: Record<string, number>;
+}
+
+export interface IntegrationStatus {
+  key: string;
+  name: string;
+  status: "configured" | "public" | "not_configured" | "pending_dataset" | "disabled" | "error";
+  label: string;
+  ok: boolean;
+  detail: string;
+  live?: boolean;
+  check_detail?: string;
 }
 
 export interface QualifyResult {

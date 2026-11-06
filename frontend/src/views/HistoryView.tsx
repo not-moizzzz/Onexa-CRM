@@ -140,7 +140,7 @@ export default function HistoryView() {
       <Card
         className="mt-6"
         title={selected ? `Emails — ${selected.name || selected.campaign_id}` : "All emails"}
-        description="Every send attempt and dry run. Emails that were written but not sent yet are on the Find & Qualify Leads page."
+        description="Every send attempt and dry run. Emails that were written but not sent yet are on the Google leads page (Set Up Campaign)."
         actions={
           <>
             {selected && (
