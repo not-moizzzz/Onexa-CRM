@@ -25,7 +25,6 @@ export default function SearchView() {
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<SearchResult | null>(null);
   const [detail, setDetail] = useState<Lead | null>(null);
-  const [searchSources, setSearchSources] = useState<string[]>(["foursquare", "osm", "overture"]);
 
   useEffect(() => {
     api
@@ -88,7 +87,7 @@ export default function SearchView() {
 
     setBusy(true);
     try {
-      const r = await api.searchBusinesses({ ...criteria, limit: criteria.quantity_enabled ? Number(criteria.limit) || 50 : undefined, quantity_enabled: !!criteria.quantity_enabled, search_sources: searchSources });
+      const r = await api.searchBusinesses({ ...criteria, limit: criteria.quantity_enabled ? Number(criteria.limit) || 50 : undefined, quantity_enabled: !!criteria.quantity_enabled });
       setResult(r);
       await refreshStats();
       bumpData();
@@ -203,15 +202,6 @@ export default function SearchView() {
               <input id="district" className={inputCls} value={criteria.district || ""} onChange={(e) => setCriteria({ district: e.target.value })} />
             </Field>}
 
-            <fieldset className="space-y-2">
-              <legend className="text-sm font-medium text-slate-700">Business sources</legend>
-              {[["foursquare", "Foursquare"], ["osm", "OpenStreetMap"], ["overture", "Overture Maps"]].map(([id, label]) => (
-                <label key={id} className="flex items-center gap-2 text-sm text-slate-700">
-                  <input type="checkbox" checked={searchSources.includes(id)} onChange={(e) => setSearchSources((current) => e.target.checked ? [...current, id] : current.filter((item) => item !== id))} />
-                  {label}
-                </label>
-              ))}
-            </fieldset>
 
             <Field label={criteria.country === "Canada" || criteria.country === "Pakistan" ? "Postal Code" : "ZIP Code"} htmlFor="zip">
               <input id="zip" className={inputCls} placeholder={criteria.country === "Canada" ? "e.g. M5V 2T6" : criteria.country === "Pakistan" ? "e.g. 54000" : ""} value={criteria.zip_code} onChange={(e) => setCriteria({ zip_code: e.target.value })} />
@@ -228,7 +218,7 @@ export default function SearchView() {
             {warning && <Alert tone="warning">{warning}</Alert>}
 
             <Button type="submit" className="w-full" loading={busy}>
-              {busy ? "Searching businesses with Foursquare..." : "🔎 FIND BUSINESSES"}
+              {busy ? "Searching Foursquare, OpenStreetMap and Overture..." : "🔎 FIND BUSINESSES"}
             </Button>
           </form>
         </Card>
@@ -250,7 +240,7 @@ export default function SearchView() {
             <Alert tone={result.unique_count > 0 ? "success" : "info"}>
               {result.unique_count > 0
                 ? `Found ${result.unique_count} unique businesses.`
-                : "Foursquare returned no businesses for this search."}
+                : "No source returned businesses for this search."}
               {result.unique_count > 0 && (
                 <>
                   {" "}
@@ -272,7 +262,7 @@ export default function SearchView() {
               rowKey={(l, i) => `${l.business_name}-${l.website}-${i}`}
               loading={busy}
               onRowClick={setDetail}
-              emptyMessage={result ? "Foursquare returned no businesses for this search." : "Run a search to see businesses here."}
+              emptyMessage={result ? "No source returned businesses for this search." : "Run a search to see businesses here."}
             />
           </Card>
         </div>

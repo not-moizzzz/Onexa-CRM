@@ -55,8 +55,8 @@ interface AppState {
   config: PublicConfig | null;
   configError: string | null;
 
-  jobIds: { qualify?: string; send?: string; drafts?: string };
-  setJobId: (kind: "qualify" | "send" | "drafts", id: string | undefined) => void;
+  jobIds: { qualify?: string; send?: string; drafts?: string; discover?: string };
+  setJobId: (kind: "qualify" | "send" | "drafts" | "discover", id: string | undefined) => void;
 
   /** Bumped after any data-changing operation so tables can refetch. */
   dataVersion: number;
@@ -90,7 +90,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
   const [statsError, setStatsError] = useState<string | null>(null);
   const [config, setConfig] = useState<PublicConfig | null>(null);
   const [configError, setConfigError] = useState<string | null>(null);
-  const [jobIds, setJobIds] = useState<{ qualify?: string; send?: string; drafts?: string }>({});
+  const [jobIds, setJobIds] = useState<{ qualify?: string; send?: string; drafts?: string; discover?: string }>({});
   const [dataVersion, setDataVersion] = useState(0);
   const runSettingsLoaded = useRef(false);
 
@@ -169,7 +169,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
     [dryRun],
   );
 
-  const setJobId = useCallback((kind: "qualify" | "send" | "drafts", id: string | undefined) => {
+  const setJobId = useCallback((kind: "qualify" | "send" | "drafts" | "discover", id: string | undefined) => {
     setJobIds((prev) => {
       const next = { ...prev, [kind]: id };
       save("cubix.jobs", next);

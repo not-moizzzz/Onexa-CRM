@@ -28,6 +28,8 @@ import type {
   History,
   Job,
   LastSearch,
+  DiscoveryResult,
+  IntegrationStatus,
   Lead,
   Proposal,
   ProviderPreset,
@@ -260,6 +262,9 @@ export const api = {
   discardReasons: () => get<{ reasons: string[] }>("/api/leads/discard-reasons"),
 
   searchBusinesses: (req: SearchRequest) => post<SearchResult>("/api/leads/search", req),
+  /** Multi-source discovery (Foursquare + OpenStreetMap + Overture) as a background job. */
+  discoverBusinesses: (req: SearchRequest) => post<Job<DiscoveryResult>>("/api/leads/discover", req),
+  checkIntegration: (key: "osm" | "overture") => post<IntegrationStatus>(`/api/integrations/${key}/check`, {}),
   findAndQualify: (req: SearchRequest) =>
     post<Job<FindQualifyResult>>("/api/leads/find-and-qualify", req),
   lastSearch: () => get<LastSearch>("/api/leads/last-search"),

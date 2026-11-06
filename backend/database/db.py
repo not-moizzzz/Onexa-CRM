@@ -32,7 +32,10 @@ EXTRA_FIELDS = (
     "prospect_fit fit_reason proposal_id proposal_category proposal_lines "
     "search_batch "
     # Recent-qualified list + manual discard (see lead_discards below).
-    "qualified_at discard_reason discarded_at previous_status"
+    "qualified_at discard_reason discarded_at previous_status "
+    # Multi-source discovery: provenance and location of the physical place.
+    "street latitude longitude sources provider_ids field_sources "
+    "first_discovered_at last_discovered_at discovery_count"
 ).split()
 
 FIELDS = FIELDS + EXTRA_FIELDS
@@ -110,6 +113,20 @@ def init_db():
             """
         )
         c.execute("CREATE INDEX IF NOT EXISTS ix_discards_lead ON lead_discards(lead_id)")
+
+        # Provider record ids (foursquare:..., osm:node/..., overture:...) of
+        # every discovered business, so a business found again is matched to
+        # its existing row instead of being stored twice.
+        c.execute(
+            """
+            CREATE TABLE IF NOT EXISTS lead_provider_ids (
+                provider_id TEXT PRIMARY KEY,
+                lead_id INTEGER NOT NULL
+            )
+            """
+        )
+        c.execute("CREATE INDEX IF NOT EXISTS ix_provider_ids_lead ON lead_provider_ids(lead_id)")
+        c.execute("CREATE INDEX IF NOT EXISTS ix_leads_search_batch ON leads(search_batch)")
 
         c.commit()
 
@@ -213,12 +230,17 @@ def upsert_leads(leads):
 
             # If email exists, remove an older UNSENT record
             # with the same email.
+            # Rows created by multi-source discovery carry provider ids and
+            # represent one physical place each; branches of a chain often
+            # share an email/website, so they are never removed by this
+            # email / website based cleanup (they are matched by id instead).
             if email:
                 c.execute(
                     """
                     DELETE FROM leads
                     WHERE lower(trim(email)) = ?
                     AND email_sent = 0
+                    AND COALESCE(provider_ids, '') IN ('', '[]')
                     """,
                     (email,)
                 )
@@ -231,6 +253,7 @@ def upsert_leads(leads):
                     WHERE lower(trim(business_name)) = ?
                     AND lower(trim(website)) = ?
                     AND email_sent = 0
+                    AND COALESCE(provider_ids, '') IN ('', '[]')
                     """,
                     (name, website)
                 )

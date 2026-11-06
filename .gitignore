@@ -27,6 +27,9 @@ build/
 *.sqlite
 *.sqlite3
 
+# Overture Maps regional extracts (large; rebuild with backend/scripts/overture_extract.py)
+backend/data/overture/
+
 # Generated exports (keep the exporter source module)
 backend/exports/*.xlsx
 backend/exports/*.csv

@@ -45,7 +45,6 @@ from database.db import (
     upsert_leads,
 )
 from scraper.website_scraper import WebsiteScraper
-from leads.cleaner import deduplicate
 from leads.scorer import score
 from enrichment.email_verifier import validate as validate_email
 from ai.gemini_client import GeminiClient
@@ -58,9 +57,9 @@ from utils.helpers import campaign_id, now_iso
 from proposal_engine import analyze_lead, load_proposals, select_relevant_lines
 from ai import recipient_strategy
 from config import app_settings
-from providers.foursquare_provider import search_foursquare
-from providers.business_provider import OSMOverpassProvider
-from providers.overture_provider import OverturePlacesProvider
+from discovery import engine as discovery_engine
+from discovery.merge import merge_records
+from database.discovery_db import history_for, known_provider_ids, upsert_discovered
 
 
 def _noop(*args, **kwargs):
@@ -71,96 +70,38 @@ class PipelineError(RuntimeError):
     """User-facing error (validation / configuration)."""
 
 
-def _lead_dedupe_key(item):
-    return (str(item.get("website") or "").strip().lower().rstrip("/")
-            or str(item.get("email") or "").strip().lower()
-            or str(item.get("phone") or "").strip()
-            or str(item.get("business_name") or "").strip().lower())
-
-
-def _area_bbox(country, state, county, city, zip_code):
-    """Return a conservative Foursquare search center/radius if explicitly configured."""
-    raw = settings.search_area_bboxes.get("|".join([country, state, county, city, zip_code]).lower())
-    if not raw:
-        raw = settings.search_area_bboxes.get("|".join([country, state, county, city]).lower())
-    try:
-        south, west, north, east = [float(value) for value in raw.split(",")]
-        if south >= north or west >= east:
-            return None
-        lat = (south + north) / 2
-        lon = (west + east) / 2
-        lat_km = (north - south) * 111.0
-        lon_km = (east - west) * 111.0 * max(0.1, math.cos(math.radians(lat)))
-        radius = int(min(100000, max(1000, math.hypot(lat_km, lon_km) * 500)))
-        return f"{lat:.6f},{lon:.6f}", radius, (south, west, north, east)
-    except (AttributeError, TypeError, ValueError):
-        return None
-
-
-def _business_identity(record):
-    name = " ".join(str(record.get("business_name") or "").casefold().split())
-    address = " ".join(str(record.get("address") or "").casefold().split())
-    phone = re.sub(r"\D+", "", str(record.get("phone") or ""))
-    website = str(record.get("website") or "").strip().casefold().removeprefix("https://").removeprefix("http://").rstrip("/")
-    lat, lon = record.get("search_latitude", record.get("latitude")), record.get("search_longitude", record.get("longitude"))
-    if not name and not address and not phone and not website and (lat is None or lon is None):
-        return ""
-    if lat is not None and lon is not None:
-        try:
-            location = f"{round(float(lat), 3)}|{round(float(lon), 3)}"
-        except (TypeError, ValueError):
-            location = ""
-    else:
-        location = ""
-    if name and address and location:
-        return "|".join([name, address, location])
-    if name and address and phone:
-        return "|".join([name, address, phone])
-    if name and location and website:
-        return "|".join([name, location, website])
-    fsq_id = str(record.get("fsq_place_id") or "").strip()
-    if fsq_id:
-        return f"fsq:{fsq_id}"
-    if name and address:
-        return "|".join([name, address])
-    provider_id = str(record.get("provider_id") or "").strip()
-    if provider_id:
-        return provider_id
-    return "|".join([name, address, phone, website, location])
-
-
 def _merge_business_records(records):
-    """Merge only provider-ID matches and strong physical-location identities."""
-    merged = {}
-    for source in records:
-        identity = _business_identity(source)
-        if not identity.strip("|"):
-            continue
-        existing = merged.get(identity)
-        if existing is None:
-            result = dict(source)
-            result["sources"] = [source.get("source", "")]
-            result["source_metadata_by_source"] = {source.get("source", "unknown"): source.get("source_metadata", {})}
-            merged[identity] = result
-            continue
-        for key, value in source.items():
-            if key in {"source_metadata", "source", "provider_id", "fsq_place_id"}:
-                continue
-            if value not in (None, "", [], {}) and existing.get(key) in (None, "", [], {}):
-                existing[key] = value
-        source_name = source.get("source", "")
-        if source_name and source_name not in existing["sources"]:
-            existing["sources"].append(source_name)
-        existing["source_metadata_by_source"][source_name or "unknown"] = source.get("source_metadata", {})
-    return list(merged.values())
+    """Backward-compatible wrapper around discovery.merge.merge_records."""
+    merged, _ = merge_records(records)
+    return merged
+
+
+def _float_or_none(value):
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    return number if math.isfinite(number) else None
 
 
 # ============================================================
-# FIND BUSINESSES
+# FIND BUSINESSES  (multi-source discovery, no qualification)
 # ============================================================
 
 def find_businesses(keyword, country, state, county, city, zip_code, limit,
-                    log: Callable = _noop, quantity_enabled=False, sources=None):
+                    log: Callable = _noop, quantity_enabled=False, sources=None,
+                    progress: Callable = _noop, partial: Optional[Callable] = None):
+    """
+    SEARCH -> EXPAND GEOGRAPHICALLY -> COLLECT FROM ALL SOURCES -> NORMALIZE
+    -> DEDUPLICATE -> SAVE -> RETURN ALL MATCHING BUSINESSES.
+
+    Nothing is qualified, scored or rejected here. Missing email / website /
+    phone never removes a business, and neither does earlier discovery,
+    contact history, CRM status or campaign membership: those are returned
+    only as informational fields on each result.
+
+    `limit` applies only when `quantity_enabled` is true (optional maximum).
+    """
 
     if not str(keyword or "").strip():
         raise PipelineError("Please enter a business keyword.")
@@ -169,165 +110,102 @@ def find_businesses(keyword, country, state, county, city, zip_code, limit,
     if not county and country not in {"Canada", "United Arab Emirates", "Pakistan"}:
         raise PipelineError("Please select a County.")
 
-    source_names = {str(name).lower() for name in (sources or ["foursquare"])}
-    area = _area_bbox(country, state, county, city, zip_code)
-    bbox = area[2] if area else None
-    center = area[0] if area else None
-    radius = area[1] if area else None
-    page_size = 50
-    target = max(1, int(limit)) if quantity_enabled else None
-    page_count_limit = min(100, math.ceil(target / page_size)) if target is not None else 1
-    providers = {}
-    provider_errors = {}
+    def publish_partial(data):
+        # Early results while slower sources are still running. Mark those
+        # already in the database; nothing is filtered.
+        try:
+            known = known_provider_ids([pid for r in data["leads"] for pid in r.get("provider_ids") or []])
+        except Exception:  # noqa: BLE001 - informational only
+            known = {}
+        leads = []
+        for record in data["leads"]:
+            item = dict(record)
+            item.pop("source_metadata_by_source", None)
+            item["search_latitude"] = _float_or_none(record.get("latitude"))
+            item["search_longitude"] = _float_or_none(record.get("longitude"))
+            item["previously_discovered"] = any(pid in known for pid in record.get("provider_ids") or [])
+            leads.append(item)
+        partial({**data, "leads": leads, "unique_count": len(leads)})
 
-    def fetch_foursquare():
-        results, offset = [], 0
-        for _ in range(page_count_limit):
-            wanted = page_size if target is None else min(page_size, target - len(results))
-            extra = {"offset": offset} if quantity_enabled else {}
-            if center:
-                extra.update(ll=center, radius=radius)
-            page = search_foursquare(keyword=keyword, country=country, state=state, county=county,
-                                     city=city, zip_code=zip_code, limit=wanted, **extra)
-            if not page:
-                break
-            results.extend(page)
-            offset += len(page)
-            if len(page) < wanted or (target is not None and len(results) >= target):
-                break
-        return results
-
-    def fetch_osm():
-        if not bbox:
-            raise RuntimeError("No configured geographic bounding box for this area; OSM search skipped.")
-        return OSMOverpassProvider().search(keyword, country, state, county, city, zip_code,
-                                            limit=target or 500, bbox=bbox)
-
-    def fetch_overture():
-        if not bbox:
-            raise RuntimeError("No configured geographic bounding box for this area; Overture search skipped.")
-        return OverturePlacesProvider().search(keyword, country, state, county, city, zip_code,
-                                               limit=target or 500, bbox=bbox)
-
-    provider_tasks = {}
-    if "foursquare" in source_names:
-        provider_tasks["Foursquare"] = fetch_foursquare
-    if "osm" in source_names or "openstreetmap" in source_names:
-        provider_tasks["OpenStreetMap"] = fetch_osm
-    if "overture" in source_names:
-        provider_tasks["Overture"] = fetch_overture
-    providers = {name: [] for name in provider_tasks}
-    if provider_tasks:
-        with concurrent.futures.ThreadPoolExecutor(max_workers=min(2, len(provider_tasks))) as pool:
-            futures = {pool.submit(fn): name for name, fn in provider_tasks.items()}
-            try:
-                for future in concurrent.futures.as_completed(futures, timeout=50):
-                    name = futures[future]
-                    try:
-                        providers[name] = future.result()
-                    except Exception as exc:
-                        provider_errors[name] = str(exc)
-                for future, name in futures.items():
-                    if not future.done():
-                        future.cancel()
-                        provider_errors[name] = "Provider timed out after 50 seconds."
-            except concurrent.futures.TimeoutError:
-                for future, name in futures.items():
-                    if not future.done():
-                        future.cancel()
-                        provider_errors[name] = "Provider timed out after 50 seconds."
-
-    raw_by_provider = {name: len(results) for name, results in providers.items()}
-    for source_name in ("Foursquare", "OpenStreetMap", "Overture"):
-        raw_by_provider.setdefault(source_name, 0)
-    raw = [record for results in providers.values() for record in results]
-    normalized = [normalize(record, record.get("source") or "Foursquare") for record in raw]
-    leads = _merge_business_records(normalized) if sources else deduplicate(normalized)
-    if target is not None:
-        leads = leads[:target]
-    dedupe_count = max(0, len(raw) - len(leads))
-    for lead in leads:
-        lead["search_latitude"] = lead.get("latitude")
-        lead["search_longitude"] = lead.get("longitude")
-        lead["provider_summary"] = {
-            "returned": raw_by_provider,
-            "duplicates": dedupe_count,
-            "unique": len(leads),
-            "regions_searched": 1 if bbox else 0,
-            "provider_errors": provider_errors,
-            "partial": bool(provider_errors),
-        }
-
-    if provider_errors:
-        log("Some business sources were unavailable: " + "; ".join(f"{name}: {message}" for name, message in provider_errors.items()))
-
-    # Persist each discovered business as before; existing CRM rows are updated
-    # by the established upsert behavior, never excluded from this result.
-    search_limit = int(limit or 0)
-    run_id = start_search_run(keyword, country, state, county, city, zip_code, search_limit)
-    for lead in leads:
-        lead["search_batch"] = str(run_id)
-
-    upsert_leads(leads)
-
-    # upsert_leads intentionally drops search-only metadata and does not
-    # mutate input rows with IDs. Resolve this search's saved rows by the same
-    # dedupe identity so coordinates can be handed through qualification.
-    saved_by_key = {_lead_dedupe_key(item): item for item in get_by_search_batch(str(run_id))}
-
-    finish_search_run(run_id, len(raw), len(leads))
-
-    log(f"Found {len(leads)} unique businesses.")
-
-    # Coordinates are ephemeral search-result metadata, not lead-table fields.
-    # Keep them on the live job result for the map without changing storage.
-    native_coordinates = {}
-    coordinate_diagnostics = {}
-    for item in normalized:
-        key = _lead_dedupe_key(item)
-        if key and key not in native_coordinates:
-            native_coordinates[key] = (item.get("search_latitude"), item.get("search_longitude"))
-            coordinate_diagnostics[key] = item.get("coordinate_diagnostic", "missing")
-    for lead in leads:
-        key = _lead_dedupe_key(lead)
-        source_latitude, source_longitude = native_coordinates.get(key, (None, None))
-        saved = saved_by_key.get(_lead_dedupe_key(lead))
-        if source_latitude is not None and source_longitude is not None:
-            lead["search_latitude"] = source_latitude
-            lead["search_longitude"] = source_longitude
-        lead["coordinate_diagnostic"] = coordinate_diagnostics.get(key, "missing")
-        if saved is not None:
-            saved["coordinate_diagnostic"] = lead["coordinate_diagnostic"]
-
-    if leads:
-        located = sum(
-            1 for lead in leads
-            if lead.get("search_latitude") is not None and lead.get("search_longitude") is not None
+    try:
+        merged, report = discovery_engine.discover(
+            keyword.strip(), country, state, county, city, zip_code,
+            sources=sources, log=log, progress=progress,
+            partial=publish_partial if partial else None,
         )
-        log(f"Map coordinates: {located}/{len(leads)} businesses have valid Foursquare geocodes.")
-        diagnostics = {}
-        for lead in leads:
-            state = lead.get("coordinate_diagnostic", "missing")
-            diagnostics[state] = diagnostics.get(state, 0) + 1
-        missing = diagnostics.get("missing", 0)
-        invalid = diagnostics.get("invalid", 0)
-        if missing or invalid:
-            log(f"Foursquare coordinate details: {missing} missing, {invalid} invalid; no address-based coordinates were inferred.")
+    except ValueError as exc:
+        raise PipelineError(str(exc)) from exc
+
+    providers_ok = [n for n, r in report["providers"].items() if r["status"] in ("success", "partial")]
+    if not providers_ok and not report["provider_errors"]:
+        raise PipelineError("No business source is configured. Set FOURSQUARE_API_KEY, enable OpenStreetMap, "
+                            "or set up the Overture dataset (see docs/BUSINESS_DISCOVERY.md).")
+    if not merged and not providers_ok:
+        # Every requested source failed: report it as an upstream failure.
+        raise RuntimeError("All business sources failed: " + "; ".join(
+            f"{name}: {message}" for name, message in report["provider_errors"].items()))
+
+    leads = [normalize(record, record.get("source") or "") for record in merged]
+    if quantity_enabled and limit:
+        leads = leads[: max(1, int(limit))]
+
+    run_id = start_search_run(keyword, country, state, county, city, zip_code,
+                              int(limit or 0) if quantity_enabled else 0)
+    saved = upsert_discovered(leads, run_id)
+    finish_search_run(run_id, report["raw_total"], len(leads))
+
+    rows_by_id = {int(row["id"]): row for row in get_by_ids([lead_id for lead_id, _ in saved.values()])}
+    history = history_for(list(rows_by_id))
+
+    results = []
+    previously = 0
+    for index, record in enumerate(leads):
+        lead_id, existed = saved[index]
+        row = dict(rows_by_id.get(int(lead_id), {}))
+        row.update({
+            # Live search-result metadata (not stored as lead status).
+            "search_latitude": _float_or_none(record.get("latitude")),
+            "search_longitude": _float_or_none(record.get("longitude")),
+            "coordinate_diagnostic": "valid" if _float_or_none(record.get("latitude")) is not None else "missing",
+            "sources": record.get("sources") or [],
+            "provider_ids": record.get("provider_ids") or [],
+            "field_sources": record.get("field_sources") or {},
+            "previously_discovered": bool(existed),
+        })
+        info = history.get(int(lead_id), {})
+        row["previously_contacted"] = bool(info.get("contacted"))
+        row["last_contacted_at"] = info.get("last_contacted_at") or ""
+        row["campaigns"] = info.get("campaigns") or []
+        previously += 1 if existed else 0
+        results.append(row)
+
+    summary = {
+        "returned": report["returned"],
+        "raw_total": report["raw_total"],
+        "duplicates": report["duplicates"],
+        "unique": report["unique"],
+        "displayed": len(results),
+        "regions_searched": report["regions_searched"],
+        "providers": report["providers"],
+        "provider_errors": report["provider_errors"],
+        "partial": report["partial"],
+        "area": report["area"],
+        "previously_discovered": previously,
+        "max_results": int(limit) if quantity_enabled and limit else None,
+        "outside_boundary": report["outside_boundary"],
+        "not_configured": report["not_configured"],
+    }
+    log(f"Found {report['unique']} unique businesses "
+        f"({report['raw_total']} source records, {report['duplicates']} duplicates merged); "
+        f"{previously} were already in the database and are included.")
 
     return {
-        "raw_count": len(raw),
-        "unique_count": len(leads),
-        "leads": leads,
+        "raw_count": report["raw_total"],
+        "unique_count": len(results),
+        "leads": results,
         "batch": str(run_id),
-        "batch_size": len(leads),
-        "provider_summary": {
-            "returned": raw_by_provider,
-            "duplicates": dedupe_count,
-            "unique": len(leads),
-            "regions_searched": 1 if bbox else 0,
-            "provider_errors": provider_errors,
-            "partial": bool(provider_errors),
-        },
+        "batch_size": len(results),
+        "provider_summary": summary,
     }
 
 
@@ -507,7 +385,8 @@ def qualify_leads(keyword, state, city,
 
 
 def find_and_qualify(keyword, country, state, county, city, zip_code, limit,
-                     progress: Callable = _noop, log: Callable = _noop):
+                     progress: Callable = _noop, log: Callable = _noop,
+                     quantity_enabled=False, sources=None):
     """
     One-click pipeline: FIND BUSINESSES, then QUALIFY exactly that batch.
 
@@ -520,6 +399,7 @@ def find_and_qualify(keyword, country, state, county, city, zip_code, limit,
     progress(0, 5, "Searching for businesses...")
     found = find_businesses(
         keyword, country, state, county, city, zip_code, limit, log=log,
+        quantity_enabled=quantity_enabled, sources=sources,
     )
 
     if not found["unique_count"]:
@@ -580,7 +460,20 @@ def find_and_qualify(keyword, country, state, county, city, zip_code, limit,
 
     progress(4, 5, "Preparing results...")
 
-    leads = result["leads"]
+    # Outreach preparation only enriches the businesses it processed. Every
+    # discovered business is still returned (sent, discarded, no-email and
+    # previously-found ones included): preparation never hides a result.
+    prepared = {int(l["id"]): l for l in result["leads"] if l.get("id") is not None}
+    leads = []
+    for item in found["leads"]:
+        merged = dict(item)
+        if item.get("id") is not None and int(item["id"]) in prepared:
+            merged.update(prepared[int(item["id"])])
+            for key in ("sources", "provider_ids", "field_sources", "previously_discovered",
+                        "previously_contacted", "last_contacted_at", "campaigns",
+                        "search_latitude", "search_longitude"):
+                merged[key] = item.get(key)
+        leads.append(merged)
     preserved = sum(1 for lead in leads if lead.get("search_latitude") is not None and lead.get("search_longitude") is not None)
     if found["unique_count"]:
         log(f"Map coordinate handoff: {preserved}/{len(leads)} coordinates present in final Find & Qualify response.")

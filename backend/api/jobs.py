@@ -9,6 +9,7 @@ A single write lock ensures only one database-mutating pipeline job
 qualify/send races and double-clicks starting two send campaigns.
 """
 
+import inspect
 import threading
 import time
 import traceback
@@ -114,15 +115,26 @@ def start_job(kind: str, params: dict, fn: Callable, sync: bool = False):
         with _jobs_lock:
             job["progress"] = {"current": current, "total": total, "message": message}
 
+    def partial(data):
+        """Intermediate results a job can publish while it is still running
+        (business discovery uses this to show results progressively)."""
+        with _jobs_lock:
+            job["partial"] = data
+
     def run():
         global _active_job_id
         try:
             with _jobs_lock:
                 job["status"] = "running"
                 job["started_at"] = now_iso()
-            result = fn(progress, log)
+            try:
+                accepts_partial = len(inspect.signature(fn).parameters) >= 3
+            except (TypeError, ValueError):
+                accepts_partial = False
+            result = fn(progress, log, partial) if accepts_partial else fn(progress, log)
             with _jobs_lock:
                 job["result"] = result
+                job["partial"] = None
                 job["status"] = "succeeded"
         except Exception as e:
             with _jobs_lock:

@@ -26,12 +26,24 @@ def search_foursquare(
     near_override=None,
     ll=None,
     radius=None,
+    sw=None,
+    ne=None,
+    cursor=None,
+    return_cursor=False,
 ):
     """
     Search businesses using the Foursquare Places API.
 
     County is included in the Foursquare `near` location hint
     so the search is more geographically specific.
+
+    Geographic search uses only documented Place Search parameters:
+    `ne` + `sw` (rectangle), `ll` + `radius` (circle) or `near` (text).
+    Pagination uses the documented `cursor` taken from the response's
+    `Link` header (the API has no `offset` parameter; `offset` is accepted
+    here only for backward compatibility and is ignored).
+
+    With return_cursor=True the function returns (results, next_cursor).
     """
 
     # --------------------------------------------------------
@@ -91,7 +103,7 @@ def search_foursquare(
 
     near = near_override.strip() if near_override else ", ".join(location_parts)
 
-    if not near:
+    if not near and not (sw and ne) and not ll:
 
         raise RuntimeError(
             "Please provide at least a county, state, or country."
@@ -108,7 +120,6 @@ def search_foursquare(
             50,
         ),
     )
-    offset = max(0, int(offset or 0))
 
     # --------------------------------------------------------
     # FOURSQUARE API
@@ -127,7 +138,6 @@ def search_foursquare(
 
     params = {
         "query": keyword,
-        "near": near,
         "limit": limit,
         "sort": "RELEVANCE",
         "fields": (
@@ -143,12 +153,18 @@ def search_foursquare(
         ),
     }
 
-    if offset:
-        params["offset"] = offset
-    if ll:
+    # Location: exactly one documented option per request.
+    if sw and ne:
+        params["sw"] = sw
+        params["ne"] = ne
+    elif ll:
         params["ll"] = ll
-    if radius is not None:
-        params["radius"] = max(0, min(int(radius), 100000))
+        if radius is not None:
+            params["radius"] = max(0, min(int(radius), 100000))
+    else:
+        params["near"] = near
+    if cursor:
+        params["cursor"] = cursor
 
     # --------------------------------------------------------
     # REQUEST
@@ -207,6 +223,8 @@ def search_foursquare(
         "results",
         []
     )
+
+    next_cursor = _next_cursor(response)
 
     results = []
 
@@ -384,6 +402,22 @@ def search_foursquare(
             "source":
                 "Foursquare",
 
+            # Unified discovery fields (provider identity and coordinates).
+            "provider_id":
+                f"foursquare:{place.get('fsq_place_id') or place.get('fsq_id')}"
+                if (place.get("fsq_place_id") or place.get("fsq_id")) else "",
+            "fsq_place_id":
+                place.get("fsq_place_id") or place.get("fsq_id") or "",
+            "latitude":
+                latitude,
+            "longitude":
+                longitude,
+            "street":
+                location.get("address", ""),
+            "source_metadata":
+                {"fsq_place_id": place.get("fsq_place_id") or place.get("fsq_id"),
+                 "categories": category_names},
+
             "lead_score":
                 0,
 
@@ -424,4 +458,25 @@ def search_foursquare(
             result
         )
 
+    if return_cursor:
+        return results, next_cursor
     return results
+
+
+def _next_cursor(response):
+    """Read the documented pagination cursor from the `Link` response header."""
+    from urllib.parse import parse_qs, urlsplit
+
+    headers = getattr(response, "headers", None) or {}
+    try:
+        link = headers.get("Link") or headers.get("link") or ""
+    except AttributeError:
+        link = ""
+    for part in str(link).split(","):
+        if 'rel="next"' not in part and "rel=next" not in part:
+            continue
+        url = part.split(";")[0].strip().strip("<>")
+        values = parse_qs(urlsplit(url).query).get("cursor")
+        if values:
+            return values[0]
+    return None

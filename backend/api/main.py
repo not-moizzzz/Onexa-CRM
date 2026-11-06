@@ -41,7 +41,8 @@ from database.db import (  # noqa: E402
     stats,
 )
 from exports.excel_exporter import SCOPES, export_xlsx  # noqa: E402
-import pipeline  # noqa: E402
+import pipeline
+from discovery import status as discovery_status  # noqa: E402
 import services_catalog  # noqa: E402
 
 from api import jobs  # noqa: E402
@@ -181,10 +182,24 @@ def public_config():
             "smtp": bool(settings.smtp_host and settings.smtp_username and settings.smtp_password),
             "email_finder": bool(settings.email_finder_api_key),
             "email_verification": bool(settings.email_verification_api_key),
+            "osm": discovery_status.osm_status()["ok"],
+            "overture": discovery_status.overture_status()["ok"],
         },
+        # Ordered list for the integrations panel (ONEXA Personalized
+        # Intelligence first). Status only - never secrets.
+        "integrations": discovery_status.integrations(),
         "smtp": {"host": settings.smtp_host, "port": settings.smtp_port, "tls": settings.smtp_use_tls},
         "counties_error": services_catalog.COUNTIES_ERROR,
     }
+
+
+@app.post("/api/integrations/{key}/check")
+def check_integration(key: str):
+    """Live connectivity check for OpenStreetMap or Overture (authenticated)."""
+    try:
+        return discovery_status.check(key)
+    except KeyError:
+        raise HTTPException(404, "Live checks are available for 'osm' and 'overture'.")
 
 
 @app.get("/api/stats")
@@ -347,8 +362,8 @@ def restore(lead_id: int):
         raise HTTPException(409, str(e))
 
 
-@app.post("/api/leads/search")
-def search_leads(req: SearchRequest):
+def _validate_search_location(req: SearchRequest):
+    """Existing country / region / county rules (USA, Canada, UAE, Pakistan)."""
     if req.country == "Pakistan":
         region = req.administrative_region or req.state
         if region not in {name for name, _ in services_catalog.PAKISTAN_REGIONS}:
@@ -377,16 +392,44 @@ def search_leads(req: SearchRequest):
         if req.county not in services_catalog.get_counties(req.state):
             raise HTTPException(422, "Please select a County.")
 
+
+def _discovery_job(req: SearchRequest):
+    def run(progress, log, partial=None):
+        return pipeline.find_businesses(
+            req.keyword, req.country, req.state, req.county,
+            req.city, req.zip_code, req.limit, log=log,
+            quantity_enabled=bool(req.quantity_enabled and req.limit),
+            sources=req.search_sources, progress=progress, partial=partial,
+        )
+    return run
+
+
+@app.post("/api/leads/discover", status_code=202)
+def discover_businesses(req: SearchRequest):
+    """
+    Multi-source business discovery as a background job (the UI polls
+    GET /api/jobs/{id}). Searches Foursquare, OpenStreetMap and Overture,
+    expands geographically, merges duplicates and returns every matching
+    business. No qualification runs here.
+    """
+    _validate_search_location(req)
+    try:
+        job = jobs.start_job("search", req.model_dump(), _discovery_job(req))
+    except jobs.JobBusy as e:
+        return _busy_response(e)
+    return job
+
+
+@app.post("/api/leads/search")
+def search_leads(req: SearchRequest):
+    _validate_search_location(req)
+
     params = req.model_dump()
     try:
         job = jobs.start_job(
             "search",
             params,
-            lambda progress, log: pipeline.find_businesses(
-                req.keyword, req.country, req.state, req.county,
-                req.city, req.zip_code, req.limit or 50, log=log,
-                quantity_enabled=req.quantity_enabled, sources=req.search_sources or ["foursquare"],
-            ),
+            _discovery_job(req),
             sync=True,
         )
     except jobs.JobBusy as e:
@@ -447,33 +490,7 @@ def find_and_qualify(req: SearchRequest):
     progress. The two underlying steps are the same functions the separate
     FIND BUSINESSES and QUALIFY LEADS endpoints use.
     """
-    if req.country == "Pakistan":
-        region = req.administrative_region or req.state
-        if region not in {name for name, _ in services_catalog.PAKISTAN_REGIONS}:
-            raise HTTPException(422, "Please select a Pakistan Province / Administrative Region.")
-        if req.district:
-            req.district = req.district.strip()
-        req.administrative_region = region
-        req.state = region
-        req.county = req.district
-    elif req.country == "United Arab Emirates":
-        emirate = req.emirate or req.state
-        if emirate not in {name for name, _ in services_catalog.UAE_EMIRATES}:
-            raise HTTPException(422, "Please select a UAE Emirate.")
-        req.emirate = emirate
-        req.state = emirate
-        req.county = ""
-    elif req.country == "Canada":
-        province = req.province or req.state
-        if province not in {name for name, _ in services_catalog.CANADIAN_PROVINCES}:
-            raise HTTPException(422, "Please select a Canadian Province.")
-        req.state = province
-        req.province = province
-    else:
-        if req.state not in services_catalog.COUNTIES_BY_STATE:
-            raise HTTPException(422, "Please select a U.S. State.")
-        if req.county not in services_catalog.get_counties(req.state):
-            raise HTTPException(422, "Please select a County.")
+    _validate_search_location(req)
 
     try:
         job = jobs.start_job(
@@ -483,6 +500,8 @@ def find_and_qualify(req: SearchRequest):
                 req.keyword, req.country, req.state, req.county,
                 req.city, req.zip_code, req.limit,
                 progress=progress, log=log,
+                quantity_enabled=bool(req.quantity_enabled and req.limit),
+                sources=req.search_sources,
             ),
         )
     except jobs.JobBusy as e:
