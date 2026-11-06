@@ -288,7 +288,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           {config && (
             <>
               <Integration name="Foursquare" ok={config.configured.foursquare} />
-              <Integration name="Gemini AI" ok={config.configured.gemini} />
+              <Integration name="ONEXA Personalized Intelligence" ok={config.configured.gemini} />
               <Integration name="SMTP" ok={config.configured.smtp} />
             </>
           )}

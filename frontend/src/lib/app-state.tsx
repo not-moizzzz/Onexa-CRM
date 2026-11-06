@@ -21,6 +21,7 @@ export interface Criteria {
   city: string;
   zip_code: string;
   limit: number;
+  quantity_enabled?: boolean;
 }
 
 export const DEFAULT_CRITERIA: Criteria = {
@@ -35,6 +36,7 @@ export const DEFAULT_CRITERIA: Criteria = {
   city: "",
   zip_code: "",
   limit: 20,
+  quantity_enabled: false,
 };
 
 interface AppState {

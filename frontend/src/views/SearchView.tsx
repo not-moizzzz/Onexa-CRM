@@ -87,7 +87,7 @@ export default function SearchView() {
 
     setBusy(true);
     try {
-      const r = await api.searchBusinesses({ ...criteria, limit: criteria.quantity_enabled ? Number(criteria.limit) || 50 : undefined, quantity_enabled: !!criteria.quantity_enabled });
+      const r = await api.searchBusinesses({ ...criteria, limit: criteria.quantity_enabled ? Number(criteria.limit) || 50 : 50 });
       setResult(r);
       await refreshStats();
       bumpData();

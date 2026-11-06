@@ -205,6 +205,7 @@ export interface SearchRequest {
   city: string;
   zip_code: string;
   limit: number;
+  quantity_enabled?: boolean;
 }
 
 export interface SearchResult {
