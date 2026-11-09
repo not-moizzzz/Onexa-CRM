@@ -21,11 +21,88 @@ from config import app_settings
 from config.settings import settings
 from database import outreach_db as odb
 from database.db import get_by_ids, latest_search_run, update_lead_fields
+from database.db import get_all
+from leads.discovery import classify_lead, information_confidence, usable_email, usable_website
 from mailer import accounts
 from proposal_engine import load_proposals
 from utils.secret_box import SecretError
 
 router = APIRouter()
+
+
+@router.get("/api/discovery/leads")
+def discovery_leads(category: Optional[str] = None, q: str = "", limit: int = Query(500, ge=1, le=5000)):
+    """Discovery view is history-independent; contact/qualification never filters visibility."""
+    wanted = str(category or "").upper()
+    if wanted and wanted not in {"WEBSITE", "EMAIL", "WHATSAPP", "NO_CONTACT"}:
+        raise HTTPException(422, "Unknown discovery section.")
+    leads = get_all()
+    rows = []
+    for lead in leads:
+        routing = classify_lead(lead)
+        if wanted and routing["business_lead_type"] != wanted:
+            continue
+        if q and q.casefold() not in " ".join(str(lead.get(k) or "") for k in ("business_name", "industry", "city", "state", "country")).casefold():
+            continue
+        lead.update(routing)
+        facts = [lead.get(key) for key in ("business_name", "industry", "address", "website") if lead.get(key)]
+        lead["information_confidence"] = lead.get("information_confidence") or information_confidence(lead, facts)
+        lead["verified_facts"] = lead.get("verified_facts") or facts
+        lead["inferred_opportunities"] = lead.get("inferred_opportunities") or []
+        lead["unknowns"] = [key for key in ("website", "email", "phone", "industry", "description") if not lead.get(key)]
+        rows.append(lead)
+        if len(rows) >= limit:
+            break
+    return {"leads": rows, "counts": {key: sum(1 for row in rows if row["business_lead_type"] == key) for key in ("WEBSITE", "EMAIL", "WHATSAPP", "NO_CONTACT")}}
+
+
+@router.get("/api/discovery/whatsapp-drafts")
+def whatsapp_drafts_list():
+    return {"drafts": odb.whatsapp_drafts()}
+
+
+class WhatsAppDraftIn(BaseModel):
+    lead_id: int
+    body: str = Field(..., min_length=1, max_length=4000)
+
+
+@router.post("/api/discovery/whatsapp-drafts", status_code=201)
+def whatsapp_draft_create(req: WhatsAppDraftIn):
+    lead_rows = get_by_ids([req.lead_id])
+    if not lead_rows:
+        raise HTTPException(404, "Business not found.")
+    lead = lead_rows[0]
+    route = classify_lead(lead)
+    phone = str(lead.get("phone") or "").strip()
+    if route["business_lead_type"] != "WHATSAPP" or not phone:
+        raise HTTPException(422, "This business is not currently classified as a phone-only WhatsApp lead.")
+    # Draft only. Phone availability is not evidence the number is WhatsApp-enabled.
+    context = {"registered_status": "unknown", "information_confidence": information_confidence(lead),
+               "verified_facts": [lead.get(k) for k in ("business_name", "industry", "address") if lead.get(k)],
+               "unknowns": [k for k in ("website", "email", "whatsapp_registration") if not lead.get(k)]}
+    return {"draft": odb.create_whatsapp_draft({"lead_id": req.lead_id, "phone": phone, "body": req.body, "context": context})}
+
+
+@router.patch("/api/discovery/whatsapp-drafts/{draft_id}")
+def whatsapp_draft_update(draft_id: int, patch: dict):
+    if set(patch) - {"body", "status"}:
+        raise HTTPException(422, "Only body and review status may be edited.")
+    allowed = {"AWAITING_REVIEW", "APPROVED", "SKIPPED"}
+    status = str(patch.get("status", "AWAITING_REVIEW")).upper()
+    if status not in allowed:
+        raise HTTPException(422, "Invalid WhatsApp draft review status.")
+    body = str(patch.get("body", "")).strip()
+    if "body" in patch and (not body or len(body) > 4000):
+        raise HTTPException(422, "Message must be 1-4000 characters.")
+    from database.db import con
+    with con() as connection:
+        connection.execute("UPDATE whatsapp_drafts SET body=COALESCE(?,body),status=?,updated_at=? WHERE id=?",
+                           (body if "body" in patch else None, status, now_iso(), draft_id))
+        connection.commit()
+    draft = next((item for item in odb.whatsapp_drafts() if item["id"] == draft_id), None)
+    if not draft:
+        raise HTTPException(404, "WhatsApp draft not found.")
+    return {"draft": draft, "send_enabled": False}
 
 
 def _call(fn, *args, **kwargs):
@@ -398,6 +475,7 @@ class GenerateIn(BaseModel):
     campaign_name: str = Field("", max_length=120)
     search_criteria: Optional[dict] = None
     tone: str = ""
+    channel: Optional[str] = None
 
 
 @router.post("/api/campaigns/prepare", status_code=202)
@@ -490,6 +568,24 @@ def drafts_list(status: Optional[str] = None, campaign: Optional[str] = None):
     return {"drafts": outreach.list_drafts(statuses, campaign_id=campaign), "counts": odb.draft_counts()}
 
 
+@router.get("/api/discovery/drafts")
+def discovery_drafts(channel: str = Query(..., pattern="^(WEBSITE|EMAIL|WHATSAPP)$"), status: Optional[str] = None):
+    """Review list for discovery channels; only successful, intentionally generated drafts."""
+    wanted_statuses = [part.strip().upper() for part in status.split(",")] if status else None
+    drafts = odb.list_drafts(wanted_statuses)
+    visible = [draft for draft in drafts if (draft.get("context") or {}).get("business_lead_type") == channel]
+    return {"drafts": visible, "counts": {"total": len(visible), "pending": sum(d.get("status") == odb.AWAITING_REVIEW for d in visible), "approved": sum(d.get("status") == odb.APPROVED for d in visible), "sent": sum(d.get("status") == odb.SENT for d in visible), "failed": sum(d.get("status") == odb.FAILED for d in visible)}}
+
+
+@router.get("/api/discovery/drafts/{draft_id}")
+def discovery_draft_detail(draft_id: int):
+    draft = _call(outreach.get_draft, draft_id)
+    if not (draft.get("context") or {}).get("discovery_channel"):
+        raise HTTPException(404, "Discovery draft not found.")
+    draft["history"] = odb.draft_history(draft_id)
+    return draft
+
+
 @router.post("/api/drafts/generate", status_code=202)
 def drafts_generate(req: GenerateIn):
     if req.recipient_type and req.recipient_type != "auto" and not recipient_strategy.normalize_type(req.recipient_type):
@@ -506,10 +602,84 @@ def drafts_generate(req: GenerateIn):
             lambda progress, log: outreach.generate_drafts(
                 req.lead_ids, req.sender_account_id, req.recipient_type, progress=progress, log=log,
                 proposal_id=req.proposal_id, campaign_name=req.campaign_name, tone=req.tone,
-                search_criteria=req.search_criteria),
+                search_criteria=req.search_criteria, channel=req.channel),
         )
     except jobs.JobBusy as e:
         return _busy(e)
+
+
+@router.post("/api/discovery/drafts/generate", status_code=202)
+def discovery_drafts_generate(req: GenerateIn):
+    if req.channel not in {"WEBSITE", "EMAIL", "WHATSAPP"}:
+        raise HTTPException(422, "Select Website Leads, Email Leads, or WhatsApp Leads.")
+    if req.channel in {"WEBSITE", "EMAIL"} and not req.sender_account_id:
+        raise HTTPException(422, "Choose a sending account before generating email drafts.")
+    return drafts_generate(req)
+
+
+class BulkReviewStartIn(BaseModel):
+    draft_ids: List[int] = Field(..., min_length=1, max_length=100)
+    sender_account_id: int
+
+
+@router.post("/api/discovery/review-sessions", status_code=201)
+def review_session_start(req: BulkReviewStartIn):
+    account = _call(accounts.get_account, req.sender_account_id, False)
+    drafts = [odb.get_draft(draft_id) for draft_id in dict.fromkeys(req.draft_ids)]
+    if any(not draft for draft in drafts):
+        raise HTTPException(404, "One or more drafts were not found.")
+    session_id = f"review-{now_iso()}"
+    for draft in drafts:
+        if draft["status"] not in (odb.AWAITING_REVIEW, odb.DRAFT, odb.APPROVED):
+            raise HTTPException(409, f"Draft {draft['id']} is not available for review.")
+        context = dict(draft.get("context") or {})
+        context["review_session_id"] = session_id
+        odb.update_draft(draft["id"], {"sender_account_id": req.sender_account_id,
+                                      "context": context,
+                                      "status": odb.AWAITING_REVIEW, "approved_at": None},
+                         only_if_status=odb.EDITABLE_STATES)
+    return {"session_id": session_id, "sender_account": account,
+            "draft_ids": [draft["id"] for draft in drafts], "total": len(drafts),
+            "status": "IN_REVIEW"}
+
+
+@router.get("/api/discovery/review-sessions/{session_id}")
+def review_session_get(session_id: str):
+    drafts = [draft for draft in odb.list_drafts() if (draft.get("context") or {}).get("review_session_id") == session_id]
+    if not drafts:
+        raise HTTPException(404, "Review session not found.")
+    account_ids = {draft.get("sender_account_id") for draft in drafts}
+    if len(account_ids) != 1:
+        raise HTTPException(409, "Review session no longer has one consistent sending account.")
+    account_id = next(iter(account_ids))
+    account = _call(accounts.get_account, account_id, False) if account_id else None
+    statuses = {"approved": sum(d.get("status") == odb.APPROVED for d in drafts),
+                "pending": sum(d.get("status") == odb.AWAITING_REVIEW for d in drafts),
+                "sent": sum(d.get("status") == odb.SENT for d in drafts),
+                "failed": sum(d.get("status") == odb.FAILED for d in drafts),
+                "skipped": sum(d.get("status") == odb.CANCELLED for d in drafts)}
+    return {"session_id": session_id, "sender_account": account, "drafts": drafts,
+            "total": len(drafts), "counts": statuses,
+            "all_approved": statuses["approved"] + statuses["sent"] == len(drafts)}
+
+
+@router.post("/api/discovery/review-sessions/{session_id}/send", status_code=202)
+def review_session_send(session_id: str, req: SendDraftsIn):
+    session = review_session_get(session_id)
+    selected = set(req.draft_ids)
+    session_drafts = [draft for draft in session["drafts"] if draft["id"] in selected]
+    if not session_drafts or len(session_drafts) != len(selected):
+        raise HTTPException(422, "Select only drafts in this review session.")
+    if any(draft["status"] != odb.APPROVED for draft in session_drafts):
+        raise HTTPException(409, "Only individually approved drafts can be sent.")
+    if any(draft.get("sender_account_id") != session["sender_account"]["id"] for draft in session_drafts):
+        raise HTTPException(409, "Sending account changed during review; start a new review session.")
+    if not req.dry_run and not req.confirm_live_send:
+        raise HTTPException(400, "Live sending requires confirm_live_send=true.")
+    try:
+        return jobs.start_job("send", req.model_dump(), lambda progress, log: _queue_selected_drafts(req.draft_ids, req.dry_run))
+    except jobs.JobBusy as exc:
+        return _busy(exc)
 
 
 @router.post("/api/drafts/send", status_code=202)

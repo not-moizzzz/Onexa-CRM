@@ -45,6 +45,8 @@ from database.db import (
     upsert_leads,
 )
 from scraper.website_scraper import WebsiteScraper
+from leads.cleaner import deduplicate
+from leads.discovery import classify_lead, information_confidence
 from leads.scorer import score
 from enrichment.email_verifier import validate as validate_email
 from ai.gemini_client import GeminiClient
@@ -146,6 +148,12 @@ def find_businesses(keyword, country, state, county, city, zip_code, limit,
             f"{name}: {message}" for name, message in report["provider_errors"].items()))
 
     leads = [normalize(record, record.get("source") or "") for record in merged]
+    for lead in leads:
+        lead.update(classify_lead(lead))
+        lead["information_confidence"] = information_confidence(lead, lead.get("verified_facts") or [])
+        lead.setdefault("verified_facts", [lead.get(key) for key in ("business_name", "industry", "address") if lead.get(key)])
+        lead.setdefault("inferred_opportunities", [])
+        lead.setdefault("unknowns", [key for key in ("website", "email", "phone", "industry", "description") if not lead.get(key)])
     if quantity_enabled and limit:
         leads = leads[: max(1, int(limit))]
 

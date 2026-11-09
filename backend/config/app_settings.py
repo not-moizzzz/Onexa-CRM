@@ -105,7 +105,7 @@ SCHEMA = {
     "unsubscribe_base_url": ("https://onexacrm.fineestimating.com", _str(300)),
     # Drafts that pass every check are created ready to send; you still
     # confirm each send. Off = every draft needs its own Approve click.
-    "auto_approve_drafts": (True, _bool),
+    "auto_approve_drafts": (False, _bool),
     # Warm-up / test emails may only go to these (your own) addresses
     "warmup_test_recipients": ([], _email_list),
 }

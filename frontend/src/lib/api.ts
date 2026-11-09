@@ -254,6 +254,19 @@ export const api = {
   lead: (id: number) => get<Lead>(`/api/leads/${id}`),
   recentQualified: (limit = 50) =>
     get<{ leads: Lead[] }>(`/api/leads/recent-qualified?limit=${limit}`),
+  discoveryLeads: (category?: string, q = "") =>
+    get<{ leads: Lead[]; counts: Record<string, number> }>(`/api/discovery/leads${category ? `?category=${encodeURIComponent(category)}` : ""}${q ? `${category ? "&" : "?"}q=${encodeURIComponent(q)}` : ""}`),
+  discoveryDrafts: (channel: string, status?: string) =>
+    get<{ drafts: Draft[]; counts: Record<string, number> }>(`/api/discovery/drafts?channel=${encodeURIComponent(channel)}${status ? `&status=${encodeURIComponent(status)}` : ""}`),
+  startDiscoveryReview: (body: { draft_ids: number[]; sender_account_id: number }) =>
+    post<{ session_id: string; sender_account: SenderAccount; draft_ids: number[]; total: number; status: string }>("/api/discovery/review-sessions", body),
+  discoveryReviewSession: (sessionId: string) =>
+    get<{ session_id: string; sender_account: SenderAccount; drafts: Draft[]; total: number; counts: Record<string, number>; all_approved: boolean }>(`/api/discovery/review-sessions/${encodeURIComponent(sessionId)}`),
+  sendDiscoveryReviewSession: (sessionId: string, body: { draft_ids: number[]; dry_run: boolean; confirm_live_send: boolean }) =>
+    post<Job<DraftSendResult>>(`/api/discovery/review-sessions/${encodeURIComponent(sessionId)}/send`, body),
+  createWhatsAppDraft: (body: { lead_id: number; body: string }) =>
+    post<{ draft: { id: number; lead_id: number; phone: string; body: string; status: string; context: Record<string, unknown> } }>("/api/discovery/whatsapp-drafts", body),
+  whatsappDrafts: () => get<{ drafts: Array<{ id: number; lead_id: number; phone: string; body: string; status: string; context: Record<string, unknown> }> }>("/api/discovery/whatsapp-drafts"),
   discardedLeads: (limit = 200) =>
     get<{ leads: Lead[] }>(`/api/leads/discarded?limit=${limit}`),
   discardLead: (id: number, body: { reason?: string; note?: string }) =>
@@ -284,6 +297,7 @@ export const api = {
     return get<{ drafts: Draft[]; counts: Record<DraftStatus, number> }>(`/api/drafts${qs ? `?${qs}` : ""}`);
   },
   draft: (id: number) => get<Draft>(`/api/drafts/${id}`),
+  discoveryDraft: (id: number) => get<Draft>(`/api/discovery/drafts/${id}`),
   generateDrafts: (req: {
     lead_ids: number[];
     sender_account_id?: number | null;

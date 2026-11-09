@@ -123,6 +123,8 @@ def build_content(lead, recipient_type, proposal_id, account_id, ai=None,
     ident = _identity_for(account_id)
     email = str(recipient_email or lead.get("email") or "").strip().lower()
     history = odb.contact_history([email]).get(email)
+    if (ctx or {}).get("discovery_channel"):
+        history = None
     extra = "\n".join(x for x in (s["ai_extra_instructions"], instructions) if x)
     if kind == "manual":
         # Greet only with what the user typed, never with stored lead data.
@@ -132,6 +134,18 @@ def build_content(lead, recipient_type, proposal_id, account_id, ai=None,
     def fallback():
         if kind == "manual":
             return general_intro_email(recipient_name(lead), ident, proposal_id)
+        if ctx.get("discovery_channel") in {"WEBSITE", "EMAIL"}:
+            name = str(lead.get("contact_name") or "there").strip()
+            business = str(lead.get("business_name") or "your business").strip()
+            facts = ctx.get("verified_facts") or []
+            observation = str(facts[0])[:160] if facts else f"I came across your business listing in {lead.get('city') or lead.get('state') or lead.get('country') or 'your area'}"
+            subject = f"A quick idea for {business}"
+            body = (f"Hi {name},\n\n{observation}. I’m reaching out from {ident.get('company') or 'ONEXA'} "
+                    "to introduce our work helping businesses explore practical ways to grow, work more intelligently, "
+                    "and simplify repetitive tasks with tailored software, AI, and automation. If useful, would you be "
+                    "open to a brief conversation about opportunities that may fit your business?\n\n"
+                    f"{ident.get('name') or 'ONEXA Team'}\n{ident.get('company') or 'ONEXA'}")
+            return subject, body
         return template_email(lead, load_template(), ident, proposal)
 
     if ai is not None:
@@ -207,7 +221,7 @@ def _ai_notes(lead):
 def generate_drafts(lead_ids, sender_account_id=None, recipient_type=None,
                     progress: Callable = _noop, log: Callable = _noop, ai_factory=None,
                     proposal_id=None, campaign_name="", tone="", campaign_id=None,
-                    search_criteria=None):
+                    search_criteria=None, channel=None):
     """
     Create one draft per lead in a new campaign.
 
@@ -250,9 +264,9 @@ def generate_drafts(lead_ids, sender_account_id=None, recipient_type=None,
             reason = "No email address."
         elif odb.is_suppressed(email):
             reason = "Address is on the suppression list."
-        elif already and s["block_previously_contacted"]:
+        elif not channel and already and s["block_previously_contacted"]:
             reason = "This address was already emailed (turn off 'Block previously contacted' in Settings for follow-ups)."
-        elif not already and str(lead.get("email_status") or "").upper() not in ("VALID", "VERIFIED"):
+        elif not channel and not already and str(lead.get("email_status") or "").upper() not in ("VALID", "VERIFIED"):
             reason = f"Email status is {lead.get('email_status') or 'UNKNOWN'}."
         else:
             existing = odb.active_draft_for_lead(lead["id"])
@@ -292,10 +306,61 @@ def generate_drafts(lead_ids, sender_account_id=None, recipient_type=None,
 
             pid = str(proposal_id) if forced_proposal else str(lead.get("proposal_id") or "")
             category = forced_proposal.get("category", "") if forced_proposal else (lead.get("proposal_category") or "")
-            log(f"Generating draft for {name} -> {email}")
-            subject, body, source, ai_error = build_content(lead, rtype, pid, account_id, ai, tone=tone)
             ctx = _context(lead, rtype, rsource, evidence, pid, h)
             ctx.update(kind="bulk", tone=tone or "")
+            if channel:
+                routing = classify_lead(lead)
+                if channel != routing["business_lead_type"]:
+                    raise OutreachError(f"Lead routes to {routing['business_lead_type']}, not {channel}.")
+                verified_facts = lead.get("verified_facts") or [lead.get(key) for key in ("business_name", "industry", "address", "description") if lead.get(key)]
+                ctx.update(discovery_channel=channel, business_lead_type=channel,
+                           information_confidence=lead.get("information_confidence") or information_confidence(lead, verified_facts),
+                           verified_facts=verified_facts, inferred_opportunities=lead.get("inferred_opportunities") or [],
+                           unknowns=lead.get("unknowns") or [], contact_history_informational=h)
+                if channel == "WEBSITE":
+                    ctx.update(kind="website", website=lead.get("website") or "")
+                else:
+                    ctx["kind"] = "listing"
+                if ctx["information_confidence"] == "LOW":
+                    ctx["low_information_warning"] = "Limited business information found. Please review carefully before sending."
+            log(f"Generating draft for {name} -> {email}")
+            subject, body, source, ai_error = build_content(lead, rtype, pid, account_id, ai, tone=tone, ctx=ctx)
+            if channel:
+                routing = classify_lead(lead)
+                if channel != routing["business_lead_type"]:
+                    raise OutreachError(f"Lead routes to {routing['business_lead_type']}, not {channel}.")
+                if channel == "WEBSITE":
+                    try:
+                        from scraper.website_scraper import WebsiteScraper
+                        research = WebsiteScraper().scrape(lead.get("website") or "")
+                        if isinstance(research, dict) and not research.get("error"):
+                            verified = [str(research.get(key))[:500] for key in ("title", "description", "services", "emails") if research.get(key)]
+                            ctx_research = {"website_status": "accessible", "website_research": research, "verified_facts": verified,
+                                            "unknowns": [key for key in ("target_customers", "business_model", "inquiry_process", "booking_process") if not research.get(key)],
+                                            "inferred_opportunities": []}
+                        else:
+                            ctx_research = {"website_status": "unavailable", "website_research": {}, "verified_facts": []}
+                    except Exception as exc:
+                        ctx_research = {"website_status": "unavailable", "website_research_error": str(exc)[:300], "website_research": {}, "verified_facts": []}
+                else:
+                    ctx_research = {"website_status": "missing", "website_research": {}, "verified_facts": []}
+                ctx.update(
+                    discovery_channel=channel,
+                    business_lead_type=channel,
+                    information_confidence=lead.get("information_confidence") or information_confidence(lead, ctx_research.get("verified_facts")),
+                    verified_facts=lead.get("verified_facts") or ctx_research.get("verified_facts") or [],
+                    inferred_opportunities=lead.get("inferred_opportunities") or [],
+                    unknowns=lead.get("unknowns") or [],
+                    contact_history_informational=h,
+                    **ctx_research,
+                )
+                if channel == "WEBSITE":
+                    ctx["kind"] = "website"
+                    ctx["website"] = lead.get("website")
+                elif channel == "EMAIL":
+                    ctx["kind"] = "listing"
+                if ctx["information_confidence"] == "LOW":
+                    ctx["low_information_warning"] = "Limited business information found. Please review carefully before sending."
             draft = new_draft({
                 "lead_id": lead["id"],
                 "recipient_email": email,
@@ -340,7 +405,8 @@ def campaign_name_from_criteria(criteria):
 def new_draft(data):
     """Save a freshly generated draft; approve it right away when allowed."""
     draft = odb.create_draft({**data, "status": odb.AWAITING_REVIEW})
-    _auto_approve(draft["id"])
+    if not (data.get("context") or {}).get("discovery_channel"):
+        _auto_approve(draft["id"])
     return odb.get_draft(draft["id"])
 
 
@@ -491,6 +557,11 @@ def update(draft_id, patch):
         fields["status"] = odb.AWAITING_REVIEW
         fields["approved_at"] = None
     odb.update_draft(draft_id, fields, only_if_status=odb.EDITABLE_STATES)
+    if (d.get("context") or {}).get("discovery_channel"):
+        odb.add_draft_history(draft_id, "edited", {"subject": fields.get("subject", d.get("subject")),
+                                                     "body": fields.get("body", d.get("body")),
+                                                     "recipient_email": fields.get("recipient_email", d.get("recipient_email")),
+                                                     "sender_account_id": fields.get("sender_account_id", d.get("sender_account_id"))})
     if d["status"] == odb.APPROVED:
         _auto_approve(draft_id)
     return get_draft(draft_id)
@@ -612,6 +683,8 @@ def approve(draft_id, allow_repeat=None):
         raise OutreachError(" ".join(problems))
     odb.update_draft(draft_id, {"status": odb.APPROVED, "approved_at": now_iso()},
                      only_if_status=(odb.AWAITING_REVIEW, odb.DRAFT, odb.APPROVED))
+    if (d.get("context") or {}).get("discovery_channel"):
+        odb.add_draft_history(draft_id, "approved", {"subject": d.get("subject"), "recipient_email": d.get("recipient_email"), "sender_account_id": d.get("sender_account_id")})
     return get_draft(draft_id)
 
 

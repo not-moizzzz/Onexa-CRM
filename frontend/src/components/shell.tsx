@@ -17,7 +17,8 @@ import { applyLayout, DEFAULT_LAYOUT, LAYOUT_KEY } from "@/lib/layout";
 
 const NAV: { href: string; label: string; icon: string; section?: string }[] = [
   { href: "/", label: "Dashboard", icon: "▦" },
-  { href: "/leads", label: "Google leads", icon: "⌕" },
+  { href: "/discovery", label: "Business Discovery", icon: "?" },
+  { href: "/leads", label: "Google leads", icon: "?" },
   { href: "/business-website-extractor", label: "Directory leads", icon: "↗" },
   { href: "/website-outreach", label: "Website Outreach", icon: "🌐" },
   { href: "/manual-email", label: "Manual Email", icon: "✎" },

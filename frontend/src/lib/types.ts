@@ -31,6 +31,15 @@ export interface Lead {
   zip_code: string;
   linkedin_url: string;
   source: string;
+  business_lead_type?: "WEBSITE" | "EMAIL" | "WHATSAPP" | "NO_CONTACT";
+  website_status?: string;
+  information_confidence?: "HIGH" | "MEDIUM" | "LOW";
+  information_confidence_reason?: string;
+  verified_facts?: string[];
+  inferred_opportunities?: string[];
+  unknowns?: string[];
+  sources?: string[];
+  provider_ids?: string[];
   /** Which FIND BUSINESSES run produced this lead (search_runs.id). */
   search_batch?: string;
   lead_score: number;

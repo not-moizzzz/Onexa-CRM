@@ -1,0 +1,76 @@
+import unittest
+import os
+import sys
+import tempfile
+from pathlib import Path
+
+from leads.discovery import classify_lead, information_confidence, usable_email, usable_website
+
+
+class DiscoveryRoutingTests(unittest.TestCase):
+    def route(self, website, email, phone, status="VALID", accessible=None):
+        return classify_lead({"website": website, "email": email, "phone": phone, "email_status": status}, website_accessible=accessible)["business_lead_type"]
+
+    def test_exact_routing_matrix(self):
+        self.assertEqual(self.route("https://site.test", "a@b.test", "1"), "WEBSITE")
+        self.assertEqual(self.route("https://site.test", "a@b.test", ""), "WEBSITE")
+        self.assertEqual(self.route("https://site.test", "", "1"), "WHATSAPP")
+        self.assertEqual(self.route("https://site.test", "", ""), "NO_CONTACT")
+        self.assertEqual(self.route("", "a@b.test", "1"), "EMAIL")
+        self.assertEqual(self.route("", "a@b.test", ""), "EMAIL")
+        self.assertEqual(self.route("", "", "1"), "WHATSAPP")
+        self.assertEqual(self.route("", "", ""), "NO_CONTACT")
+
+    def test_invalid_email_and_failed_website_are_unavailable(self):
+        self.assertEqual(self.route("https://site.test", "bad", "1"), "WHATSAPP")
+        self.assertEqual(self.route("https://site.test", "a@b.test", "1", accessible=False), "EMAIL")
+        self.assertFalse(usable_email("a@example.com"))
+        self.assertFalse(usable_website("not a url"))
+
+    def test_confidence_uses_evidence_not_score(self):
+        self.assertEqual(information_confidence({"business_name": "Cafe"}), "LOW")
+        self.assertEqual(information_confidence({"business_name": "Cafe", "city": "Lahore", "industry": "Cafe"}, ["Cafe listing"]), "MEDIUM")
+
+    def test_contact_history_does_not_change_classification(self):
+        lead = {"website": "", "email": "a@b.test", "phone": "", "email_status": "VALID"}
+        before = classify_lead(lead)
+        lead["email_sent"] = 1
+        lead["campaign_id"] = "old-campaign"
+        self.assertEqual(classify_lead(lead), before)
+
+    def test_existing_contact_history_does_not_hide_discovery(self):
+        # Exercise the read endpoint against a private temporary SQLite DB.
+        os.environ["DATABASE_PATH"] = str(Path(tempfile.mkdtemp()) / "leads.sqlite")
+        os.environ["AUTH_ENABLED"] = "false"
+        import config.settings as config_settings
+        from dataclasses import replace
+        from fastapi.testclient import TestClient
+        from api.main import app
+        import database.db as db
+        from models.lead import normalize
+
+        original = config_settings.settings.database_path
+        object.__setattr__(config_settings.settings, "database_path", Path(os.environ["DATABASE_PATH"]))
+        try:
+            db.init_db()
+            rows = [
+                normalize({"business_name": "Web Co", "website": "https://web.test", "email": "web@web.test", "email_status": "VALID", "phone": "111"}, "test"),
+                normalize({"business_name": "Email Co", "email": "email@email.test", "email_status": "VALID"}, "test"),
+                normalize({"business_name": "Phone Co", "phone": "222"}, "test"),
+                normalize({"business_name": "No Contact Co"}, "test"),
+            ]
+            db.upsert_leads(rows)
+            with TestClient(app) as client:
+                result = client.get("/api/discovery/leads?category=EMAIL")
+                self.assertEqual(result.status_code, 200)
+                self.assertEqual([row["business_name"] for row in result.json()["leads"]], ["Email Co"])
+                all_rows = client.get("/api/discovery/leads")
+                self.assertEqual(all_rows.status_code, 200)
+                self.assertEqual(len(all_rows.json()["leads"]), 4)
+                self.assertEqual(all_rows.json()["counts"]["WHATSAPP"], 1)
+        finally:
+            object.__setattr__(config_settings.settings, "database_path", original)
+
+
+if __name__ == "__main__":
+    unittest.main()

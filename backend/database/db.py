@@ -35,7 +35,10 @@ EXTRA_FIELDS = (
     "qualified_at discard_reason discarded_at previous_status "
     # Multi-source discovery: provenance and location of the physical place.
     "street latitude longitude sources provider_ids field_sources "
-    "first_discovered_at last_discovered_at discovery_count"
+    "first_discovered_at last_discovered_at discovery_count "
+    "business_lead_type website_status email_confidence email_confidence_reason "
+    "research_summary verified_facts inferred_opportunities unknowns research_updated_at "
+    "source_metadata_by_source"
 ).split()
 
 FIELDS = FIELDS + EXTRA_FIELDS

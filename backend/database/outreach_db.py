@@ -67,11 +67,25 @@ def init_outreach():
                 error TEXT,
                 message_id TEXT,
                 campaign_id TEXT,
+                review_session_id TEXT,
+                information_confidence TEXT,
+                classification TEXT,
+                whatsapp_message TEXT,
+                approved_by TEXT,
                 created_at TEXT,
                 updated_at TEXT,
                 approved_at TEXT,
                 sent_at TEXT
             );
+            CREATE TABLE IF NOT EXISTS email_draft_history (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                draft_id INTEGER NOT NULL,
+                actor TEXT,
+                action TEXT NOT NULL,
+                snapshot TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS ix_draft_history_draft ON email_draft_history(draft_id,created_at);
             CREATE INDEX IF NOT EXISTS ix_drafts_status ON email_drafts(status);
             CREATE INDEX IF NOT EXISTS ix_drafts_lead ON email_drafts(lead_id);
 
@@ -233,6 +247,22 @@ def init_outreach():
             CREATE INDEX IF NOT EXISTS ix_website_batch_items_batch ON website_outreach_batch_items(batch_id, position);
             """
         )
+        draft_columns = {row[1] for row in c.execute("PRAGMA table_info(email_drafts)")}
+        for column in ("review_session_id", "information_confidence", "classification", "whatsapp_message", "approved_by"):
+            if column not in draft_columns:
+                c.execute(f"ALTER TABLE email_drafts ADD COLUMN {column} TEXT")
+        c.execute("""CREATE TABLE IF NOT EXISTS whatsapp_drafts (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            lead_id INTEGER,
+            phone TEXT NOT NULL,
+            body TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'AWAITING_REVIEW',
+            context TEXT,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            UNIQUE(lead_id, phone)
+        )""")
+        c.execute("CREATE INDEX IF NOT EXISTS ix_whatsapp_drafts_status ON whatsapp_drafts(status)")
         # Columns added by later versions; existing databases get them
         # without any data being changed.
         for table, cols in (
@@ -438,11 +468,50 @@ def cancel_draft(draft_id):
     return get_draft(draft_id)
 
 
+def add_draft_history(draft_id, action, snapshot, actor=None):
+    init_outreach()
+    _exec("INSERT INTO email_draft_history(draft_id,actor,action,snapshot,created_at) VALUES(?,?,?,?,?)",
+          (int(draft_id), str(actor or ""), str(action), json.dumps(snapshot or {}, ensure_ascii=False), now_iso()))
+
+
+def draft_history(draft_id):
+    init_outreach()
+    rows = _rows("SELECT actor,action,snapshot,created_at FROM email_draft_history WHERE draft_id=? ORDER BY id", (int(draft_id),))
+    for row in rows:
+        try:
+            row["snapshot"] = json.loads(row.get("snapshot") or "{}")
+        except (TypeError, ValueError):
+            row["snapshot"] = {}
+    return rows
+
+
 def draft_counts():
     out = {s: 0 for s in ALL_STATES}
     for r in _rows("SELECT status, COUNT(*) AS n FROM email_drafts GROUP BY status"):
         out[r["status"]] = r["n"]
     return out
+
+
+def whatsapp_drafts():
+    init_outreach()
+    items = _rows("SELECT * FROM whatsapp_drafts ORDER BY updated_at DESC,id DESC")
+    for item in items:
+        try:
+            item["context"] = json.loads(item.get("context") or "{}")
+        except (TypeError, ValueError):
+            item["context"] = {}
+    return items
+
+
+def create_whatsapp_draft(data):
+    init_outreach()
+    now = now_iso()
+    _exec(
+        "INSERT INTO whatsapp_drafts(lead_id,phone,body,status,context,created_at,updated_at) VALUES(?,?,?,'AWAITING_REVIEW',?,?,?) "
+        "ON CONFLICT(lead_id,phone) DO UPDATE SET body=excluded.body,status='AWAITING_REVIEW',context=excluded.context,updated_at=excluded.updated_at",
+        (int(data["lead_id"]), str(data["phone"]), str(data["body"]), json.dumps(data.get("context") or {}), now, now),
+    )
+    return next(item for item in whatsapp_drafts() if item["lead_id"] == int(data["lead_id"]) and item["phone"] == str(data["phone"]))
 
 
 # ============================================================
