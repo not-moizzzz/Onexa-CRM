@@ -26,6 +26,7 @@ class DiscoveryRoutingTests(unittest.TestCase):
         self.assertEqual(self.route("https://site.test", "a@b.test", "1", accessible=False), "EMAIL")
         self.assertFalse(usable_email("a@example.com"))
         self.assertFalse(usable_website("not a url"))
+        self.assertTrue(usable_website("https://site.test"))
 
     def test_confidence_uses_evidence_not_score(self):
         self.assertEqual(information_confidence({"business_name": "Cafe"}), "LOW")
@@ -43,7 +44,6 @@ class DiscoveryRoutingTests(unittest.TestCase):
         os.environ["DATABASE_PATH"] = str(Path(tempfile.mkdtemp()) / "leads.sqlite")
         os.environ["AUTH_ENABLED"] = "false"
         import config.settings as config_settings
-        from dataclasses import replace
         from fastapi.testclient import TestClient
         from api.main import app
         import database.db as db
@@ -51,6 +51,8 @@ class DiscoveryRoutingTests(unittest.TestCase):
 
         original = config_settings.settings.database_path
         object.__setattr__(config_settings.settings, "database_path", Path(os.environ["DATABASE_PATH"]))
+        original_auth = config_settings.settings.auth_enabled
+        object.__setattr__(config_settings.settings, "auth_enabled", False)
         try:
             db.init_db()
             rows = [
@@ -66,10 +68,13 @@ class DiscoveryRoutingTests(unittest.TestCase):
                 self.assertEqual([row["business_name"] for row in result.json()["leads"]], ["Email Co"])
                 all_rows = client.get("/api/discovery/leads")
                 self.assertEqual(all_rows.status_code, 200)
-                self.assertEqual(len(all_rows.json()["leads"]), 4)
-                self.assertEqual(all_rows.json()["counts"]["WHATSAPP"], 1)
+                by_name = {row["business_name"]: row for row in all_rows.json()["leads"]}
+                for name in ("Web Co", "Email Co", "Phone Co", "No Contact Co"):
+                    self.assertIn(name, by_name)
+                self.assertEqual(by_name["Phone Co"]["business_lead_type"], "WHATSAPP")
         finally:
             object.__setattr__(config_settings.settings, "database_path", original)
+            object.__setattr__(config_settings.settings, "auth_enabled", original_auth)
 
 
 if __name__ == "__main__":

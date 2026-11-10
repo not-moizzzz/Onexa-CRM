@@ -614,6 +614,10 @@ def discovery_drafts_generate(req: GenerateIn):
         raise HTTPException(422, "Select Website Leads, Email Leads, or WhatsApp Leads.")
     if req.channel in {"WEBSITE", "EMAIL"} and not req.sender_account_id:
         raise HTTPException(422, "Choose a sending account before generating email drafts.")
+    if req.channel in {"WEBSITE", "EMAIL"}:
+        account = _call(accounts.get_account, req.sender_account_id, False)
+        if not account.get("is_active"):
+            raise HTTPException(422, "Selected sending account is disabled.")
     return drafts_generate(req)
 
 
@@ -625,19 +629,13 @@ class BulkReviewStartIn(BaseModel):
 @router.post("/api/discovery/review-sessions", status_code=201)
 def review_session_start(req: BulkReviewStartIn):
     account = _call(accounts.get_account, req.sender_account_id, False)
+    if not account.get("is_active"):
+        raise HTTPException(422, "Selected sending account is disabled.")
+    try:
+        session_id = odb.create_discovery_review_session(req.draft_ids, req.sender_account_id)
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
     drafts = [odb.get_draft(draft_id) for draft_id in dict.fromkeys(req.draft_ids)]
-    if any(not draft for draft in drafts):
-        raise HTTPException(404, "One or more drafts were not found.")
-    session_id = f"review-{now_iso()}"
-    for draft in drafts:
-        if draft["status"] not in (odb.AWAITING_REVIEW, odb.DRAFT, odb.APPROVED):
-            raise HTTPException(409, f"Draft {draft['id']} is not available for review.")
-        context = dict(draft.get("context") or {})
-        context["review_session_id"] = session_id
-        odb.update_draft(draft["id"], {"sender_account_id": req.sender_account_id,
-                                      "context": context,
-                                      "status": odb.AWAITING_REVIEW, "approved_at": None},
-                         only_if_status=odb.EDITABLE_STATES)
     return {"session_id": session_id, "sender_account": account,
             "draft_ids": [draft["id"] for draft in drafts], "total": len(drafts),
             "status": "IN_REVIEW"}

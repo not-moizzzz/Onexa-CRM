@@ -514,6 +514,32 @@ def create_whatsapp_draft(data):
     return next(item for item in whatsapp_drafts() if item["lead_id"] == int(data["lead_id"]) and item["phone"] == str(data["phone"]))
 
 
+def create_discovery_review_session(draft_ids, sender_account_id):
+    """Atomically pin editable drafts to one account/session for sequential human review."""
+    import uuid
+    init_outreach()
+    session_id = f"review-{uuid.uuid4().hex[:16]}"
+    with con() as connection:
+        connection.execute("BEGIN IMMEDIATE")
+        for draft_id in dict.fromkeys(int(value) for value in draft_ids):
+            row = connection.execute("SELECT status,context FROM email_drafts WHERE id=?", (draft_id,)).fetchone()
+            if not row:
+                raise ValueError(f"Draft {draft_id} was not found.")
+            if row[0] not in (DRAFT, AWAITING_REVIEW, APPROVED):
+                raise ValueError(f"Draft {draft_id} is no longer editable.")
+            try:
+                context = json.loads(row[1] or "{}")
+            except (TypeError, ValueError):
+                context = {}
+            if not context.get("discovery_channel"):
+                raise ValueError(f"Draft {draft_id} is not a discovery draft.")
+            context["review_session_id"] = session_id
+            connection.execute("UPDATE email_drafts SET sender_account_id=?, status=?, approved_at=NULL, context=?, updated_at=? WHERE id=?",
+                               (int(sender_account_id), AWAITING_REVIEW, json.dumps(context, ensure_ascii=False), now_iso(), draft_id))
+        connection.commit()
+    return session_id
+
+
 # ============================================================
 # CAMPAIGNS
 # ============================================================

@@ -150,6 +150,7 @@ def find_businesses(keyword, country, state, county, city, zip_code, limit,
     leads = [normalize(record, record.get("source") or "") for record in merged]
     for lead in leads:
         lead.update(classify_lead(lead))
+        lead["website_status"] = "unknown" if lead.get("website") else "missing"
         lead["information_confidence"] = information_confidence(lead, lead.get("verified_facts") or [])
         lead.setdefault("verified_facts", [lead.get(key) for key in ("business_name", "industry", "address") if lead.get(key)])
         lead.setdefault("inferred_opportunities", [])
