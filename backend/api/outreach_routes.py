@@ -618,6 +618,8 @@ def discovery_drafts_generate(req: GenerateIn):
         account = _call(accounts.get_account, req.sender_account_id, False)
         if not account.get("is_active"):
             raise HTTPException(422, "Selected sending account is disabled.")
+    if req.channel == "WHATSAPP":
+        raise HTTPException(422, "Create WhatsApp message drafts through /api/discovery/whatsapp-drafts; email sending is not available for phone-only leads.")
     return drafts_generate(req)
 
 
