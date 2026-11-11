@@ -161,6 +161,13 @@ def build_content(lead, recipient_type, proposal_id, account_id, ai=None,
                     {**m, "email": email}, ident, proposal_id, tone, m.get("purpose") or "introduction", extra,
                     alternative_of, min(s["ai_max_words"], 150), part, current, seed=f"{email}{ctx.get('variant_seed', '')}")
                 subject, body = finish(ai, prompt, recipient_name(lead), ident, part, current)
+            elif kind == "listing" and ctx.get("discovery_channel") == "EMAIL":
+                facts = "; ".join(str(value) for value in (ctx.get("verified_facts") or []) if value)
+                prompt = (f"Write a concise, honest introductory email to {email}. Business: {lead.get('business_name')}. "
+                          f"Verified directory facts: {facts or 'limited information available'}. Do not claim to have visited a website. "
+                          "Do not invent needs, operations, or problems. Introduce ONEXA only in relevant, modest terms and invite a conversation about future goals.")
+                subject = f"Introduction for {lead.get('business_name') or 'your business'}"
+                body = finish(ai, prompt, recipient_name(lead), ident, part, current)[1]
             else:
                 lines = _json_list(lead.get("proposal_lines")) if str(lead.get("proposal_id") or "") == str(proposal_id or "") else []
                 subject, body = generate_email(
@@ -258,20 +265,42 @@ def generate_drafts(lead_ids, sender_account_id=None, recipient_type=None,
         reason = None
         h = history.get(email.lower(), {"state": "new"})
         already = int(lead.get("email_sent") or 0) == 1 or h["state"] == "previously_contacted"
-        if str(lead.get("lead_status") or "").upper() == "DISCARDED":
+        if channel != "DISCOVERY" and str(lead.get("lead_status") or "").upper() == "DISCARDED":
             reason = "Lead was discarded. Restore it before writing an email."
         elif not email:
             reason = "No email address."
         elif odb.is_suppressed(email):
             reason = "Address is on the suppression list."
-        elif not channel and already and s["block_previously_contacted"]:
+        elif channel and not usable_email(email, status=lead.get("email_status"), verified=str(lead.get("email_status") or "").upper() in {"VALID", "VERIFIED"}):
+            reason = "Email is invalid; update or verify it before drafting."
+        elif channel == "DISCOVERY" and not usable_email(email, status=lead.get("email_status"), verified=str(lead.get("email_status") or "").upper() in {"VALID", "VERIFIED"}):
+            reason = "Email is invalid or unverified; discovery drafts require a verified address."
+        elif channel != "DISCOVERY" and already and s["block_previously_contacted"]:
             reason = "This address was already emailed (turn off 'Block previously contacted' in Settings for follow-ups)."
-        elif not channel and not already and str(lead.get("email_status") or "").upper() not in ("VALID", "VERIFIED"):
+        elif channel != "DISCOVERY" and str(lead.get("email_status") or "").upper() not in ("VALID", "VERIFIED"):
             reason = f"Email status is {lead.get('email_status') or 'UNKNOWN'}."
         else:
             existing = odb.active_draft_for_lead(lead["id"])
             if existing:
                 reason = f"Already has an open draft (#{existing['id']}, {existing['status']})."
+        lead_channel = channel
+        if channel == "DISCOVERY":
+            site_state = None
+            if lead.get("website"):
+                from leads.discovery import website_accessible
+                site_state = website_accessible(lead.get("website"))
+            email_status = str(lead.get("email_status") or "").upper()
+            lead_channel = classify_lead(lead, website_accessible=site_state, email_verified=email_status in {"VALID", "VERIFIED"})["business_lead_type"]
+        if not reason and lead_channel in {"WEBSITE", "EMAIL"}:
+            site_state = None
+            if lead.get("website"):
+                from leads.discovery import website_accessible
+                site_state = website_accessible(lead.get("website"))
+            email_status = str(lead.get("email_status") or "").upper()
+            route = classify_lead(lead, website_accessible=site_state, email_verified=email_status in {"VALID", "VERIFIED"})
+            expected = lead_channel
+            if expected != route["business_lead_type"]:
+                reason = f"Lead now routes to {route['business_lead_type']}, not {expected}."
         if reason:
             skipped.append({"lead_id": lead["id"], "business": name, "reason": reason})
             log(f"Skipped {name}: {reason}")
@@ -308,59 +337,28 @@ def generate_drafts(lead_ids, sender_account_id=None, recipient_type=None,
             category = forced_proposal.get("category", "") if forced_proposal else (lead.get("proposal_category") or "")
             ctx = _context(lead, rtype, rsource, evidence, pid, h)
             ctx.update(kind="bulk", tone=tone or "")
-            if channel:
+            if lead_channel in {"WEBSITE", "EMAIL"}:
                 routing = classify_lead(lead)
-                if channel != routing["business_lead_type"]:
-                    raise OutreachError(f"Lead routes to {routing['business_lead_type']}, not {channel}.")
-                verified_facts = lead.get("verified_facts") or [lead.get(key) for key in ("business_name", "industry", "address", "description") if lead.get(key)]
-                ctx.update(discovery_channel=channel, business_lead_type=channel,
-                           information_confidence=lead.get("information_confidence") or information_confidence(lead, verified_facts),
-                           verified_facts=verified_facts, inferred_opportunities=lead.get("inferred_opportunities") or [],
-                           unknowns=lead.get("unknowns") or [], contact_history_informational=h)
-                if channel == "WEBSITE":
-                    ctx.update(kind="website", website=lead.get("website") or "")
+                if lead_channel == "WEBSITE":
+                    from scraper.website_scraper import WebsiteScraper
+                    research = WebsiteScraper().scrape(lead.get("website") or "")
+                    if not isinstance(research, dict) or research.get("error"):
+                        raise OutreachError("Website research failed; this lead must be reclassified before drafting.")
+                    facts = [str(research.get(key))[:500] for key in ("title", "description", "services", "products") if research.get(key)]
+                    unknowns = [key for key in ("customers", "business_model", "workflow") if not research.get(key)]
+                    ctx.update(kind="website", website=lead.get("website") or "", website_status="accessible", website_research=research)
+                    ctx["website_summary"] = "; ".join(facts)
                 else:
-                    ctx["kind"] = "listing"
+                    facts = [lead.get(key) for key in ("business_name", "industry", "description", "city", "state", "country", "address") if lead.get(key)]
+                    unknowns = [key for key in ("business_model", "products", "customers", "website") if not lead.get(key)]
+                    ctx.update(kind="listing", website_status="missing" if not lead.get("website") else "unavailable", website_research={})
+                ctx.update(discovery_channel=lead_channel, business_lead_type=lead_channel,
+                           information_confidence=information_confidence(lead, facts), verified_facts=facts,
+                           inferred_opportunities=[], unknowns=unknowns, contact_history_informational=h)
                 if ctx["information_confidence"] == "LOW":
-                    ctx["low_information_warning"] = "Limited business information found. Please review carefully before sending."
+                    ctx["low_information_warning"] = "Limited business information found. Manual review required before sending."
             log(f"Generating draft for {name} -> {email}")
             subject, body, source, ai_error = build_content(lead, rtype, pid, account_id, ai, tone=tone, ctx=ctx)
-            if channel:
-                routing = classify_lead(lead)
-                if channel != routing["business_lead_type"]:
-                    raise OutreachError(f"Lead routes to {routing['business_lead_type']}, not {channel}.")
-                if channel == "WEBSITE":
-                    try:
-                        from scraper.website_scraper import WebsiteScraper
-                        research = WebsiteScraper().scrape(lead.get("website") or "")
-                        if isinstance(research, dict) and not research.get("error"):
-                            verified = [str(research.get(key))[:500] for key in ("title", "description", "services", "emails") if research.get(key)]
-                            ctx_research = {"website_status": "accessible", "website_research": research, "verified_facts": verified,
-                                            "unknowns": [key for key in ("target_customers", "business_model", "inquiry_process", "booking_process") if not research.get(key)],
-                                            "inferred_opportunities": []}
-                        else:
-                            ctx_research = {"website_status": "unavailable", "website_research": {}, "verified_facts": []}
-                    except Exception as exc:
-                        ctx_research = {"website_status": "unavailable", "website_research_error": str(exc)[:300], "website_research": {}, "verified_facts": []}
-                else:
-                    ctx_research = {"website_status": "missing", "website_research": {}, "verified_facts": []}
-                ctx.update(
-                    discovery_channel=channel,
-                    business_lead_type=channel,
-                    information_confidence=lead.get("information_confidence") or information_confidence(lead, ctx_research.get("verified_facts")),
-                    verified_facts=lead.get("verified_facts") or ctx_research.get("verified_facts") or [],
-                    inferred_opportunities=lead.get("inferred_opportunities") or [],
-                    unknowns=lead.get("unknowns") or [],
-                    contact_history_informational=h,
-                    **ctx_research,
-                )
-                if channel == "WEBSITE":
-                    ctx["kind"] = "website"
-                    ctx["website"] = lead.get("website")
-                elif channel == "EMAIL":
-                    ctx["kind"] = "listing"
-                if ctx["information_confidence"] == "LOW":
-                    ctx["low_information_warning"] = "Limited business information found. Please review carefully before sending."
             draft = new_draft({
                 "lead_id": lead["id"],
                 "recipient_email": email,

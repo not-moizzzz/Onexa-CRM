@@ -31,7 +31,7 @@ export interface Lead {
   zip_code: string;
   linkedin_url: string;
   source: string;
-  business_lead_type?: "WEBSITE" | "EMAIL" | "WHATSAPP" | "NO_CONTACT";
+  business_lead_type?: "WEBSITE" | "EMAIL" | "CONTACT" | "DISCARDED";
   website_status?: string;
   information_confidence?: "HIGH" | "MEDIUM" | "LOW";
   information_confidence_reason?: string;

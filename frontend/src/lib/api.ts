@@ -256,6 +256,8 @@ export const api = {
     get<{ leads: Lead[] }>(`/api/leads/recent-qualified?limit=${limit}`),
   discoveryLeads: (category?: string, q = "") =>
     get<{ leads: Lead[]; counts: Record<string, number> }>(`/api/discovery/leads${category ? `?category=${encodeURIComponent(category)}` : ""}${q ? `${category ? "&" : "?"}q=${encodeURIComponent(q)}` : ""}`),
+  validateDiscoveryCampaignSelection: (lead_ids: number[]) =>
+    post<{ leads: Lead[]; rejected: Array<{ lead_id: number; business_name: string; category: string; reason: string }> }>("/api/discovery/campaign-selection", { lead_ids }),
   discoveryDrafts: (channel: string, status?: string) =>
     get<{ drafts: Draft[]; counts: Record<string, number> }>(`/api/discovery/drafts?channel=${encodeURIComponent(channel)}${status ? `&status=${encodeURIComponent(status)}` : ""}`),
   startDiscoveryReview: (body: { draft_ids: number[]; sender_account_id: number }) =>
@@ -305,6 +307,9 @@ export const api = {
     proposal_id?: string;
     campaign_name?: string;
     tone?: string;
+    channel?: "WEBSITE" | "EMAIL";
+    discovery?: boolean;
+    search_criteria?: { keyword?: string; state?: string; county?: string };
   }) => post<Job<GenerateResult>>("/api/drafts/generate", req),
   updateDraft: (id: number, body: DraftPatch) => patch<Draft>(`/api/drafts/${id}`, body),
   regenerateDraft: (
@@ -353,7 +358,7 @@ export const api = {
   campaignQueueDetail: (cid: string) => get<CampaignQueueItem>(`/api/campaigns/${encodeURIComponent(cid)}/queue`),
   startCampaign: (cid: string, dry_run: boolean, confirm_live_send = false) =>
     post<CampaignQueueItem>(`/api/campaigns/${encodeURIComponent(cid)}/start`, { dry_run, confirm_live_send }),
-  prepareCampaign: (body: { lead_ids: number[]; sender_account_id: number | null; recipient_type: string; proposal_id: string; campaign_name: string; tone: string; search_criteria?: { keyword?: string; state?: string; county?: string } }) =>
+  prepareCampaign: (body: { lead_ids: number[]; sender_account_id: number | null; recipient_type: string; proposal_id: string; campaign_name: string; tone: string; discovery?: boolean; search_criteria?: { keyword?: string; state?: string; county?: string } }) =>
     post<{ campaign_id: string; status: string; created_at: string; generation_total: number }>("/api/campaigns/prepare", body),
   cancelCampaign: (cid: string) => post<CampaignQueueItem>(`/api/campaigns/${encodeURIComponent(cid)}/cancel`, {}),
   deliverability: () => get<DeliverabilityStats>("/api/deliverability"),

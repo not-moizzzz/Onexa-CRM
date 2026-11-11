@@ -12,11 +12,13 @@ PLACEHOLDER_DOMAINS = {"example.com", "example.org", "example.net", "domain.com"
 _WEBSITE_CACHE = {}
 
 
-def usable_email(value):
+def usable_email(value, *, status="", verified=None):
     email = str(value or "").strip().lower()
     if not EMAIL_RE.fullmatch(email):
         return False
     if email.rsplit("@", 1)[1] in PLACEHOLDER_DOMAINS:
+        return False
+    if verified is False or str(status or "").upper() in {"INVALID", "BOUNCED", "ERROR", "REJECTED", "UNDELIVERABLE", "UNKNOWN", "UNVERIFIED", "PENDING", ""}:
         return False
     return True
 
@@ -62,13 +64,10 @@ def website_accessible(value, *, timeout=8):
 
 def classify_lead(lead, *, website_accessible=None, email_verified=None):
     """Route by contactability only; never run scoring or qualification here."""
-    email_present = usable_email(lead.get("email"))
     email_status = str(lead.get("email_status") or "").upper()
-    # Email validation is only definitive for explicit invalid/error states;
-    # discovered but unverified public emails remain routed for verification/review.
-    email_ok = email_present and (email_verified if email_verified is not None else email_status not in {"INVALID", "BOUNCED", "ERROR", "REJECTED"})
+    email_ok = usable_email(lead.get("email"), status=email_status, verified=email_verified)
     website_present = usable_website(lead.get("website"))
-    website_ok = website_present and website_accessible is not False
+    website_ok = website_present and website_accessible is True
     phone_ok = bool(re.sub(r"\D", "", str(lead.get("phone") or "")))
 
     if website_ok and email_ok:
@@ -76,9 +75,9 @@ def classify_lead(lead, *, website_accessible=None, email_verified=None):
     elif not website_ok and email_ok:
         category = "EMAIL"
     elif not email_ok and phone_ok:
-        category = "WHATSAPP"
+        category = "CONTACT"
     else:
-        category = "NO_CONTACT"
+        category = "DISCARDED"
     return {
         "business_lead_type": category,
         "website_status": "accessible" if website_accessible is True else "unavailable" if website_accessible is False and website_present else "unknown" if website_present else "missing",

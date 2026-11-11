@@ -12,18 +12,19 @@ class DiscoveryRoutingTests(unittest.TestCase):
         return classify_lead({"website": website, "email": email, "phone": phone, "email_status": status}, website_accessible=accessible)["business_lead_type"]
 
     def test_exact_routing_matrix(self):
-        self.assertEqual(self.route("https://site.test", "a@b.test", "1"), "WEBSITE")
-        self.assertEqual(self.route("https://site.test", "a@b.test", ""), "WEBSITE")
-        self.assertEqual(self.route("https://site.test", "", "1"), "WHATSAPP")
-        self.assertEqual(self.route("https://site.test", "", ""), "NO_CONTACT")
+        self.assertEqual(self.route("https://site.test", "a@b.test", "1", accessible=True), "WEBSITE")
+        self.assertEqual(self.route("https://site.test", "a@b.test", "", accessible=True), "WEBSITE")
+        self.assertEqual(self.route("https://site.test", "", "1", accessible=True), "CONTACT")
+        self.assertEqual(self.route("https://site.test", "", "", accessible=True), "DISCARDED")
         self.assertEqual(self.route("", "a@b.test", "1"), "EMAIL")
         self.assertEqual(self.route("", "a@b.test", ""), "EMAIL")
-        self.assertEqual(self.route("", "", "1"), "WHATSAPP")
-        self.assertEqual(self.route("", "", ""), "NO_CONTACT")
+        self.assertEqual(self.route("", "", "1"), "CONTACT")
+        self.assertEqual(self.route("", "", ""), "DISCARDED")
 
     def test_invalid_email_and_failed_website_are_unavailable(self):
-        self.assertEqual(self.route("https://site.test", "bad", "1"), "WHATSAPP")
+        self.assertEqual(self.route("https://site.test", "bad", "1"), "CONTACT")
         self.assertEqual(self.route("https://site.test", "a@b.test", "1", accessible=False), "EMAIL")
+        self.assertEqual(self.route("https://site.test", "a@b.test", "1"), "EMAIL")
         self.assertFalse(usable_email("a@example.com"))
         self.assertFalse(usable_website("not a url"))
         self.assertTrue(usable_website("https://site.test"))
@@ -63,15 +64,18 @@ class DiscoveryRoutingTests(unittest.TestCase):
             ]
             db.upsert_leads(rows)
             with TestClient(app) as client:
-                result = client.get("/api/discovery/leads?category=EMAIL")
+                from unittest.mock import patch
+                with patch("leads.discovery.website_accessible", return_value=True):
+                    result = client.get("/api/discovery/leads?category=EMAIL")
                 self.assertEqual(result.status_code, 200)
                 self.assertEqual([row["business_name"] for row in result.json()["leads"]], ["Email Co"])
-                all_rows = client.get("/api/discovery/leads")
+                with patch("leads.discovery.website_accessible", return_value=True):
+                    all_rows = client.get("/api/discovery/leads")
                 self.assertEqual(all_rows.status_code, 200)
                 by_name = {row["business_name"]: row for row in all_rows.json()["leads"]}
                 for name in ("Web Co", "Email Co", "Phone Co", "No Contact Co"):
                     self.assertIn(name, by_name)
-                self.assertEqual(by_name["Phone Co"]["business_lead_type"], "WHATSAPP")
+                self.assertEqual(by_name["Phone Co"]["business_lead_type"], "CONTACT")
         finally:
             object.__setattr__(config_settings.settings, "database_path", original)
             object.__setattr__(config_settings.settings, "auth_enabled", original_auth)

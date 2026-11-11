@@ -21,7 +21,7 @@ import type { Draft, DraftStatus, GenerateResult, Lead, Proposal, RecipientType,
 
 const MAX_GENERATE = 100;
 
-const STEPS = ["Find Businesses", "Set Up Campaign", "Write Emails"];
+const STEPS = ["Find Businesses", "Select Leads", "Review Emails"];
 
 const TABS: { key: DraftStatus; label: string; hint: string }[] = [
   { key: "APPROVED", label: "Ready to send", hint: "Passed every check. Tick the ones to send, or open one to read or edit it." },
@@ -37,7 +37,7 @@ const errMsg = (e: unknown) => (e instanceof ApiError ? e.message : String(e));
 function isSendable(l: Lead) {
   return (
     l.id != null &&
-    l.lead_status === "QUALIFIED" &&
+    ["WEBSITE", "EMAIL"].includes(String(l.business_lead_type || "")) &&
     ["VALID", "VERIFIED"].includes(String(l.email_status || "").toUpperCase()) &&
     String(l.email || "").trim().length > 0 &&
     !Number(l.email_sent || 0)
@@ -244,12 +244,19 @@ export default function CampaignSetupView({
       setGenError(`Select at most ${MAX_GENERATE} leads at a time.`);
       return;
     }
+    const selectedCategories = new Set(sendable.filter((lead) => ids.includes(Number(lead.id))).map((lead) => lead.business_lead_type));
+    if ([...selectedCategories].some((value) => !["WEBSITE", "EMAIL"].includes(String(value)))) {
+      setGenError("Only Website Leads and Email Leads can be selected for email campaigns.");
+      return;
+    }
     setGenerating(true);
     generatedHere.current = true;
     setGenLeadIds(ids);
     try {
-      await api.prepareCampaign({
+      const job = await api.generateDrafts({
         lead_ids: ids,
+        channel: undefined,
+        discovery: true,
         sender_account_id: settings.account === "" ? null : settings.account,
         recipient_type: settings.recipientType,
         proposal_id: settings.proposal,
@@ -257,8 +264,9 @@ export default function CampaignSetupView({
         ...(searchCriteria ? { search_criteria: searchCriteria } : {}),
         tone: settings.tone,
       });
-      toast.success(`${ids.length} recipient${ids.length === 1 ? "" : "s"} added. Email preparation is running in the background.`, "Campaign started");
-      router.push("/campaign-queue");
+      myJobId.current = job.id;
+      setJobId("drafts", job.id);
+      toast.success(`Draft generation started for ${ids.length} lead${ids.length === 1 ? "" : "s"}. All generated drafts require individual review.`, "Drafts queued");
     } catch (e) {
       if (e instanceof ApiError && e.status === 409 && e.activeJob) {
         setGenError(`Another operation (${e.activeJob.type}) is already running. Wait for it to finish.`);

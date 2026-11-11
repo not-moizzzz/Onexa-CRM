@@ -34,12 +34,20 @@ router = APIRouter()
 def discovery_leads(category: Optional[str] = None, q: str = "", limit: int = Query(500, ge=1, le=5000)):
     """Discovery view is history-independent; contact/qualification never filters visibility."""
     wanted = str(category or "").upper()
-    if wanted and wanted not in {"WEBSITE", "EMAIL", "WHATSAPP", "NO_CONTACT"}:
+    if wanted and wanted not in {"WEBSITE", "EMAIL", "CONTACT", "DISCARDED"}:
         raise HTTPException(422, "Unknown discovery section.")
     leads = get_all()
     rows = []
     for lead in leads:
-        routing = classify_lead(lead)
+        site_state = None
+        if lead.get("website"):
+            try:
+                from leads.discovery import website_accessible
+                site_state = website_accessible(lead.get("website"))
+            except Exception:
+                site_state = False
+        status = str(lead.get("email_status") or "").upper()
+        routing = classify_lead(lead, website_accessible=site_state, email_verified=status in {"VALID", "VERIFIED"})
         if wanted and routing["business_lead_type"] != wanted:
             continue
         if q and q.casefold() not in " ".join(str(lead.get(k) or "") for k in ("business_name", "industry", "city", "state", "country")).casefold():
@@ -53,7 +61,38 @@ def discovery_leads(category: Optional[str] = None, q: str = "", limit: int = Qu
         rows.append(lead)
         if len(rows) >= limit:
             break
-    return {"leads": rows, "counts": {key: sum(1 for row in rows if row["business_lead_type"] == key) for key in ("WEBSITE", "EMAIL", "WHATSAPP", "NO_CONTACT")}}
+    return {"leads": rows, "counts": {key: sum(1 for row in rows if row["business_lead_type"] == key) for key in ("WEBSITE", "EMAIL", "CONTACT", "DISCARDED")}}
+
+
+class CampaignLeadSelection(BaseModel):
+    lead_ids: List[int] = Field(..., min_length=1, max_length=500)
+
+
+@router.post("/api/discovery/campaign-selection")
+def discovery_campaign_selection(req: CampaignLeadSelection):
+    rows = get_by_ids(list(dict.fromkeys(req.lead_ids)))
+    if len(rows) != len(set(req.lead_ids)):
+        raise HTTPException(404, "One or more selected businesses were not found.")
+    allowed, rejected = [], []
+    for lead in rows:
+        site_state = None
+        if lead.get("website"):
+            try:
+                from leads.discovery import website_accessible
+                site_state = website_accessible(lead.get("website"))
+            except Exception:
+                site_state = False
+        email_status = str(lead.get("email_status") or "").upper()
+        email_verified = email_status in {"VALID", "VERIFIED"}
+        route = classify_lead(lead, website_accessible=site_state, email_verified=email_verified)
+        email_status = str(lead.get("email_status") or "").upper()
+        verified_for_campaign = email_status in {"VALID", "VERIFIED"}
+        if route["business_lead_type"] in {"WEBSITE", "EMAIL"} and usable_email(lead.get("email"), status=email_status, verified=verified_for_campaign):
+            allowed.append({**lead, **route})
+        else:
+            rejected.append({"lead_id": lead.get("id"), "business_name": lead.get("business_name"),
+                             "category": route["business_lead_type"], "reason": "Only Website Leads and Email Leads with usable email can enter email campaigns."})
+    return {"leads": allowed, "rejected": rejected}
 
 
 @router.get("/api/discovery/whatsapp-drafts")
@@ -74,8 +113,8 @@ def whatsapp_draft_create(req: WhatsAppDraftIn):
     lead = lead_rows[0]
     route = classify_lead(lead)
     phone = str(lead.get("phone") or "").strip()
-    if route["business_lead_type"] != "WHATSAPP" or not phone:
-        raise HTTPException(422, "This business is not currently classified as a phone-only WhatsApp lead.")
+    if route["business_lead_type"] != "CONTACT" or not phone:
+        raise HTTPException(422, "This business is not currently classified as a Contact Lead.")
     # Draft only. Phone availability is not evidence the number is WhatsApp-enabled.
     context = {"registered_status": "unknown", "information_confidence": information_confidence(lead),
                "verified_facts": [lead.get(k) for k in ("business_name", "industry", "address") if lead.get(k)],
@@ -476,6 +515,38 @@ class GenerateIn(BaseModel):
     search_criteria: Optional[dict] = None
     tone: str = ""
     channel: Optional[str] = None
+    discovery: bool = False
+
+
+def _validate_discovery_campaign_leads(lead_ids):
+    selected = list(dict.fromkeys(int(value) for value in lead_ids))
+    leads = get_by_ids(selected)
+    if len(leads) != len(selected):
+        raise HTTPException(404, "One or more selected businesses were not found.")
+    rejected = []
+    for lead in leads:
+        email_status = str(lead.get("email_status") or "").upper()
+        verified_email = usable_email(lead.get("email"), status=email_status, verified=email_status in {"VALID", "VERIFIED"})
+        site_accessible = None
+        if lead.get("website"):
+            try:
+                from leads.discovery import website_accessible
+                site_accessible = website_accessible(lead.get("website"))
+            except Exception:
+                site_accessible = False
+        route = classify_lead(lead, website_accessible=site_accessible, email_verified=verified_email)
+        if route["business_lead_type"] not in {"WEBSITE", "EMAIL"} or not verified_email:
+            rejected.append(f"{lead.get('business_name') or lead.get('id')}: routes to {route['business_lead_type']} or email is not verified.")
+    if rejected:
+        raise HTTPException(422, "Only Website Leads and Email Leads with verified usable emails may enter campaigns. " + " ".join(rejected))
+    return leads
+
+
+def _discovery_campaign_context(payload):
+    """Re-check selected IDs at worker time; queued data is not an authority."""
+    if not payload.get("discovery"):
+        return
+    _validate_discovery_campaign_leads(payload.get("lead_ids") or [])
 
 
 @router.post("/api/campaigns/prepare", status_code=202)
@@ -489,7 +560,17 @@ def campaign_prepare(req: GenerateIn):
         raise HTTPException(400, "Unknown proposal.")
     if req.tone and req.tone not in TONES:
         raise HTTPException(400, f"tone must be one of {', '.join(TONES)}")
+    if req.channel:
+        _validate_discovery_campaign_leads(req.lead_ids)
+    if req.discovery:
+        if not req.sender_account_id:
+            raise HTTPException(422, "Choose a sender account for discovery campaigns.")
+        account = _call(accounts.get_account, req.sender_account_id, False)
+        if not account.get("is_active"):
+            raise HTTPException(422, "Selected sending account is disabled.")
     payload = req.model_dump()
+    if payload.get("discovery"):
+        payload["channel"] = "DISCOVERY"
     payload["lead_ids"] = list(dict.fromkeys(payload["lead_ids"]))
     if payload.get("search_criteria") is None:
         # Older clients may not send criteria. Use them only when all requested
@@ -519,6 +600,14 @@ def campaign_prepare(req: GenerateIn):
     search_name = outreach.campaign_name_from_criteria(payload.get("search_criteria"))
     if search_name and not str(payload.get("campaign_name") or "").strip():
         payload["campaign_name"] = search_name
+    if payload.get("discovery"):
+        try:
+            return jobs.start_job("drafts", payload, lambda progress, log: outreach.generate_drafts(
+                payload["lead_ids"], payload["sender_account_id"], payload.get("recipient_type"), progress=progress, log=log,
+                proposal_id=payload.get("proposal_id"), campaign_name=payload.get("campaign_name"), tone=payload.get("tone"),
+                search_criteria=payload.get("search_criteria"), channel="DISCOVERY"))
+        except jobs.JobBusy as exc:
+            return _busy(exc)
     try:
         campaign = odb.create_campaign_execution(
             payload["campaign_name"], payload,
@@ -569,7 +658,7 @@ def drafts_list(status: Optional[str] = None, campaign: Optional[str] = None):
 
 
 @router.get("/api/discovery/drafts")
-def discovery_drafts(channel: str = Query(..., pattern="^(WEBSITE|EMAIL|WHATSAPP)$"), status: Optional[str] = None):
+def discovery_drafts(channel: str = Query(..., pattern="^(WEBSITE|EMAIL)$"), status: Optional[str] = None):
     """Review list for discovery channels; only successful, intentionally generated drafts."""
     wanted_statuses = [part.strip().upper() for part in status.split(",")] if status else None
     drafts = odb.list_drafts(wanted_statuses)
@@ -596,13 +685,21 @@ def drafts_generate(req: GenerateIn):
         raise HTTPException(400, "Unknown proposal.")
     if req.tone and req.tone not in TONES:
         raise HTTPException(400, f"tone must be one of {', '.join(TONES)}")
+    if req.channel:
+        _validate_discovery_campaign_leads(req.lead_ids)
+    if req.discovery:
+        if not req.sender_account_id:
+            raise HTTPException(422, "Choose a sender account for discovery drafts.")
+        account = _call(accounts.get_account, req.sender_account_id, False)
+        if not account.get("is_active"):
+            raise HTTPException(422, "Selected sending account is disabled.")
     try:
         return jobs.start_job(
             "drafts", req.model_dump(),
             lambda progress, log: outreach.generate_drafts(
                 req.lead_ids, req.sender_account_id, req.recipient_type, progress=progress, log=log,
                 proposal_id=req.proposal_id, campaign_name=req.campaign_name, tone=req.tone,
-                search_criteria=req.search_criteria, channel=req.channel),
+                search_criteria=req.search_criteria, channel="DISCOVERY" if req.discovery else req.channel),
         )
     except jobs.JobBusy as e:
         return _busy(e)
@@ -610,16 +707,16 @@ def drafts_generate(req: GenerateIn):
 
 @router.post("/api/discovery/drafts/generate", status_code=202)
 def discovery_drafts_generate(req: GenerateIn):
-    if req.channel not in {"WEBSITE", "EMAIL", "WHATSAPP"}:
-        raise HTTPException(422, "Select Website Leads, Email Leads, or WhatsApp Leads.")
+    if req.channel not in {"WEBSITE", "EMAIL"}:
+        raise HTTPException(422, "Select Website Leads or Email Leads.")
     if req.channel in {"WEBSITE", "EMAIL"} and not req.sender_account_id:
         raise HTTPException(422, "Choose a sending account before generating email drafts.")
     if req.channel in {"WEBSITE", "EMAIL"}:
         account = _call(accounts.get_account, req.sender_account_id, False)
         if not account.get("is_active"):
             raise HTTPException(422, "Selected sending account is disabled.")
-    if req.channel == "WHATSAPP":
-        raise HTTPException(422, "Create WhatsApp message drafts through /api/discovery/whatsapp-drafts; email sending is not available for phone-only leads.")
+    if req.channel == "CONTACT":
+        raise HTTPException(422, "Contact Leads are reserved for a future contact workflow and cannot receive email drafts.")
     return drafts_generate(req)
 
 

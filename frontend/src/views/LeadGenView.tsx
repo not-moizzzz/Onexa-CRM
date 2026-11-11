@@ -14,7 +14,7 @@ import { api, ApiError } from "@/lib/api";
 import type { DiscoveryResult, DiscoverySummary, Job, Lead, ProviderReport, QualifyResult } from "@/lib/types";
 import CampaignSetupView from "./CampaignSetupView";
 
-const WORKFLOW_STEPS = ["Find Businesses", "Set Up Campaign", "Write Emails"];
+const WORKFLOW_STEPS = ["Find Businesses", "Select Leads", "Review Emails"];
 const SOURCE_ORDER = ["Foursquare", "OpenStreetMap", "Overture Maps"];
 
 const PROVIDER_STATUS: Record<string, { label: string; cls: string }> = {
@@ -203,6 +203,7 @@ export default function LeadGenView() {
   const [startError, setStartError] = useState<string | null>(null);
   const [starting, setStarting] = useState(false);
   const [detail, setDetail] = useState<Lead | null>(null);
+  const [selectedOutreach, setSelectedOutreach] = useState<number[]>([]);
   const [filtersOpen, setFiltersOpen] = useState(true);
   const [pastLeadsOpen, setPastLeadsOpen] = useState(false);
   // Step 2/3 live in this same view so the search form, the run and its
@@ -258,29 +259,6 @@ export default function LeadGenView() {
     () => setJobId("discover", undefined),
   );
 
-  // Outreach preparation (existing email collection used by campaigns). It is
-  // a separate, optional step and never changes which businesses are shown.
-  const { job: prepJob, error: prepError, running: preparing } = useJob<QualifyResult>(
-    jobIds.qualify,
-    (j: Job<QualifyResult>) => {
-      if (j.status === "succeeded") {
-        refreshStats();
-        bumpData();
-        if (prepRequested) {
-          setPrepRequested(false);
-          const ready = (j.result?.leads || []).filter((l) => l.lead_status === "QUALIFIED");
-          startCampaign(ready, undefined, {
-            keyword: String(job?.params?.keyword || criteria.keyword),
-            state: String(job?.params?.state || criteria.state),
-            county: String(job?.params?.county || criteria.county),
-          });
-        }
-      }
-    },
-    () => setJobId("qualify", undefined),
-  );
-  const [prepRequested, setPrepRequested] = useState(false);
-
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     setWarning(null);
@@ -310,25 +288,18 @@ export default function LeadGenView() {
     }
   };
 
-  const prepareOutreach = async () => {
-    setStartError(null);
-    try {
-      const j = await api.qualify({
-        keyword: String(job?.params?.keyword || criteria.keyword),
-        state: String(job?.params?.state || criteria.state),
-        city: String(job?.params?.city || criteria.city),
-      });
-      setPrepRequested(true);
-      setJobId("qualify", j.id);
-    } catch (err) {
-      setStartError(err instanceof ApiError ? err.message : String(err));
-    }
-  };
-
   const result = job?.status === "succeeded" ? job.result : null;
   const summary = result?.provider_summary;
   const partial = running ? job?.partial : null;
   const leads = useMemo(() => result?.leads || partial?.leads || [], [result, partial]);
+  const categoryCounts = useMemo(() => ({
+    WEBSITE: leads.filter((lead) => lead.business_lead_type === "WEBSITE").length,
+    EMAIL: leads.filter((lead) => lead.business_lead_type === "EMAIL").length,
+    CONTACT: leads.filter((lead) => lead.business_lead_type === "CONTACT").length,
+    DISCARDED: leads.filter((lead) => lead.business_lead_type === "DISCARDED").length,
+  }), [leads]);
+  const emailEligible = useMemo(() => leads.filter((lead) => ["WEBSITE", "EMAIL"].includes(String(lead.business_lead_type))), [leads]);
+  const selectedEmailLeads = emailEligible.filter((lead) => lead.id != null && selectedOutreach.includes(Number(lead.id)));
   const busy = starting || running;
   const stage = job?.progress?.message || "";
   const failed = job?.status === "failed";
@@ -340,11 +311,28 @@ export default function LeadGenView() {
     setStep("campaign");
   };
 
+  const startDiscoveryCampaign = async () => {
+    setStartError(null);
+    const ids = selectedOutreach.filter(Number.isFinite);
+    if (!ids.length) return setStartError("Select at least one Website Lead or Email Lead.");
+    try {
+      const selection = await api.validateDiscoveryCampaignSelection(ids);
+      if (selection.rejected.length) setStartError(selection.rejected.map((item) => `${item.business_name}: ${item.reason}`).join(" "));
+      if (!selection.leads.length) return;
+      const chosen = selection.leads;
+      startCampaign(chosen, chosen.map((lead) => Number(lead.id)), {
+        keyword: criteria.keyword, state: criteria.state, county: criteria.county,
+      });
+    } catch (error) {
+      setStartError(error instanceof ApiError ? error.message : String(error));
+    }
+  };
+
   // Step 2: campaign setup + email writing, inside the same workflow.
   if (step === "campaign") {
     return (
       <CampaignSetupView
-        key={prepJob?.id || job?.id}
+        key={job?.id}
         leads={campaignLeads}
         initialLeadIds={campaignLeadIds}
         searchCriteria={campaignSearchCriteria}
@@ -564,6 +552,13 @@ export default function LeadGenView() {
         <div className="min-w-0 space-y-4">
           {summary && <DiscoveryReport summary={summary} />}
 
+          {!!leads.length && <Card title="Lead categories" description="Category depends only on website reachability, usable email, and public phone.">
+            <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+              {[["WEBSITE", "Website Leads"], ["EMAIL", "Email Leads"], ["CONTACT", "Contact Leads"], ["DISCARDED", "Discarded"]].map(([key, title]) => <div key={key} className="rounded-lg border border-slate-200 p-3"><span className="text-sm font-medium">{title}</span><strong className="mt-1 block text-2xl">{categoryCounts[key as keyof typeof categoryCounts]}</strong></div>)}
+            </div>
+            <p className="mt-3 text-xs text-slate-500">Website reachability is checked during review preparation when available; unknown websites are not treated as invalid automatically.</p>
+          </Card>}
+
           {busy && partial && (
             <Card title="Sources">
               <div className="grid gap-3 sm:grid-cols-3">
@@ -607,21 +602,19 @@ export default function LeadGenView() {
             </Card>
           )}
 
-          {result && result.leads.length > 0 && (
+          {result && emailEligible.length > 0 && (
             <Card>
               <div className="flex flex-wrap items-center justify-between gap-4" data-testid="outreach-card">
                 <div className="min-w-0">
-                  <p className="text-sm font-semibold text-brand-900">Email outreach (optional)</p>
+                  <p className="text-sm font-semibold text-brand-900">Create an ONEXA outreach campaign</p>
                   <p className="mt-0.5 text-sm text-slate-600">
-                    To start a campaign, collect and verify contact emails for these businesses first. This does not change
-                    the results above.
+                    Select Website Leads and Email Leads. Contact Leads are not eligible for email campaigns.
                   </p>
-                  {preparing && <p className="mt-1 text-xs text-slate-500">{prepJob?.progress?.message || "Collecting emails…"}</p>}
-                  {prepError && <p className="mt-1 text-xs text-rose-700">{prepError}</p>}
-                  {prepJob?.status === "failed" && <p className="mt-1 text-xs text-rose-700">{prepJob.error}</p>}
+                  <label className="mt-3 flex items-center gap-2 text-sm"><input type="checkbox" checked={emailEligible.length > 0 && emailEligible.every((lead) => selectedOutreach.includes(Number(lead.id)))} onChange={(event) => setSelectedOutreach(event.target.checked ? emailEligible.map((lead) => Number(lead.id)) : [])} />Select all email-eligible businesses</label>
+                  <div className="mt-2 max-h-40 overflow-auto space-y-1">{emailEligible.map((lead) => <label key={lead.id} className="flex items-center gap-2 text-xs"><input type="checkbox" checked={selectedOutreach.includes(Number(lead.id))} onChange={(event) => setSelectedOutreach((current) => event.target.checked ? [...new Set([...current, Number(lead.id)])] : current.filter((id) => id !== Number(lead.id)))} />{lead.business_name} · {lead.business_lead_type} · {lead.email || "No email"}</label>)}</div>
                 </div>
-                <Button onClick={prepareOutreach} loading={preparing} disabled={preparing || busy} data-testid="prepare-outreach">
-                  {preparing ? "Preparing…" : "Set Up Campaign →"}
+                <Button onClick={startDiscoveryCampaign} disabled={busy || !selectedEmailLeads.length} data-testid="prepare-outreach">
+                  {`Set Up Campaign (${selectedEmailLeads.length})`}
                 </Button>
               </div>
             </Card>
