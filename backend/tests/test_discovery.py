@@ -519,6 +519,15 @@ class T6Reliability(DiscoveryHarness):
         disabled = self.find(["foursquare"], limit=10, quantity_enabled=False)
         self.assertEqual(disabled["unique_count"], len(BRANCHES), "no default cap when disabled")
 
+    def test_24_combined_target_is_applied_globally_before_source_search_finishes(self):
+        snapshots = []
+        result = self.find(["foursquare", "osm", "overture"], limit=10, quantity_enabled=True, partial=snapshots.append)
+        self.assertEqual(result["unique_count"], 10)
+        self.assertEqual(result["provider_summary"]["max_results"], 10)
+        self.assertLess(sum(self.fsq_calls.__len__() for _ in [0]) + len(self.osm_calls), 20)
+        self.assertTrue(snapshots)
+        self.assertLessEqual(max(len(snapshot["leads"]) for snapshot in snapshots), 10)
+
 
 class T7Adapters(unittest.TestCase):
     def test_overture_extract_script_and_directory_dataset(self):

@@ -6,7 +6,6 @@ import { DataTable } from "@/components/DataTable";
 import type { Column } from "@/components/DataTable";
 import { ExportControls } from "@/components/ExportControls";
 import { LeadDrawer } from "@/components/leads";
-import { RecentQualifiedLeads } from "@/components/recent-qualified";
 import BusinessDiscoveryMap from "@/components/business-discovery-map";
 import { Alert, Button, Card, Field, inputCls, PageHeader, ProgressBar, Stepper } from "@/components/ui";
 import { useAppState, useJob } from "@/lib/app-state";
@@ -46,9 +45,8 @@ function shortDate(value?: string) {
   return Number.isNaN(d.getTime()) ? value.slice(0, 10) : d.toLocaleDateString();
 }
 
-/** Informational history badges. They never hide a business. */
+/** Informational discovery history; qualification statuses are intentionally omitted. */
 function HistoryBadges({ l }: { l: Lead }) {
-  const status = String(l.lead_status || "").toUpperCase();
   const badges: React.ReactNode[] = [];
   if (l.previously_contacted) {
     badges.push(<Pill key="c" cls="bg-violet-50 text-violet-700 ring-violet-600/20">Previously contacted{l.last_contacted_at ? ` · ${shortDate(l.last_contacted_at)}` : ""}</Pill>);
@@ -59,10 +57,7 @@ function HistoryBadges({ l }: { l: Lead }) {
   if (l.previously_discovered) {
     badges.push(<Pill key="p" cls="bg-slate-50 text-slate-600 ring-slate-500/20">Previously found</Pill>);
   }
-  if (status === "DISCARDED") {
-    badges.push(<Pill key="d" cls="bg-slate-50 text-slate-500 ring-slate-500/20">Discarded in CRM</Pill>);
-  }
-  return badges.length ? <div className="flex flex-wrap gap-1">{badges}</div> : <span className="text-slate-400">New</span>;
+  return badges.length ? <div className="flex flex-wrap gap-1">{badges}</div> : <span className="text-slate-400">No prior activity</span>;
 }
 
 const dash = <span className="text-slate-400">—</span>;
@@ -121,6 +116,12 @@ const columns: Column<Lead>[] = [
       </div>
     ),
     value: (l) => (l.sources || [l.source]).join(", "),
+  },
+  {
+    key: "business_lead_type",
+    header: "ONEXA Category",
+    render: (l) => <Pill cls="bg-sky-50 text-sky-700 ring-sky-600/20">{({ WEBSITE: "Website Lead", EMAIL: "Email Lead", CONTACT: "Contact Lead", DISCARDED: "Discarded" } as Record<string, string>)[String(l.business_lead_type || "DISCARDED")] || "Discarded"}</Pill>,
+    value: (l) => l.business_lead_type || "DISCARDED",
   },
   {
     key: "history",
@@ -298,13 +299,17 @@ export default function LeadGenView() {
   const summary = result?.provider_summary;
   const partial = running ? job?.partial : null;
   const leads = useMemo(() => result?.leads || partial?.leads || [], [result, partial]);
+  const categorizedLeads = useMemo(() => leads.map((lead) => ({
+    ...lead,
+    business_lead_type: lead.business_lead_type || "DISCARDED",
+  })), [leads]);
   const categoryCounts = useMemo(() => ({
-    WEBSITE: leads.filter((lead) => lead.business_lead_type === "WEBSITE").length,
-    EMAIL: leads.filter((lead) => lead.business_lead_type === "EMAIL").length,
-    CONTACT: leads.filter((lead) => lead.business_lead_type === "CONTACT").length,
-    DISCARDED: leads.filter((lead) => lead.business_lead_type === "DISCARDED").length,
-  }), [leads]);
-  const emailEligible = useMemo(() => leads.filter((lead) => ["WEBSITE", "EMAIL"].includes(String(lead.business_lead_type))), [leads]);
+    WEBSITE: categorizedLeads.filter((lead) => lead.business_lead_type === "WEBSITE").length,
+    EMAIL: categorizedLeads.filter((lead) => lead.business_lead_type === "EMAIL").length,
+    CONTACT: categorizedLeads.filter((lead) => lead.business_lead_type === "CONTACT").length,
+    DISCARDED: categorizedLeads.filter((lead) => lead.business_lead_type === "DISCARDED").length,
+  }), [categorizedLeads]);
+  const emailEligible = useMemo(() => categorizedLeads.filter((lead) => ["WEBSITE", "EMAIL"].includes(String(lead.business_lead_type))), [categorizedLeads]);
   const selectedEmailLeads = emailEligible.filter((lead) => lead.id != null && selectedOutreach.includes(Number(lead.id)));
   const busy = starting || running;
   const stage = job?.progress?.message || "";
@@ -351,7 +356,7 @@ export default function LeadGenView() {
     <>
       <PageHeader
         title="Google leads"
-        description="Find businesses from Foursquare, OpenStreetMap and Overture Maps in one search. Every matching business is shown — nothing is qualified or filtered out."
+        description="Find businesses across configured sources and view each one in its ONEXA category."
       />
       <Stepper steps={WORKFLOW_STEPS} current={1} className="mb-4" />
 
@@ -459,18 +464,14 @@ export default function LeadGenView() {
                   </div>
 
                   <div className="lead-max-results">
-                    <label className="flex items-center gap-2 text-sm font-medium text-slate-700" htmlFor="limit-enabled">
-                      <input
-                        id="limit-enabled"
-                        type="checkbox"
-                        checked={Boolean(criteria.quantity_enabled)}
-                        onChange={(e) => setCriteria({ quantity_enabled: e.target.checked })}
-                        disabled={busy}
-                      />
-                      Limit the number of results (optional)
-                    </label>
+                    <Field label="Discovery quantity" htmlFor="quantity-mode">
+                      <select id="quantity-mode" className={inputCls} value={criteria.quantity_enabled ? "specific" : "maximum"} onChange={(e) => setCriteria({ quantity_enabled: e.target.value === "specific" })} disabled={busy}>
+                        <option value="specific">Specific number of businesses</option>
+                        <option value="maximum">Maximum available within source limits</option>
+                      </select>
+                    </Field>
                     {criteria.quantity_enabled && (
-                      <Field label="Maximum results" htmlFor="limit" hint="Off by default: every matching business is returned.">
+                      <Field label="Target businesses" htmlFor="limit" hint="Caps unique results across sources. A few in-flight requests may finish after the target is reached.">
                         <input
                           id="limit"
                           type="number"
@@ -497,25 +498,15 @@ export default function LeadGenView() {
               <div className="lead-results-panel">
                 <div className="lead-panel-heading lead-results-heading">
                   <div>
-                    <p className="lead-panel-eyebrow">PAST CAMPAIGNS</p>
-                    <h2 className="lead-panel-title">Recent qualified leads</h2>
+                    <p className="lead-panel-eyebrow">DISCOVERY HISTORY</p>
+                    <h2 className="lead-panel-title">Recent businesses</h2>
                   </div>
                   <button type="button" className="lead-panel-toggle" onClick={() => setPastLeadsOpen((open) => !open)} aria-expanded={pastLeadsOpen} aria-controls="lead-result-content">
-                    {pastLeadsOpen ? "Hide past campaigns" : "View Past Campaigns"}
+                    {pastLeadsOpen ? "Hide history" : "View recent businesses"}
                   </button>
                 </div>
                 <div id="lead-result-content" className="lead-result-content" hidden={!pastLeadsOpen}>
-                  <div className="lead-past-leads-body">
-                    <RecentQualifiedLeads
-                      onWriteEmail={(selectedLeads) =>
-                        startCampaign(
-                          selectedLeads,
-                          selectedLeads.length === 1 && selectedLeads[0].id != null ? [selectedLeads[0].id] : undefined,
-                          undefined,
-                        )
-                      }
-                    />
-                  </div>
+                  <div className="lead-past-leads-body"><p className="p-4 text-sm text-slate-500">Open the Business Discovery workspace to browse all saved businesses by ONEXA category.</p></div>
                 </div>
               </div>
             </div>

@@ -40,7 +40,7 @@ def canonical_sources(sources):
 
 
 class ProviderRun:
-    def __init__(self, name, timeout_s):
+    def __init__(self, name, timeout_s, stop_event=None):
         self.name = name
         self.deadline = time.monotonic() + timeout_s
         self.records = []
@@ -54,6 +54,7 @@ class ProviderRun:
         self.started = time.monotonic()
         self.elapsed = 0.0
         self.lock = threading.Lock()
+        self.stop_event = stop_event
 
     def out_of_time(self):
         return time.monotonic() >= self.deadline
@@ -61,6 +62,9 @@ class ProviderRun:
     def add(self, records):
         with self.lock:
             self.records.extend(records)
+
+    def should_stop(self):
+        return bool(self.stop_event and self.stop_event.is_set())
 
     def report(self):
         return {
@@ -127,11 +131,16 @@ def run_foursquare(run, keyword, query, area, log):
         """Returns (records, saturated)."""
         cursor, pages, last_page, records = None, 0, [], []
         while True:
+            source_limit = getattr(run, "source_limit", None)
+            if source_limit and len(records) >= source_limit:
+                break
             if not take_request():
                 break
             page, cursor = fetch(cell, cursor)
             pages += 1
             last_page = page or []
+            if source_limit:
+                last_page = last_page[:max(0, source_limit - len(records))]
             records.extend(last_page)
             if not cursor or len(last_page) < FSQ_PAGE:
                 break
@@ -187,6 +196,9 @@ def run_osm(run, keyword, query, area, log):
     queue = [c for c in geo.grid(area.bbox, cell_deg) if area.intersects_cell(c)]
     provider = OSMOverpassProvider()
     while queue:
+        if getattr(run, "source_limit", None) and len(run.records) >= run.source_limit:
+            run.regions_skipped += len(queue)
+            break
         if run.requests >= settings.osm_max_requests or run.out_of_time():
             run.regions_skipped += len(queue)
             if run.out_of_time():
@@ -227,7 +239,8 @@ def run_overture(run, keyword, query, area, log):
         run.requests += 1
         try:
             found = provider.search(keyword, query["country"], query["state"], query["county"],
-                                    query["city"], query["zip_code"], bbox=area.bbox)
+                                    query["city"], query["zip_code"], bbox=area.bbox,
+                                    limit=getattr(run, "source_limit", None))
             break
         except Exception as exc:  # noqa: BLE001
             if attempt == 0 and _transient(exc) and not run.out_of_time():
@@ -262,7 +275,8 @@ def _area_size_note(area):
 
 
 def discover(keyword, country, state="", county="", city="", zip_code="", sources=None,
-             log=lambda *_: None, progress=lambda *_: None, partial=None):
+             log=lambda *_: None, progress=lambda *_: None, partial=None,
+             quantity_enabled=False, limit=None):
     """Run every requested provider for the area and return merged records + report."""
     names = canonical_sources(sources)
     if not names:
@@ -280,7 +294,13 @@ def discover(keyword, country, state="", county="", city="", zip_code="", source
         log(f"Could not resolve a boundary for {area.label}; Foursquare will use a text location search, "
             "OpenStreetMap and Overture will be skipped.")
 
-    runs = {name: ProviderRun(name, RUNNERS[name][1]()) for name in names}
+    target_limit = max(1, int(limit)) if quantity_enabled and limit else None
+    stop_event = threading.Event()
+    runs = {name: ProviderRun(name, RUNNERS[name][1](), stop_event=stop_event) for name in names}
+    # A single selected provider can apply the target directly. In multi-source
+    # runs, the merged unique count sets a shared stop signal across workers.
+    if target_limit is not None:
+        runs[names[0]].source_limit = target_limit
     done = 0
 
     def execute(name):
@@ -328,8 +348,13 @@ def discover(keyword, country, state="", county="", city="", zip_code="", source
                         with runs[n].lock:
                             snapshot.extend(dict(r) for r in runs[n].records)
                     early, _ = merge_records(snapshot)
+                    early = [record for record in early if _inside(area, record)]
+                    if target_limit is not None and len(early) >= target_limit:
+                        stop_event.set()
+                    if target_limit is not None:
+                        early = early[:target_limit]
                     partial({
-                        "leads": [r for r in early if _inside(area, r)],
+                        "leads": early,
                         "finished": [n for n in names if runs[n].status not in ("pending", "running")],
                         "pending": [n for n in names if runs[n].status in ("pending", "running")],
                         "counts": {n: len(runs[n].records) for n in names},
@@ -355,6 +380,8 @@ def discover(keyword, country, state="", county="", city="", zip_code="", source
     inside = [r for r in merged if _inside(area, r)]
     outside = len(merged) - len(inside)
     merged = inside
+    if target_limit is not None:
+        merged = merged[:target_limit]
     if outside:
         log(f"{outside} result(s) outside the selected {area.precision} boundary were left out.")
     contributions = {name: 0 for name in names}
