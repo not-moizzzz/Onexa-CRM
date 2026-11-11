@@ -18,6 +18,7 @@ import time
 import unittest
 import urllib.error
 import urllib.request
+from urllib.parse import quote
 from email import message_from_string, policy
 from pathlib import Path
 
@@ -270,6 +271,21 @@ class T01Basics(unittest.TestCase):
         s, _, _ = call("GET", "/api/locations/counties?state=Atlantis")
         self.assertEqual(s, 404)
 
+    def test_country_region_endpoint_and_aliases(self):
+        for country, expected in [
+            ("United States", 50), ("US", 50), ("Canada", 10),
+            ("United Arab Emirates", 7), ("AE", 7), ("Pakistan", 7), ("PK", 7),
+        ]:
+            status, body, _ = call("GET", f"/api/locations/regions?country={quote(country)}")
+            self.assertEqual(status, 200, country)
+            self.assertEqual(body["country"], {"US": "United States", "AE": "United Arab Emirates", "PK": "Pakistan"}.get(country, country))
+            self.assertEqual(len(body["regions"]), expected, country)
+            self.assertTrue(all(region["name"] for region in body["regions"]))
+        status, usa, _ = call("GET", "/api/locations/regions/US")
+        self.assertEqual(status, 200)
+        self.assertEqual(len(usa["regions"]), 50)
+        self.assertEqual(call("GET", "/api/locations/regions?country=Unknown")[0], 422)
+
     def test_cors(self):
         _, _, h = call("GET", "/api/health", headers={"Origin": "http://localhost:3000"})
         self.assertEqual(h.get("access-control-allow-origin"), "http://localhost:3000")
@@ -376,6 +392,13 @@ class T02Search(unittest.TestCase):
         status, body, _ = call("POST", "/api/leads/search", request)
         self.assertEqual(status, 422)
         self.assertEqual(body["detail"], "Please select a Canadian Province.")
+
+    def test_search_preserves_country_region_and_keyword_together(self):
+        request = {"keyword": "Dentist", "country": "Canada", "province": "Ontario", "state": "Ontario", "city": "Toronto", "zip_code": "M5V 2T6", "limit": 10}
+        status, body, _ = call("POST", "/api/leads/search", request)
+        self.assertEqual(status, 200, body)
+        self.assertEqual(FSQ_CALLS[-1]["params"]["query"], "Dentist")
+        self.assertEqual(FSQ_CALLS[-1]["params"]["near"], "Toronto, M5V 2T6, Ontario, Canada")
 
     def test_uae_emirate_city_reach_foursquare(self):
         request = {

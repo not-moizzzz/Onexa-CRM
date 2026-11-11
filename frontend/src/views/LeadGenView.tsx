@@ -193,10 +193,10 @@ function DiscoveryReport({ summary }: { summary: DiscoverySummary }) {
 
 export default function LeadGenView() {
   const { criteria, setCriteria, refreshStats, bumpData, jobIds, setJobId } = useAppState();
-  const [states, setStates] = useState<string[]>([]);
-  const [provinces, setProvinces] = useState<Array<{ name: string; code: string }>>([]);
-  const [emirates, setEmirates] = useState<Array<{ name: string; code: string }>>([]);
-  const [pakistanRegions, setPakistanRegions] = useState<Array<{ name: string; code: string }>>([]);
+  const [regions, setRegions] = useState<Array<{ name: string; code?: string }>>([]);
+  const [regionsLoading, setRegionsLoading] = useState(false);
+  const [regionsError, setRegionsError] = useState<string | null>(null);
+  const [regionsRetry, setRegionsRetry] = useState(0);
   const [counties, setCounties] = useState<string[]>([]);
   const [loadErr, setLoadErr] = useState<string | null>(null);
   const [warning, setWarning] = useState<string | null>(null);
@@ -216,36 +216,40 @@ export default function LeadGenView() {
   const [campaignSearchCriteria, setCampaignSearchCriteria] = useState<{ keyword: string; state: string; county: string } | null>(null);
 
   useEffect(() => {
-    api
-      .states()
-      .then((r) => {
-        setStates(r.states);
-        if (r.error) setLoadErr(r.error);
+    let active = true;
+    setCriteria({ state: "", county: "", province: "", emirate: "", administrative_region: "", district: "" });
+    setRegions([]);
+    setRegionsError(null);
+    setRegionsLoading(true);
+    api.regions(criteria.country)
+      .then((response) => {
+        if (!active) return;
+        setRegions(response.regions || []);
+        if (response.error) setRegionsError(response.error);
       })
-      .catch((e) => setLoadErr(e instanceof ApiError ? e.message : String(e)));
-  }, []);
+      .catch((error) => {
+        if (!active) return;
+        setRegions([]);
+        setRegionsError(error instanceof ApiError ? error.message : String(error));
+      })
+      .finally(() => { if (active) setRegionsLoading(false); });
+    return () => { active = false; };
+  }, [criteria.country, regionsRetry, setCriteria]);
 
   useEffect(() => {
-    api.provinces().then((r) => setProvinces(r.provinces)).catch(() => setProvinces([]));
-  }, []);
-
-  useEffect(() => {
-    api.uaeProvinces().then((r) => setEmirates(r.provinces)).catch(() => setEmirates([]));
-  }, []);
-
-  useEffect(() => {
-    api.pakistanRegions().then((r) => setPakistanRegions(r.provinces)).catch(() => setPakistanRegions([]));
-  }, []);
-
-  useEffect(() => {
+    let active = true;
     if (!criteria.state) {
       setCounties([]);
-      return;
+      setLoadErr(null);
+      return () => { active = false; };
     }
+    setCounties([]);
+    setLoadErr(null);
     api
       .counties(criteria.state)
-      .then((r) => setCounties(r.counties))
-      .catch((e) => setLoadErr(e instanceof ApiError ? e.message : String(e)));
+      .then((r) => { if (active) setCounties(r.counties); })
+      .catch((e) => { if (active) setLoadErr(e instanceof ApiError ? e.message : String(e)); });
+    return () => { active = false; };
   }, [criteria.state]);
 
   const { job, error: pollError, running } = useJob<DiscoveryResult>(
@@ -265,6 +269,8 @@ export default function LeadGenView() {
     setStartError(null);
 
     if (!criteria.keyword.trim()) return setWarning("Please enter a business type or keyword.");
+    if (regionsLoading) return setWarning("Wait for State / Province options to finish loading.");
+    if (regionsError) return setWarning("State / Province options could not be loaded. Use Retry beside the dropdown and try again.");
     if (!criteria.state) return setWarning(criteria.country === "Pakistan" ? "Please select a Province / Administrative Region." : criteria.country === "Canada" || criteria.country === "United Arab Emirates" ? "Please select a Province." : "Please select a U.S. State.");
     if (!["Canada", "United Arab Emirates", "Pakistan"].includes(criteria.country) && !criteria.county) return setWarning("Please select a County.");
 
@@ -398,14 +404,13 @@ export default function LeadGenView() {
                       className={inputCls}
                       value={criteria.state}
                       onChange={(e) => setCriteria({ state: e.target.value, province: criteria.country === "Canada" ? e.target.value : "", emirate: criteria.country === "United Arab Emirates" ? e.target.value : "", administrative_region: criteria.country === "Pakistan" ? e.target.value : "", county: "" })}
-                      disabled={busy}
+                      disabled={busy || regionsLoading || !!regionsError || regions.length === 0}
                     >
-                      <option value="">{criteria.country === "Pakistan" ? "Select a Province / Administrative Region" : criteria.country === "Canada" || criteria.country === "United Arab Emirates" ? "Select a Province" : "Select a State"}</option>
-                      {(criteria.country === "Canada" ? provinces : criteria.country === "United Arab Emirates" ? emirates : criteria.country === "Pakistan" ? pakistanRegions : states).map((entry) => {
-                        const option = typeof entry === "string" ? { value: entry, label: entry } : { value: entry.name, label: `${entry.name} (${entry.code})` };
-                        return <option key={option.value} value={option.value}>{option.label}</option>;
-                      })}
+                      <option value="">{regionsLoading ? "Loading regions…" : regionsError ? "Regions unavailable" : regions.length ? criteria.country === "Pakistan" ? "Select a Province / Administrative Region" : criteria.country === "Canada" || criteria.country === "United Arab Emirates" ? "Select a Province" : "Select a State" : "No regions available"}</option>
+                      {regions.map((entry) => <option key={`${entry.name}-${entry.code || ""}`} value={entry.name}>{entry.code ? `${entry.name} (${entry.code})` : entry.name}</option>)}
                     </select>
+                    {regionsError && <p className="mt-1 text-xs text-rose-700">Could not load regions: {regionsError} <button type="button" className="underline" onClick={() => setRegionsRetry((n) => n + 1)}>Retry</button></p>}
+                    {!regionsLoading && !regionsError && regions.length === 0 && <p className="mt-1 text-xs text-slate-500">No regions are available for this country.</p>}
                   </Field>
 
                   {!(["Canada", "United Arab Emirates", "Pakistan"].includes(criteria.country)) && <Field label="County" htmlFor="county">

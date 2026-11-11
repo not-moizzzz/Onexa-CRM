@@ -241,6 +241,7 @@ export const api = {
   suggestServices: (q: string) =>
     get<{ suggestions: string[] }>(`/api/services/suggest?q=${encodeURIComponent(q)}`),
   states: () => get<{ states: string[]; error: string }>("/api/locations/states"),
+  regions: (country: string) => get<{ country: string; regions: Array<{ name: string; code?: string }>; error?: string }>(`/api/locations/regions?country=${encodeURIComponent(country)}`),
   provinces: () => get<{ provinces: Array<{ name: string; code: string }> }>("/api/locations/provinces"),
   uaeProvinces: () => get<{ provinces: Array<{ name: string; code: string }> }>("/api/locations/provinces/uae"),
   pakistanRegions: () => get<{ provinces: Array<{ name: string; code: string }> }>("/api/locations/provinces/pakistan"),

@@ -229,6 +229,39 @@ def list_states():
     }
 
 
+@app.get("/api/locations/regions")
+def list_regions(country: str):
+    """Return the region list for the selected country identifier."""
+    normalized = " ".join(country.casefold().replace("_", " ").replace("-", " ").split())
+    aliases = {
+        "united states": "United States", "us": "United States", "usa": "United States",
+        "canada": "Canada", "ca": "Canada",
+        "united arab emirates": "United Arab Emirates", "uae": "United Arab Emirates", "ae": "United Arab Emirates",
+        "pakistan": "Pakistan", "pk": "Pakistan",
+    }
+    canonical = aliases.get(normalized)
+    if not canonical:
+        raise HTTPException(422, f"Unsupported country: {country}")
+    if canonical == "United States":
+        regions = [{"name": state, "code": ""} for state in services_catalog.COUNTIES_BY_STATE]
+        error = services_catalog.COUNTIES_ERROR
+    elif canonical == "Canada":
+        regions = [{"name": name, "code": code} for name, code in services_catalog.CANADIAN_PROVINCES]
+        error = ""
+    elif canonical == "United Arab Emirates":
+        regions = [{"name": name, "code": code} for name, code in services_catalog.UAE_EMIRATES]
+        error = ""
+    else:
+        regions = [{"name": name, "code": code} for name, code in services_catalog.PAKISTAN_REGIONS]
+        error = ""
+    return {"country": canonical, "regions": regions, "error": error}
+
+
+@app.get("/api/locations/regions/{country}")
+def list_regions_by_path(country: str):
+    return list_regions(country)
+
+
 @app.get("/api/locations/provinces")
 def list_provinces():
     return {"provinces": [{"name": name, "code": code} for name, code in services_catalog.CANADIAN_PROVINCES]}
