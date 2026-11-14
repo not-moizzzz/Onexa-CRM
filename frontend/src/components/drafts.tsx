@@ -235,6 +235,10 @@ export function DraftEditor({
   const history = ctx.contact_history;
   const account = accounts.find((a) => a.id === draft?.sender_account_id);
   const site = ctx.website;
+  const websiteEvidence = site?.research?.evidence || site?.evidence || [];
+  const siteSuitability = site?.prospect_assessment?.prospect_suitability;
+  const siteDecision = site?.decision || (siteSuitability === "suitable" ? "relevant" : siteSuitability === "not_suitable" ? "not_relevant" : "insufficient_information");
+  const siteOverride = site?.manual_override || site?.override;
   const manual = ctx.manual;
 
   return (
@@ -302,11 +306,11 @@ export function DraftEditor({
         <div className="mb-4">
           <Alert tone="info" title="Website-based email">
             Written from facts found on {draft.website ? draft.website.replace(/^https?:\/\//, "").replace(/\/$/, "") : "the company’s website"}. AI
-            decision: <DecisionBadge decision={site.decision} />
-            {site.override && (
+            Prompt 3 suitability: <DecisionBadge decision={siteDecision} />
+            {siteOverride && (
               <>
                 {" "}
-                · overridden by a team member to <DecisionBadge decision={site.override.decision} /> (“{site.override.note}”)
+                · overridden by a team member to <DecisionBadge decision={siteOverride.decision} /> (“{siteOverride.note}”)
               </>
             )}
           </Alert>
@@ -380,13 +384,13 @@ export function DraftEditor({
               </section>
             )}
 
-            {kind === "website" && !!site?.evidence?.length && (
+            {kind === "website" && !!websiteEvidence.length && (
               <details className="text-xs text-slate-600" open>
                 <summary className="cursor-pointer font-medium text-slate-700">Evidence from the website</summary>
                 <ul className="mt-1 space-y-1">
-                  {site.evidence.map((e, i) => (
+                  {websiteEvidence.map((e, i) => (
                     <li key={i} className="border-l-2 border-brand-200 pl-2 italic">
-                      “{e.quote}”{e.source === "team notes" && <span className="not-italic text-slate-400"> (team notes)</span>}
+                      “{e.finding || e.quote}”{e.source === "team notes" && <span className="not-italic text-slate-400"> (team notes)</span>}
                     </li>
                   ))}
                 </ul>

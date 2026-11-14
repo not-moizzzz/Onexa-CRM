@@ -2,22 +2,34 @@
 
 import { useEffect, useMemo, useState } from "react";
 import type { FormEvent } from "react";
+import dynamic from "next/dynamic";
+import { useRouter } from "next/navigation";
 import { DataTable } from "@/components/DataTable";
 import type { Column } from "@/components/DataTable";
 import { ExportControls } from "@/components/ExportControls";
 import { LeadDrawer } from "@/components/leads";
-import BusinessDiscoveryMap from "@/components/business-discovery-map";
 import { Alert, Button, Card, Field, inputCls, PageHeader, ProgressBar, Stepper } from "@/components/ui";
 import { useAppState, useJob } from "@/lib/app-state";
 import { api, ApiError } from "@/lib/api";
 import type { DiscoveryResult, DiscoverySummary, Job, Lead, ProviderReport, QualifyResult } from "@/lib/types";
-import CampaignSetupView from "./CampaignSetupView";
+
+const BusinessDiscoveryMap = dynamic(() => import("@/components/business-discovery-map"), {
+  loading: () => <div className="lead-map-empty" role="status">Loading map…</div>,
+});
 
 const WORKFLOW_STEPS = ["Find Businesses", "Select Leads", "Review Emails"];
 const SOURCE_ORDER = ["Foursquare", "OpenStreetMap", "Overture Maps"];
+const LEAD_SECTIONS = [
+  ["WITH_WEBSITE_EMAIL", "Businesses With Websites"],
+  ["WITHOUT_WEBSITE_EMAIL", "Businesses Without Websites"],
+  ["WEBSITE_ONLY", "Website Only"],
+  ["DISCARDED_NO_WEBSITE_EMAIL", "Discarded"],
+] as const;
+const PENDING_CAMPAIGN_KEY = "onexa.pending-discovery-campaign";
 
 const PROVIDER_STATUS: Record<string, { label: string; cls: string }> = {
   success: { label: "Completed", cls: "bg-emerald-50 text-emerald-700 ring-emerald-600/20" },
+  skipped: { label: "Skipped", cls: "bg-slate-50 text-slate-600 ring-slate-500/20" },
   partial: { label: "Partial", cls: "bg-amber-50 text-amber-700 ring-amber-600/20" },
   failed: { label: "Failed", cls: "bg-rose-50 text-rose-700 ring-rose-600/20" },
   not_configured: { label: "Not configured", cls: "bg-slate-50 text-slate-600 ring-slate-500/20" },
@@ -118,10 +130,10 @@ const columns: Column<Lead>[] = [
     value: (l) => (l.sources || [l.source]).join(", "),
   },
   {
-    key: "business_lead_type",
-    header: "ONEXA Category",
-    render: (l) => <Pill cls="bg-sky-50 text-sky-700 ring-sky-600/20">{({ WEBSITE: "Website Lead", EMAIL: "Email Lead", CONTACT: "Contact Lead", DISCARDED: "Discarded" } as Record<string, string>)[String(l.business_lead_type || "DISCARDED")] || "Discarded"}</Pill>,
-    value: (l) => l.business_lead_type || "DISCARDED",
+    key: "website_email_section",
+    header: "Business Section",
+    render: (l) => <Pill cls="bg-sky-50 text-sky-700 ring-sky-600/20">{LEAD_SECTIONS.find(([key]) => key === l.website_email_section)?.[1] || "Discarded"}</Pill>,
+    value: (l) => LEAD_SECTIONS.find(([key]) => key === l.website_email_section)?.[1] || "Discarded",
   },
   {
     key: "history",
@@ -141,7 +153,7 @@ function ProviderCard({ name, report, pendingCount }: { name: string; report?: P
         <Pill cls={meta.cls}>{meta.label}</Pill>
       </div>
       {report ? (
-        status === "not_configured" ? (
+        status === "not_configured" || status === "skipped" ? (
           <p className="mt-2 text-xs text-slate-500">{report.note || "Not configured."}</p>
         ) : (
           <dl className="mt-2 grid grid-cols-2 gap-x-3 gap-y-1 text-xs text-slate-600">
@@ -193,6 +205,7 @@ function DiscoveryReport({ summary }: { summary: DiscoverySummary }) {
 }
 
 export default function LeadGenView() {
+  const router = useRouter();
   const { criteria, setCriteria, refreshStats, bumpData, jobIds, setJobId } = useAppState();
   const [regions, setRegions] = useState<Array<{ name: string; code?: string }>>([]);
   const [regionsLoading, setRegionsLoading] = useState(false);
@@ -205,16 +218,9 @@ export default function LeadGenView() {
   const [starting, setStarting] = useState(false);
   const [detail, setDetail] = useState<Lead | null>(null);
   const [selectedOutreach, setSelectedOutreach] = useState<number[]>([]);
+  const [resultSection, setResultSection] = useState("ALL");
   const [filtersOpen, setFiltersOpen] = useState(true);
   const [pastLeadsOpen, setPastLeadsOpen] = useState(false);
-  // Step 2/3 live in this same view so the search form, the run and its
-  // results stay mounted (and therefore preserved) when the user goes back.
-  const [step, setStep] = useState<"search" | "campaign">("search");
-  // Leads handed to the campaign step (after the separate outreach-preparation
-  // step, or one lead picked from Recent Qualified Leads).
-  const [campaignLeads, setCampaignLeads] = useState<Lead[]>([]);
-  const [campaignLeadIds, setCampaignLeadIds] = useState<number[] | undefined>(undefined);
-  const [campaignSearchCriteria, setCampaignSearchCriteria] = useState<{ keyword: string; state: string; county: string } | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -276,6 +282,8 @@ export default function LeadGenView() {
     if (!["Canada", "United Arab Emirates", "Pakistan"].includes(criteria.country) && !criteria.county) return setWarning("Please select a County.");
 
     setStarting(true);
+    setSelectedOutreach([]);
+    setResultSection("ALL");
     try {
       const j = await api.discoverBusinesses({
         ...criteria,
@@ -301,26 +309,22 @@ export default function LeadGenView() {
   const leads = useMemo(() => result?.leads || partial?.leads || [], [result, partial]);
   const categorizedLeads = useMemo(() => leads.map((lead) => ({
     ...lead,
-    business_lead_type: lead.business_lead_type || "DISCARDED",
+    website_email_section: lead.website_email_section || (lead.has_website
+      ? (lead.has_email ? "WITH_WEBSITE_EMAIL" : "WEBSITE_ONLY")
+      : (lead.has_email ? "WITHOUT_WEBSITE_EMAIL" : "DISCARDED_NO_WEBSITE_EMAIL")),
   })), [leads]);
   const categoryCounts = useMemo(() => ({
-    WEBSITE: categorizedLeads.filter((lead) => lead.business_lead_type === "WEBSITE").length,
-    EMAIL: categorizedLeads.filter((lead) => lead.business_lead_type === "EMAIL").length,
-    CONTACT: categorizedLeads.filter((lead) => lead.business_lead_type === "CONTACT").length,
-    DISCARDED: categorizedLeads.filter((lead) => lead.business_lead_type === "DISCARDED").length,
+    WITH_WEBSITE_EMAIL: categorizedLeads.filter((lead) => lead.website_email_section === "WITH_WEBSITE_EMAIL").length,
+    WITHOUT_WEBSITE_EMAIL: categorizedLeads.filter((lead) => lead.website_email_section === "WITHOUT_WEBSITE_EMAIL").length,
+    WEBSITE_ONLY: categorizedLeads.filter((lead) => lead.website_email_section === "WEBSITE_ONLY").length,
+    DISCARDED_NO_WEBSITE_EMAIL: categorizedLeads.filter((lead) => lead.website_email_section === "DISCARDED_NO_WEBSITE_EMAIL").length,
   }), [categorizedLeads]);
-  const emailEligible = useMemo(() => categorizedLeads.filter((lead) => ["WEBSITE", "EMAIL"].includes(String(lead.business_lead_type))), [categorizedLeads]);
+  const visibleLeads = useMemo(() => resultSection === "ALL" ? categorizedLeads : categorizedLeads.filter((lead) => lead.website_email_section === resultSection), [categorizedLeads, resultSection]);
+  const emailEligible = useMemo(() => categorizedLeads.filter((lead) => ["WITH_WEBSITE_EMAIL", "WITHOUT_WEBSITE_EMAIL"].includes(String(lead.website_email_section)) && lead.id != null), [categorizedLeads]);
   const selectedEmailLeads = emailEligible.filter((lead) => lead.id != null && selectedOutreach.includes(Number(lead.id)));
   const busy = starting || running;
   const stage = job?.progress?.message || "";
   const failed = job?.status === "failed";
-
-  const startCampaign = (leadsToUse: Lead[], initialIds?: number[], searchCriteria: typeof campaignSearchCriteria = criteria) => {
-    setCampaignLeads(leadsToUse);
-    setCampaignLeadIds(initialIds);
-    setCampaignSearchCriteria(searchCriteria);
-    setStep("campaign");
-  };
 
   const startDiscoveryCampaign = async () => {
     setStartError(null);
@@ -330,27 +334,18 @@ export default function LeadGenView() {
       const selection = await api.validateDiscoveryCampaignSelection(ids);
       if (selection.rejected.length) setStartError(selection.rejected.map((item) => `${item.business_name}: ${item.reason}`).join(" "));
       if (!selection.leads.length) return;
-      const chosen = selection.leads;
-      startCampaign(chosen, chosen.map((lead) => Number(lead.id)), {
+      const campaignCriteria = selection.search_criteria || {
         keyword: criteria.keyword, state: criteria.state, county: criteria.county,
-      });
+      };
+      sessionStorage.setItem(PENDING_CAMPAIGN_KEY, JSON.stringify({
+        lead_ids: selection.leads.map((lead) => Number(lead.id)),
+        search_criteria: campaignCriteria,
+      }));
+      router.push("/discovery?campaignSetup=1");
     } catch (error) {
       setStartError(error instanceof ApiError ? error.message : String(error));
     }
   };
-
-  // Step 2: campaign setup + email writing, inside the same workflow.
-  if (step === "campaign") {
-    return (
-      <CampaignSetupView
-        key={job?.id}
-        leads={campaignLeads}
-        initialLeadIds={campaignLeadIds}
-        searchCriteria={campaignSearchCriteria}
-        onBack={() => setStep("search")}
-      />
-    );
-  }
 
   return (
     <>
@@ -393,7 +388,7 @@ export default function LeadGenView() {
                       id="country"
                       className={inputCls}
                       value={criteria.country}
-                      onChange={(e) => setCriteria({ country: e.target.value, state: "", province: "", emirate: "", administrative_region: "", district: "", county: "" })}
+                      onChange={(e) => setCriteria({ country: e.target.value, state: "", province: "", emirate: "", administrative_region: "", district: "", county: "", city: "" })}
                       disabled={busy}
                     >
                       <option value="United States">United States</option>
@@ -432,7 +427,7 @@ export default function LeadGenView() {
                   </Field>}
 
                   <div className="lead-location-fields">
-                    <Field label="City (optional)" htmlFor="city">
+                    {criteria.country === "Pakistan" && <Field label="City (optional)" htmlFor="city">
                       <input
                         id="city"
                         className={inputCls}
@@ -441,7 +436,7 @@ export default function LeadGenView() {
                         onChange={(e) => setCriteria({ city: e.target.value })}
                         disabled={busy}
                       />
-                    </Field>
+                    </Field>}
                     {criteria.country === "Pakistan" && <Field label="District / Area (optional)" htmlFor="district">
                       <input
                         id="district"
@@ -471,7 +466,7 @@ export default function LeadGenView() {
                       </select>
                     </Field>
                     {criteria.quantity_enabled && (
-                      <Field label="Target businesses" htmlFor="limit" hint="Caps unique results across sources. A few in-flight requests may finish after the target is reached.">
+                      <Field label="Target businesses" htmlFor="limit" hint="Only businesses inside the selected area count. Other sources stop once the target is reached.">
                         <input
                           id="limit"
                           type="number"
@@ -490,9 +485,13 @@ export default function LeadGenView() {
                   {startError && <div className="lead-form-alert"><Alert tone="error">{startError}</Alert></div>}
 
                   <Button type="submit" className="w-full" loading={busy} data-testid="find-businesses-button">
-                    {busy ? "Searching all sources…" : "Find Businesses"}
+                    {busy
+                      ? (criteria.quantity_enabled ? "Searching Foursquare first…" : "Searching all sources…")
+                      : "Find Businesses"}
                   </Button>
-                  <p className="text-xs text-slate-500">Searches Foursquare, OpenStreetMap and Overture Maps together.</p>
+                  <p className="text-xs text-slate-500">{criteria.quantity_enabled
+                    ? "Foursquare is searched first. OpenStreetMap and Overture Maps are only used if more businesses are needed."
+                    : "Searches Foursquare, OpenStreetMap and Overture Maps together."}</p>
                 </form>
               </div>
               <div className="lead-results-panel">
@@ -548,11 +547,11 @@ export default function LeadGenView() {
         <div className="min-w-0 space-y-4">
           {summary && <DiscoveryReport summary={summary} />}
 
-          {!!leads.length && <Card title="Lead categories" description="Category depends only on website reachability, usable email, and public phone.">
+          {!!leads.length && <Card title="Lead sections" description="Businesses are grouped by valid website and email availability.">
             <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-              {[["WEBSITE", "Website Leads"], ["EMAIL", "Email Leads"], ["CONTACT", "Contact Leads"], ["DISCARDED", "Discarded"]].map(([key, title]) => <div key={key} className="rounded-lg border border-slate-200 p-3"><span className="text-sm font-medium">{title}</span><strong className="mt-1 block text-2xl">{categoryCounts[key as keyof typeof categoryCounts]}</strong></div>)}
+              {LEAD_SECTIONS.map(([key, title]) => <button type="button" key={key} onClick={() => setResultSection(key)} className={`rounded-lg border p-3 text-left ${resultSection === key ? "border-brand-600 bg-brand-50" : "border-slate-200"}`}><span className="text-sm font-medium">{title}</span><strong className="mt-1 block text-2xl">{categoryCounts[key]}</strong></button>)}
             </div>
-            <p className="mt-3 text-xs text-slate-500">Website reachability is checked during review preparation when available; unknown websites are not treated as invalid automatically.</p>
+            <button type="button" className="mt-3 text-xs text-brand-700 underline" onClick={() => setResultSection("ALL")}>Show all {categorizedLeads.length} businesses</button>
           </Card>}
 
           {busy && partial && (
@@ -562,8 +561,8 @@ export default function LeadGenView() {
                   <div key={n} className="rounded-lg border border-slate-200 p-3">
                     <div className="flex items-center justify-between gap-2">
                       <p className="text-sm font-semibold text-slate-900">{n}</p>
-                      <Pill cls={(partial.pending.includes(n) ? PROVIDER_STATUS.running : PROVIDER_STATUS.success).cls}>
-                        {partial.pending.includes(n) ? "Searching…" : "Finished"}
+                      <Pill cls={(PROVIDER_STATUS[partial.statuses?.[n] || (partial.pending.includes(n) ? "running" : "success")] || PROVIDER_STATUS.failed).cls}>
+                        {(PROVIDER_STATUS[partial.statuses?.[n] || (partial.pending.includes(n) ? "running" : "success")] || PROVIDER_STATUS.failed).label}
                       </Pill>
                     </div>
                     <p className="mt-2 text-xs text-slate-500">{partial.counts[n]} records so far</p>
@@ -575,8 +574,8 @@ export default function LeadGenView() {
 
           {(result || (busy && leads.length > 0)) && (
             <Card
-              title={result ? `Businesses (${leads.length})` : `Businesses so far (${leads.length})`}
-              description="Every business the sources returned for this search, including ones found or contacted before. Missing contact details are shown as —."
+              title={result ? `Businesses (${visibleLeads.length})` : `Businesses so far (${visibleLeads.length})`}
+              description="Businesses are grouped by website and email availability. Website URLs open in a new tab."
               actions={result ? (
                 <ExportControls
                   defaultScope="all"
@@ -588,7 +587,7 @@ export default function LeadGenView() {
               <DataTable
                 testId="discovery-results"
                 columns={columns}
-                rows={leads}
+                rows={visibleLeads}
                 rowKey={(l, i) => `${l.id ?? (l.provider_ids || []).join("|") ?? l.business_name}-${i}`}
                 onRowClick={setDetail}
                 searchable
@@ -604,10 +603,10 @@ export default function LeadGenView() {
                 <div className="min-w-0">
                   <p className="text-sm font-semibold text-brand-900">Create an ONEXA outreach campaign</p>
                   <p className="mt-0.5 text-sm text-slate-600">
-                    Select Website Leads and Email Leads. Contact Leads are not eligible for email campaigns.
+                    Select businesses with an email address to create a campaign. Website-only and discarded businesses are not eligible.
                   </p>
                   <label className="mt-3 flex items-center gap-2 text-sm"><input type="checkbox" checked={emailEligible.length > 0 && emailEligible.every((lead) => selectedOutreach.includes(Number(lead.id)))} onChange={(event) => setSelectedOutreach(event.target.checked ? emailEligible.map((lead) => Number(lead.id)) : [])} />Select all email-eligible businesses</label>
-                  <div className="mt-2 max-h-40 overflow-auto space-y-1">{emailEligible.map((lead) => <label key={lead.id} className="flex items-center gap-2 text-xs"><input type="checkbox" checked={selectedOutreach.includes(Number(lead.id))} onChange={(event) => setSelectedOutreach((current) => event.target.checked ? [...new Set([...current, Number(lead.id)])] : current.filter((id) => id !== Number(lead.id)))} />{lead.business_name} · {lead.business_lead_type} · {lead.email || "No email"}</label>)}</div>
+                  <div className="mt-2 max-h-40 overflow-auto space-y-1">{emailEligible.map((lead) => <label key={lead.id} className="flex items-center gap-2 text-xs"><input type="checkbox" checked={selectedOutreach.includes(Number(lead.id))} onChange={(event) => setSelectedOutreach((current) => event.target.checked ? [...new Set([...current, Number(lead.id)])] : current.filter((id) => id !== Number(lead.id)))} />{lead.business_name} · {LEAD_SECTIONS.find(([key]) => key === lead.website_email_section)?.[1]} · {lead.email}</label>)}</div>
                 </div>
                 <Button onClick={startDiscoveryCampaign} disabled={busy || !selectedEmailLeads.length} data-testid="prepare-outreach">
                   {`Set Up Campaign (${selectedEmailLeads.length})`}

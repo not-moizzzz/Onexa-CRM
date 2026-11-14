@@ -28,7 +28,7 @@ import json
 import uuid
 
 import outreach
-from ai import service_knowledge, website_relevance
+from ai import business_intelligence, service_knowledge
 from ai.email_generator import MANUAL_PURPOSES, TONES
 from ai.recipient_strategy import suggest_from_evidence
 from database import outreach_db as odb
@@ -47,9 +47,7 @@ from outreach import OutreachError
 from scraper import website_analyzer
 from utils.helpers import now_iso
 
-# Qualification status saved on the lead for each decision. An unreachable
-# or thin website ("insufficient") never changes an existing lead's status.
-LEAD_STATUS = {"relevant": "QUALIFIED", "not_relevant": "REJECTED", "insufficient_information": "REVIEW"}
+LEAD_STATUS = {"suitable": "QUALIFIED", "not_suitable": "REJECTED", "needs_review": "REVIEW"}
 
 
 def _lead(lead_id):
@@ -66,9 +64,48 @@ def _analysis(lead):
             a = json.loads(a or "{}")
         except ValueError:
             a = {}
-    if not isinstance(a, dict) or a.get("workflow") != "website":
+    if not isinstance(a, dict) or a.get("workflow") not in {"website", "business_research_intelligence"}:
         raise OutreachError("This company has not been analysed with Website-Based Smart Outreach.")
-    return a
+    if a.get("workflow") == "business_research_intelligence":
+        return a
+    # Historical analyses are retained and adapted for display. They are not
+    # treated as if Prompt 2/3 had run, so new email drafts still need a fresh
+    # complete assessment.
+    site = a.get("site") or {}
+    status = "available" if site.get("reachable") else "inaccessible" if site.get("url") else "unknown"
+    research = {
+        "business_identity": {"business_name": a.get("company_name", ""), "industry": a.get("business_type", ""),
+                              "business_model": "", "location": "", "website_status": status},
+        "business_understanding": {"description": a.get("explanation", ""), "main_services": a.get("services_offered", []),
+                                   "target_customers": [a.get("target_customers")] if a.get("target_customers") else [], "service_area": []},
+        "digital_presence": {"website_url": site.get("final_url") or site.get("url", ""), "website_features": [],
+                             "customer_interaction_features": [], "observed_limitations": []},
+        "technology_research": {"observable_processes": [], "potential_technology_opportunities": [],
+                                 "unknown_information": [a.get("missing_information")] if a.get("missing_information") else []},
+        "evidence": [{"finding": item.get("quote", ""), "source": item.get("url", ""), "evidence_type": "verified_fact"}
+                     for item in a.get("evidence", []) if isinstance(item, dict) and item.get("quote")],
+        "research_quality": {"confidence": a.get("confidence", "low"), "missing_information": [],
+                             "research_complete": bool(site.get("reachable") and a.get("confidence") in {"high", "medium"})},
+    }
+    legacy_suitability = {"relevant": "suitable", "not_relevant": "not_suitable"}.get(a.get("decision"), "needs_review")
+    services = []
+    if a.get("recommended_service_id"):
+        services.append({"service_id": str(a["recommended_service_id"]), "reason": a.get("service_fit_reason", ""),
+                         "supporting_opportunities": []})
+    return {
+        "workflow": "business_research_intelligence", "version": 0, "analyzed_at": a.get("analyzed_at", ""),
+        "site": site, "research": research, "opportunities": None,
+        "prospect_assessment": {"prospect_suitability": legacy_suitability, "suitability_score": 0,
+                                "rationale": a.get("explanation", ""), "opportunity_assessments": [],
+                                "selected_services": services, "unknowns": [], "decision_evidence": research["evidence"],
+                                "research_complete": False},
+        "stages": {"prompt1_research": {"status": "legacy", "attempts": 0, "error": "Historical analysis; Prompts 2 and 3 have not run."},
+                   "prompt2_website_digital": {"status": "legacy", "attempts": 0, "error": ""},
+                   "prompt2_automation": {"status": "legacy", "attempts": 0, "error": ""},
+                   "prompt3_prospect_assessment": {"status": "legacy", "attempts": 0, "error": ""}},
+        "status": "legacy", "error": "", "manual_override": a.get("override"), "legacy_analysis": a,
+        "user_notes": a.get("user_notes", ""),
+    }
 
 
 def _check_tone(tone):
@@ -114,19 +151,56 @@ def _open_draft(lead_id):
     return {"id": d["id"], "status": d["status"]} if d else None
 
 
+def _business_context(lead):
+    if not lead:
+        return {}
+    location = ", ".join(str(lead.get(key) or "").strip() for key in ("city", "state", "country")
+                          if str(lead.get(key) or "").strip())
+    return {key: value for key, value in {
+        "business_name": lead.get("business_name"), "industry": lead.get("industry"),
+        "business_description": lead.get("description"), "location": location,
+        "email": lead.get("email"), "phone": lead.get("phone"), "website": lead.get("website"),
+        "directory_source": lead.get("source"),
+    }.items() if str(value or "").strip()}
+
+
+def _public_result(lead, wrapper):
+    return {
+        "lead": lead,
+        "analysis": wrapper.get("research", {}),
+        "intelligence": {key: wrapper.get(key) for key in (
+            "version", "opportunities", "prospect_assessment", "stages", "status", "error", "manual_override", "legacy_analysis"
+        )},
+        "site": wrapper.get("site", {}),
+        "analyzed_at": wrapper.get("analyzed_at", ""),
+        "open_draft": _open_draft(lead["id"]),
+    }
+
+
+def _site_metadata(site):
+    return {
+        "url": site.get("url", ""), "final_url": site.get("final_url") or site.get("url", ""),
+        "reachable": bool(site.get("reachable")), "fetch_error": site.get("error", ""),
+        "pages": [{"url": page.get("url", ""), "title": page.get("title", "")} for page in site.get("pages", [])],
+        "failed_pages": site.get("failed_pages", []), "text_chars": site.get("text_chars", 0),
+        "contacts": {"emails": site.get("emails", []), "phones": site.get("phones", [])},
+    }
+
+
 # ============================================================
 # WEBSITE-BASED SMART OUTREACH
 # ============================================================
 
 def analyze_website(url, notes="", ai_factory=None, session=None):
-    """Fetch, assess and save. Returns {"lead", "analysis", "open_draft"}."""
+    """Fetch a website, run Prompts 1-3, and save the staged analysis."""
     try:
         site = website_analyzer.fetch_site(url, session=session)
     except website_analyzer.UrlError as e:
         raise OutreachError(str(e))
-    analysis = website_relevance.assess(outreach._ai_client(ai_factory), site, notes)
-    lead = _save_analysis(site, analysis)
-    return {"lead": lead, "analysis": analysis, "open_draft": _open_draft(lead["id"])}
+    existing = find_lead_by_website(site.get("final_url")) or find_lead_by_website(site.get("url"))
+    result = business_intelligence.run(outreach._ai_client(ai_factory), site, _business_context(existing), notes)
+    lead = _save_analysis(site, result, _business_context(existing), notes)
+    return _public_result(lead, _analysis(lead))
 
 
 def analyze_websites(urls, ai_factory=None, session_factory=None):
@@ -150,16 +224,18 @@ def analyze_websites(urls, ai_factory=None, session_factory=None):
             finally:
                 if session is not None:
                     session.close()
-            analysis = website_relevance.assess(outreach._ai_client(ai_factory), site)
-            lead = _save_analysis(site, analysis)
-            result = {"lead": lead, "analysis": analysis, "open_draft": _open_draft(lead["id"])}
-            results.append({"url": normalized, "status": "ok", **result})
+            existing = find_lead_by_website(site.get("final_url")) or find_lead_by_website(site.get("url"))
+            intelligence = business_intelligence.run(outreach._ai_client(ai_factory), site, _business_context(existing))
+            lead = _save_analysis(site, intelligence, _business_context(existing))
+            result = _public_result(lead, _analysis(lead))
+            results.append({"url": normalized, "status": "ok" if intelligence["status"] == "complete" else "review", **result})
         except website_analyzer.UrlError as exc:
             results.append({"url": raw, "status": "error", "error": str(exc)})
         except Exception as exc:  # independent websites should fail independently
             results.append({"url": raw, "status": "error", "error": str(exc)[:300] or type(exc).__name__})
     return {"results": results, "total": len(results),
-            "relevant": sum(1 for r in results if r.get("status") == "ok" and website_relevance.effective_decision(r["analysis"]) == "relevant")}
+            "completed": sum(1 for r in results if r.get("status") == "ok"),
+            "needs_review": sum(1 for r in results if r.get("status") == "review")}
 
 
 def process_website_batch(urls, *, source="manual", source_lead_ids=None, original_sources=None, source_campaign_ids=None, source_statuses=None, progress=None, batch_id=None):
@@ -216,65 +292,30 @@ def process_website_batch(urls, *, source="manual", source_lead_ids=None, origin
             if source_ids[index] is not None:
                 try:
                     lead = _lead(source_ids[index])
-                    analysis = {"workflow": "website", "analyzed_at": now_iso(), "decision": "insufficient_information",
-                                "decision_source": "rule", "confidence": "low", "explanation": row["error"],
-                                "company_name": lead.get("business_name") or site_key(row["url"]), "business_type": "",
-                                "services_offered": [], "target_customers": "", "project_types": [], "evidence": [],
-                                "recommended_service_id": None, "recommended_service": "", "secondary_service_id": None,
-                                "service_fit_reason": "", "prospect_fit": "uncertain", "missing_information": "",
-                                "checks": [], "user_notes": "", "site": {"url": row["url"], "final_url": row["url"],
-                                "reachable": False, "fetch_error": row["error"], "pages": [], "failed_pages": [],
-                                "text_chars": 0, "contacts": {"emails": [], "phones": []}}}
-                    update_lead_fields(lead["id"], {"ai_analysis": analysis, "fit_reason": row["error"][:500]})
-                    row["lead"] = _lead(lead["id"])
-                    row["analysis"] = analysis
+                    context = _business_context(lead)
+                    intelligence = business_intelligence.run(outreach._ai_client(), site, context)
+                    saved = _save_analysis(site, intelligence, context, existing_lead=lead)
+                    row.update({"lead": saved, "analysis": intelligence["research"], "intelligence": intelligence})
                 except Exception:
                     pass
         else:
             emails = website_analyzer.clean_emails(site.get("emails") or [])
             site["emails"] = list(dict.fromkeys(emails))
-            if source == "directory-leads":
-                # Directory Website Extractor must run the same real relevance
-                # analyzer as the individual Website Outreach workflow.
-                try:
-                    analysis = website_relevance.assess(outreach._ai_client(), site)
-                except Exception as exc:
-                    # An analyzer failure is uncertainty, not a negative fit;
-                    # keep the row visible for review instead of failing batch.
-                    analysis = website_relevance._empty(
-                        site, "insufficient_information",
-                        f"Relevance analysis failed; manual review is needed. {str(exc)[:250]}",
-                        source="ai_unavailable",
-                    )
+            existing = _lead(source_ids[index]) if source_ids[index] is not None else (
+                find_lead_by_website(site.get("final_url")) or find_lead_by_website(site.get("url")))
+            context = _business_context(existing)
+            intelligence = business_intelligence.run(outreach._ai_client(), site, context)
+            lead = _save_analysis(site, intelligence, context, existing_lead=existing)
+            if intelligence.get("status") != "complete":
+                status = "REVIEW"
+            elif _effective_suitability(_analysis(lead)) == "suitable":
+                status = "QUALIFIED" if lead.get("email") else "NO_EMAIL"
+            elif _effective_suitability(_analysis(lead)) == "not_suitable":
+                status = "REJECTED"
             else:
-                # Keep the legacy import/queue email-discovery behavior for
-                # non-directory sources; only directory handoffs request AI relevance.
-                analysis = {
-                    "workflow": "website",
-                    "analyzed_at": now_iso(),
-                    "decision": "relevant" if site.get("emails") else "not_relevant",
-                    "decision_source": "rule",
-                    "confidence": "high" if site.get("emails") else "low",
-                    "explanation": "A usable email address was found on the website." if site.get("emails") else "The website was checked successfully, but no usable email address was found.",
-                    "company_name": site.get("site_name") or site_key(site.get("final_url") or site.get("url")),
-                    "business_type": "", "services_offered": [], "target_customers": "", "project_types": [],
-                    "evidence": [], "recommended_service_id": None, "recommended_service": "",
-                    "secondary_service_id": None, "service_fit_reason": "", "prospect_fit": "uncertain",
-                    "missing_information": "", "checks": [], "user_notes": "",
-                    "site": {"url": site.get("url"), "final_url": site.get("final_url"),
-                             "reachable": True, "fetch_error": "",
-                             "pages": [{"url": p.get("url"), "title": p.get("title", "")} for p in site.get("pages", [])],
-                             "failed_pages": site.get("failed_pages", []), "text_chars": site.get("text_chars", 0),
-                             "contacts": {"emails": site.get("emails", []), "phones": site.get("phones", [])}},
-                }
-            lead = _save_analysis(site, analysis)
-            decision = website_relevance.effective_decision(analysis)
-            status = (
-                {"relevant": "QUALIFIED", "not_relevant": "REJECTED", "insufficient_information": "REVIEW"}[decision]
-                if source == "directory-leads"
-                else ("QUALIFIED" if lead.get("email") else "NO_EMAIL")
-            )
-            row = {"url": normalized_urls[index], "status": status, "lead": lead, "analysis": analysis,
+                status = "REVIEW"
+            row = {"url": normalized_urls[index], "status": status, "lead": lead,
+                   "analysis": intelligence["research"], "intelligence": intelligence,
                    "open_draft": _open_draft(lead["id"])}
             odb.update_website_batch_item(batch_id, index, status=status, lead_id=lead["id"], email=lead.get("email", ""))
         with result_lock:
@@ -315,42 +356,81 @@ def process_website_batch(urls, *, source="manual", source_lead_ids=None, origin
             "failed": sum(bool(r and r.get("status") == "FAILED") for r in results)}
 
 
-def _save_analysis(site, a):
-    decision = a["decision"]
-    lead = find_lead_by_website(site.get("final_url")) or find_lead_by_website(site.get("url"))
+def _save_analysis(site, result, business_info=None, user_notes="", existing_lead=None):
+    lead = existing_lead or find_lead_by_website(site.get("final_url")) or find_lead_by_website(site.get("url"))
     email = (site.get("emails") or [""])[0]
-    fields = {
-        "ai_analysis": a,
-        "prospect_fit": a.get("prospect_fit") or "uncertain",
-        "fit_reason": a.get("explanation", "")[:500],
-        "source": "Website Outreach",
+    previous = lead.get("ai_analysis") if lead else None
+    if isinstance(previous, str):
+        try:
+            previous = json.loads(previous or "{}")
+        except ValueError:
+            previous = {}
+    historical = list(previous.get("historical_analyses") or []) if isinstance(previous, dict) else []
+    if isinstance(previous, dict) and previous:
+        current = {key: value for key, value in previous.items() if key != "historical_analyses"}
+        historical.append(current)
+    old_override = None
+    if isinstance(previous, dict):
+        old_override = previous.get("manual_override")
+        if not old_override and previous.get("workflow") == "website":
+            old_override = previous.get("override")
+    wrapper = {
+        "workflow": "business_research_intelligence",
+        "version": 1,
+        "analyzed_at": now_iso(),
+        "site": _site_metadata(site),
+        "research": result.get("research") or {},
+        "opportunities": result.get("opportunities"),
+        "prospect_assessment": result.get("prospect_assessment"),
+        "stages": result.get("stages") or {},
+        "status": result.get("status", "incomplete"),
+        "error": result.get("error", ""),
+        "manual_override": old_override,
+        "user_notes": str(user_notes or "").strip()[:2000],
+        "historical_analyses": historical,
     }
-    if decision == "relevant" and a.get("recommended_service_id"):
-        fields.update(proposal_id=a["recommended_service_id"], proposal_category=a.get("recommended_service", ""),
-                      proposal_lines=[])
+    assessment = wrapper.get("prospect_assessment") or {}
+    suitability = assessment.get("prospect_suitability") if wrapper["status"] == "complete" else None
+    overridden_suitability = {"relevant": "suitable", "not_relevant": "not_suitable"}.get((old_override or {}).get("decision"))
+    lead_status = None
+    if wrapper["status"] == "complete":
+        lead_status = LEAD_STATUS.get(overridden_suitability or suitability, "REVIEW")
+    elif overridden_suitability:
+        # A human override is an explicit decision; otherwise incomplete new
+        # research must not erase an existing lead classification.
+        lead_status = LEAD_STATUS[overridden_suitability]
+    elif lead is None:
+        lead_status = "REVIEW"
+    fields = {"ai_analysis": wrapper}
+    if wrapper["status"] == "complete" and suitability:
+        fields["fit_reason"] = str(assessment.get("rationale") or "")[:500]
 
     if lead is None:
+        info = wrapper["research"].get("business_identity", {})
+        business = wrapper["research"].get("business_understanding", {})
         new_id = insert_lead({
             **fields,
-            "business_name": a.get("company_name") or site_key(site.get("final_url") or site.get("url")),
+            "business_name": info.get("business_name") or site_key(site.get("final_url") or site.get("url")),
             "website": site.get("final_url") or site.get("url"),
-            "industry": a.get("business_type", ""),
-            "services": ", ".join(a.get("services_offered", []))[:1000],
+            "industry": info.get("industry", ""),
+            "services": ", ".join(business.get("main_services", []))[:1000],
             "email": email,
             "email_status": validate(email),
             "phone": (site.get("phones") or [""])[0],
             "source": "Website Outreach",
-            "lead_status": LEAD_STATUS[decision],
+            "lead_status": lead_status or "REVIEW",
             "lead_score": 0,
             "email_sent": 0,
         })
         return _lead(new_id)
 
-    if decision in ("relevant", "not_relevant") and int(lead.get("email_sent") or 0) != 1:
-        fields["lead_status"] = LEAD_STATUS[decision]
-    # Fill only what the lead doesn't have yet; never overwrite known data.
-    for key, value in (("business_name", a.get("company_name")), ("industry", a.get("business_type")),
-                       ("services", ", ".join(a.get("services_offered", []))[:1000]),
+    if int(lead.get("email_sent") or 0) != 1 and lead_status:
+        fields["lead_status"] = lead_status
+    # Fill empty enrichment fields only; do not overwrite user-entered values.
+    info = wrapper["research"].get("business_identity", {})
+    business = wrapper["research"].get("business_understanding", {})
+    for key, value in (("business_name", info.get("business_name")), ("industry", info.get("industry")),
+                       ("services", ", ".join(business.get("main_services", []))[:1000]),
                        ("phone", (site.get("phones") or [""])[0])):
         if value and not str(lead.get(key) or "").strip():
             fields[key] = value
@@ -362,7 +442,7 @@ def _save_analysis(site, a):
 
 def get_website_lead(lead_id):
     lead = _lead(lead_id)
-    return {"lead": lead, "analysis": _analysis(lead), "open_draft": _open_draft(lead["id"])}
+    return _public_result(lead, _analysis(lead))
 
 
 def override_decision(lead_id, decision, note=""):
@@ -373,43 +453,59 @@ def override_decision(lead_id, decision, note=""):
     lead = _lead(lead_id)
     a = _analysis(lead)
     if decision in (None, ""):
-        a.pop("override", None)
+        a["manual_override"] = None
     else:
         if decision not in ("relevant", "not_relevant"):
             raise OutreachError("Override must be 'relevant' or 'not_relevant'.")
         note = str(note or "").strip()
         if len(note) < 3:
             raise OutreachError("Add a short reason for the override (for example what you know about the company).")
-        a["override"] = {"decision": decision, "note": note[:500], "at": now_iso(), "by": "team member"}
+        a["manual_override"] = {"decision": decision, "note": note[:500], "at": now_iso(), "by": "team member"}
     fields = {"ai_analysis": a}
-    if int(lead.get("email_sent") or 0) != 1:
-        fields["lead_status"] = LEAD_STATUS[website_relevance.effective_decision(a)]
+    if int(lead.get("email_sent") or 0) != 1 and _stages_complete(a):
+        mapped = {"relevant": "suitable", "not_relevant": "not_suitable"}.get(decision)
+        fields["lead_status"] = LEAD_STATUS.get(mapped or _effective_suitability(a), "REVIEW")
     update_lead_fields(lead["id"], fields)
     return get_website_lead(lead["id"])
 
 
 def _snapshot(a):
-    """The verified facts a website email may use (kept in the draft for regeneration)."""
-    keys = ("company_name", "business_type", "services_offered", "target_customers", "project_types",
-            "evidence", "explanation", "service_fit_reason", "decision", "override", "prospect_fit",
-            "analyzed_at", "recommended_service_id")
-    return {k: a.get(k) for k in keys}
+    """Keep research, opportunity analysis, and decision evidence with each draft."""
+    return {key: a.get(key) for key in ("research", "opportunities", "prospect_assessment", "manual_override", "analyzed_at")}
+
+
+def _stages_complete(a):
+    if not isinstance(a, dict) or a.get("workflow") != "business_research_intelligence" or a.get("status") != "complete":
+        return False
+    stages = a.get("stages") or {}
+    required = ("prompt1_research", "prompt2_website_digital", "prompt2_automation", "prompt3_prospect_assessment")
+    return all((stages.get(name) or {}).get("status") == "succeeded" for name in required)
+
+
+def _effective_suitability(a):
+    manual = (a.get("manual_override") or {}).get("decision")
+    if manual in {"relevant", "not_relevant"}:
+        return {"relevant": "suitable", "not_relevant": "not_suitable"}[manual]
+    return (a.get("prospect_assessment") or {}).get("prospect_suitability")
+
+
+def _recommended_service_id(a):
+    selected = (a.get("prospect_assessment") or {}).get("selected_services") or []
+    return str(selected[0].get("service_id")) if selected and selected[0].get("service_id") else ""
 
 
 def create_website_draft(lead_id, recipient_email, service_id=None, tone="", instructions="",
                          sender_account_id=None, ai_factory=None):
     lead = _lead(lead_id)
     a = _analysis(lead)
-    email_only = a.get("decision_source") == "rule" and a.get("workflow") == "website" and a.get("site", {}).get("reachable") is True
-    effective = website_relevance.effective_decision(a)
-    if not email_only and effective == "not_relevant":
-        raise OutreachError("This business was assessed as not relevant, so no sales email is written. "
-                            "If you know it is a real prospect, override the decision first.")
-    if not email_only and effective != "relevant":
-        raise OutreachError("There is not enough information to decide whether this business is relevant. "
-                            "Retry the analysis, add what you know about the company, or override the decision.")
+    if not _stages_complete(a):
+        detail = a.get("error") or "One or more research stages are incomplete."
+        raise OutreachError(f"Email generation is blocked until Prompt 1, both Prompt 2 assessments, and Prompt 3 complete. {detail}")
+    effective = _effective_suitability(a)
+    if effective != "suitable":
+        raise OutreachError("Prompt 3 did not mark this business suitable. Review the evidence or save a manual suitability decision before drafting.")
     email = _check_email(recipient_email)
-    sid, category = _check_service(service_id or a.get("recommended_service_id"))
+    sid, category = _check_service(service_id or _recommended_service_id(a))
     tone = _check_tone(tone)
     account_id = _account(sender_account_id)
 
@@ -428,10 +524,10 @@ def create_website_draft(lead_id, recipient_email, service_id=None, tone="", ins
         "website": _snapshot(a),
         "tone": tone,
         "instructions": instructions,
-        "prospect_fit": a.get("prospect_fit") or "uncertain",
-        "fit_reason": a.get("explanation", ""),
+        "prospect_suitability": effective,
+        "fit_reason": (a.get("prospect_assessment") or {}).get("rationale", ""),
         "proposal_category": category,
-        "industry": a.get("business_type", ""),
+        "industry": (a.get("research") or {}).get("business_identity", {}).get("industry", ""),
         "contact_history": history,
     }
     rtype, evidence = suggest_from_evidence(email, lead.get("job_title"))
@@ -465,14 +561,15 @@ def create_verified_website_draft(lead_id, tone="", instructions="", sender_acco
     """Bulk helper: use only a website-found address validated as VALID."""
     lead = _lead(lead_id)
     a = _analysis(lead)
-    email_only = a.get("decision_source") == "rule" and a.get("workflow") == "website" and a.get("site", {}).get("reachable") is True
-    if not email_only and website_relevance.effective_decision(a) != "relevant":
-        raise OutreachError("The website is not currently marked relevant.")
+    if not _stages_complete(a):
+        raise OutreachError("Website research and all opportunity/suitability stages must complete before email drafting.")
+    if _effective_suitability(a) != "suitable":
+        raise OutreachError("Prompt 3 has not marked this business suitable for outreach.")
     raw_email = str(lead.get("email") or "").strip().lower()
     if not raw_email or str(lead.get("email_status") or "").upper() not in ("VALID", "VERIFIED"):
         raise OutreachError("No verified website email address is available.")
     email = _check_email(raw_email)
-    return create_website_draft(lead_id, email, service_id or a.get("recommended_service_id"), tone,
+    return create_website_draft(lead_id, email, service_id or _recommended_service_id(a), tone,
                                 instructions, sender_account_id, ai_factory)
 
 
@@ -500,9 +597,11 @@ def create_verified_website_drafts_batch(lead_ids, tone="", instructions="", sen
                     _check_email(batch_email)
                 except OutreachError as exc:
                     email_error = str(exc)
-            website_email_qualified = batch_analysis.get("decision_source") == "rule" and batch_analysis.get("workflow") == "website" and batch_analysis.get("site", {}).get("reachable") is True
-            if not website_email_qualified and website_relevance.effective_decision(batch_analysis) != "relevant":
-                results.append({"lead_id": lid, "status": "skipped", "reason": "Website is not marked relevant."})
+            if not _stages_complete(batch_analysis):
+                results.append({"lead_id": lid, "status": "skipped", "reason": "Research and all opportunity/suitability stages must complete before email drafting."})
+                continue
+            if _effective_suitability(batch_analysis) != "suitable":
+                results.append({"lead_id": lid, "status": "skipped", "reason": "Prompt 3 has not marked this business suitable for outreach."})
                 continue
             if email_error:
                 results.append({"lead_id": lid, "status": "skipped", "reason": email_error})
@@ -537,10 +636,11 @@ def recent_website(limit=50):
             "business_name": lead.get("business_name", ""),
             "website": lead.get("website", ""),
             "email": lead.get("email", ""),
-            "decision": a.get("decision"),
-            "effective_decision": website_relevance.effective_decision(a),
-            "overridden": bool(a.get("override")),
-            "recommended_service": a.get("recommended_service", ""),
+            "decision": (a.get("prospect_assessment") or {}).get("prospect_suitability", "needs_review"),
+            "effective_decision": _effective_suitability(a) or "needs_review",
+            "overridden": bool(a.get("manual_override")),
+            "recommended_service": _recommended_service_id(a),
+            "stage_status": a.get("status", "incomplete"),
             "analyzed_at": a.get("analyzed_at"),
             "email_sent": int(lead.get("email_sent") or 0),
             "open_draft": _open_draft(lead["id"]),

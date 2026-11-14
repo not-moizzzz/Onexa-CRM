@@ -46,7 +46,7 @@ from database.db import (
 )
 from scraper.website_scraper import WebsiteScraper
 from leads.cleaner import deduplicate
-from leads.discovery import classify_lead, information_confidence
+from leads.discovery import classify_lead, information_confidence, website_email_section
 from leads.scorer import score
 from enrichment.email_verifier import validate as validate_email
 from ai.gemini_client import GeminiClient
@@ -131,6 +131,7 @@ def find_businesses(keyword, country, state, county, city, zip_code, limit,
                 from leads.discovery import website_accessible
                 site_state = website_accessible(item.get("website"))
             item.update(classify_lead(item, website_accessible=site_state))
+            item["website_email_section"], item["has_website"], item["has_email"] = website_email_section(item)
             leads.append(item)
         if quantity_enabled and limit:
             leads = leads[:max(1, int(limit))]
@@ -167,6 +168,7 @@ def find_businesses(keyword, country, state, county, city, zip_code, limit,
             except Exception:
                 site_state = False
         lead.update(classify_lead(lead, website_accessible=site_state))
+        lead["website_email_section"], lead["has_website"], lead["has_email"] = website_email_section(lead)
         lead["information_confidence"] = information_confidence(lead, lead.get("verified_facts") or [])
         lead.setdefault("verified_facts", [lead.get(key) for key in ("business_name", "industry", "address") if lead.get(key)])
         lead.setdefault("inferred_opportunities", [])
@@ -196,6 +198,9 @@ def find_businesses(keyword, country, state, county, city, zip_code, limit,
             "provider_ids": record.get("provider_ids") or [],
             "field_sources": record.get("field_sources") or {},
             "previously_discovered": bool(existed),
+            "website_email_section": record.get("website_email_section"),
+            "has_website": record.get("has_website", False),
+            "has_email": record.get("has_email", False),
         })
         info = history.get(int(lead_id), {})
         row["previously_contacted"] = bool(info.get("contacted"))

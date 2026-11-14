@@ -1326,15 +1326,18 @@ class T10Workflows(unittest.TestCase):
     def test_01_relevant_architecture_firm(self):
         b = self.analyze("northwind")
         a = b["analysis"]
-        self.assertEqual(a["decision"], "relevant")
-        self.assertEqual(a["company_name"], "Northwind Architects")
-        self.assertEqual(a["recommended_service_id"], "19")
-        self.assertEqual(a["prospect_fit"], "partner")
-        self.assertEqual(len(a["evidence"]), 2)
-        self.assertTrue(all(e["source"] == "website" for e in a["evidence"]))
-        self.assertIn("studio@northwind.test", a["site"]["contacts"]["emails"])  # from /contact
-        self.assertGreaterEqual(len(a["site"]["pages"]), 3)  # about / services / contact were read
-        self.assertNotIn("ignore me", fakes.FakeGemini.calls[-1])  # scripts are not sent to the AI
+        self.assertEqual(a["business_identity"]["business_name"], "Northwind Architects")
+        self.assertEqual(a["business_identity"]["industry"], "Architecture")
+        self.assertTrue(b["intelligence"]["status"] == "complete")
+        self.assertEqual(b["intelligence"]["prospect_assessment"]["prospect_suitability"], "suitable")
+        self.assertEqual(b["intelligence"]["prospect_assessment"]["selected_services"][0]["service_id"], "19")
+        self.assertTrue(b["intelligence"]["opportunities"]["website_digital"]["opportunities"])
+        self.assertTrue(b["intelligence"]["opportunities"]["automation"]["opportunities"])
+        self.assertTrue(a["evidence"])
+        self.assertIn("studio@northwind.test", b["site"]["contacts"]["emails"])
+        self.assertGreaterEqual(len(b["site"]["pages"]), 3)
+        prompt1 = [prompt for prompt in fakes.FakeGemini.calls if prompt.startswith("You are ONEXA's Business Research")][-1]
+        self.assertNotIn("ignore me", prompt1)  # scripts are not sent to the AI
         lead = b["lead"]
         self.assertEqual(lead["lead_status"], "QUALIFIED")
         self.assertEqual(lead["source"], "Website Outreach")
@@ -1352,10 +1355,10 @@ class T10Workflows(unittest.TestCase):
             s = 200
             self.assertEqual(s, 200, batch)
             self.assertEqual(batch["total"], 4)
-            self.assertEqual(batch["relevant"], 2)
+            self.assertEqual(batch["completed"], 2)
             self.assertEqual([r["status"] for r in batch["results"]], ["ok", "duplicate", "error", "ok"])
-            self.assertEqual(batch["results"][0]["analysis"]["decision"], "relevant")
-            self.assertEqual(batch["results"][3]["analysis"]["decision"], "relevant")
+            self.assertEqual(batch["results"][0]["intelligence"]["prospect_assessment"]["prospect_suitability"], "suitable")
+            self.assertEqual(batch["results"][3]["intelligence"]["prospect_assessment"]["prospect_suitability"], "suitable")
             self.assertEqual(lead_count(), before + (0 if existing_northwind else 1) + 1)
         finally:
             wa.ALLOW_PRIVATE_HOSTS = original_allowed
@@ -1390,9 +1393,9 @@ class T10Workflows(unittest.TestCase):
                 self.assertEqual(started.status_code, 200, started.text)
                 job_id = started.json()["id"]
             result = wait_job(job_id)["result"]
-        self.assertEqual([row["status"] for row in result["results"]], ["QUALIFIED", "NO_EMAIL", "FAILED"])
-        self.assertEqual(result["qualified"], 1)
-        self.assertEqual(result["no_email"], 1)
+        self.assertEqual([row["status"] for row in result["results"]], ["REVIEW", "REVIEW", "FAILED"])
+        self.assertEqual(result["qualified"], 0)
+        self.assertEqual(result["review"], 2)
         self.assertEqual(result["failed"], 1)
         self.assertEqual(result["results"][0]["lead"]["email"], "contact@found.example")
         saved = odb.get_website_batch(result["batch_id"])
@@ -1406,7 +1409,7 @@ class T10Workflows(unittest.TestCase):
         from api.main import app
         from unittest.mock import patch
         import scraper.website_analyzer as wa
-        from ai import website_relevance
+        import outreach_workflows
 
         sites = [
             {"url": "https://directory-valid.example", "final_url": "https://directory-valid.example/", "reachable": True,
@@ -1422,19 +1425,26 @@ class T10Workflows(unittest.TestCase):
                 if progress: progress(i, len(output), item)
             return output
 
-        def fake_assess(_client, site, _notes=""):
-            decision = {"directory-valid.example": "relevant", "directory-irrelevant.example": "not_relevant", "directory-thin.example": "insufficient_information"}[site["url"].split("/")[2]]
-            return {"workflow": "website", "analyzed_at": "2026-01-01T00:00:00Z", "decision": decision,
-                    "decision_source": "ai", "confidence": "medium", "explanation": f"Fixture decision: {decision}.",
-                    "company_name": site["site_name"], "business_type": "architecture", "services_offered": [],
-                    "target_customers": "", "project_types": [], "evidence": [], "recommended_service_id": None,
-                    "recommended_service": "", "secondary_service_id": None, "service_fit_reason": "",
-                    "prospect_fit": "uncertain", "missing_information": "", "checks": [], "user_notes": "",
-                    "site": {"url": site["url"], "final_url": site["final_url"], "reachable": True,
-                             "fetch_error": "", "pages": [], "failed_pages": [], "text_chars": site["text_chars"],
-                             "contacts": {"emails": site["emails"], "phones": []}}}
+        def fake_run(_client, site, _business_info=None, _notes=""):
+            host = site["url"].split("/")[2]
+            suitability = {"directory-valid.example": "suitable", "directory-irrelevant.example": "not_suitable", "directory-thin.example": "needs_review"}[host]
+            complete = suitability != "needs_review"
+            return {"research": {
+                        "business_identity": {"business_name": site["site_name"], "industry": "Architecture", "business_model": "Studio", "location": "", "website_status": "available"},
+                        "business_understanding": {"description": "", "main_services": [], "target_customers": [], "service_area": []},
+                        "digital_presence": {"website_url": site["url"], "website_features": [], "customer_interaction_features": [], "observed_limitations": []},
+                        "technology_research": {"observable_processes": [], "potential_technology_opportunities": [], "unknown_information": []},
+                        "evidence": [], "research_quality": {"confidence": "medium", "missing_information": [], "research_complete": complete}},
+                    "opportunities": {"website_digital": {"assessment_status": "complete", "opportunities": [], "observable_features": [], "limitations": [], "unknowns": []},
+                                      "automation": {"assessment_status": "complete", "opportunities": [], "observable_features": [], "limitations": [], "unknowns": []}},
+                    "prospect_assessment": {"prospect_suitability": suitability, "suitability_score": 70 if complete else 0,
+                                            "rationale": "Fixture decision", "opportunity_assessments": [], "selected_services": [],
+                                            "unknowns": [], "decision_evidence": [], "research_complete": complete},
+                    "stages": {key: {"status": "succeeded" if complete else "blocked", "attempts": 1, "error": ""}
+                               for key in ("prompt1_research", "prompt2_website_digital", "prompt2_automation", "prompt3_prospect_assessment")},
+                    "status": "complete" if complete else "incomplete", "error": ""}
 
-        with patch.object(wa, "fetch_sites", side_effect=fake_fetch), patch.object(website_relevance, "assess", side_effect=fake_assess) as assess:
+        with patch.object(wa, "fetch_sites", side_effect=fake_fetch), patch.object(outreach_workflows.business_intelligence, "run", side_effect=fake_run) as assess:
             with TestClient(app) as client:
                 started = client.post("/api/website-outreach/analyze-batch", json={
                     "urls": [site["url"] for site in sites], "source": "directory-leads"
@@ -1446,7 +1456,7 @@ class T10Workflows(unittest.TestCase):
             result = finished["result"]
 
         self.assertEqual([row["status"] for row in result["results"]], ["QUALIFIED", "REJECTED", "REVIEW"])
-        self.assertEqual([row["analysis"]["decision"] for row in result["results"]], ["relevant", "not_relevant", "insufficient_information"])
+        self.assertEqual([row["analysis"]["business_identity"]["business_name"] for row in result["results"]], ["Relevant Firm", "Irrelevant Firm", "Thin Site"])
         self.assertEqual(assess.call_count, 3)
         self.assertEqual(result["qualified"], 1)
         self.assertEqual(result["rejected"], 1)
@@ -1456,8 +1466,8 @@ class T10Workflows(unittest.TestCase):
 
     def test_02_relevant_construction_business_and_email(self):
         b = self.analyze("summit")
-        self.assertEqual(b["analysis"]["decision"], "relevant")
-        self.assertEqual(b["analysis"]["recommended_service_id"], "9")
+        self.assertEqual(b["intelligence"]["prospect_assessment"]["prospect_suitability"], "suitable")
+        self.assertEqual(b["intelligence"]["prospect_assessment"]["selected_services"][0]["service_id"], "9")
         s, r, _ = call("POST", f"/api/website-outreach/{b['lead']['id']}/draft",
                        {"recipient_email": "projects@summitbuilders.test", "tone": "friendly"})
         self.assertEqual(s, 200, r)
@@ -1517,64 +1527,62 @@ class T10Workflows(unittest.TestCase):
 
     def test_03_not_relevant_business(self):
         b = self.analyze("bakery")
-        self.assertEqual(b["analysis"]["decision"], "not_relevant")
+        self.assertEqual(b["intelligence"]["prospect_assessment"]["prospect_suitability"], "not_suitable")
         self.assertEqual(b["lead"]["lead_status"], "REJECTED")
         s, r, _ = call("POST", f"/api/website-outreach/{b['lead']['id']}/draft",
                        {"recipient_email": "hello@sweetcrumb.test", "service_id": "1"})
         self.assertEqual(s, 400)
-        self.assertIn("not relevant", r["detail"])
+        self.assertIn("did not mark this business suitable", r["detail"])
         # A manual override is recorded next to the AI's decision, not instead of it.
         s, r, _ = call("POST", f"/api/website-outreach/{b['lead']['id']}/override", {"decision": "relevant"})
         self.assertEqual(s, 400)  # a reason is required
         s, r, _ = call("POST", f"/api/website-outreach/{b['lead']['id']}/override",
                        {"decision": "relevant", "note": "Owner told us they are opening a second cafe"})
         self.assertEqual(s, 200, r)
-        self.assertEqual(r["analysis"]["decision"], "not_relevant")
-        self.assertEqual(r["analysis"]["override"]["decision"], "relevant")
+        self.assertEqual(r["intelligence"]["prospect_assessment"]["prospect_suitability"], "not_suitable")
+        self.assertEqual(r["intelligence"]["manual_override"]["decision"], "relevant")
         self.assertEqual(r["lead"]["lead_status"], "QUALIFIED")
         s, r, _ = call("POST", f"/api/website-outreach/{b['lead']['id']}/draft",
                        {"recipient_email": "hello@sweetcrumb.test", "service_id": "10"})
         self.assertEqual(s, 200, r)
-        self.assertIn("decided to contact this company although", fakes.FakeGemini.calls[-1])
+        self.assertIn("a team member made the final suitability decision", fakes.FakeGemini.calls[-1])
         call("POST", f"/api/drafts/{r['draft']['id']}/cancel")
         s, r, _ = call("POST", f"/api/website-outreach/{b['lead']['id']}/override", {"decision": None})
         self.assertEqual(r["lead"]["lead_status"], "REJECTED")
-        self.assertNotIn("override", r["analysis"])
+        self.assertIsNone(r["intelligence"]["manual_override"])
 
     def test_04_inaccessible_website(self):
         n = len(fakes.FakeGemini.calls)
         s, b, _ = call("POST", "/api/website-outreach/analyze", {"url": f"http://127.0.0.1:{fakes.free_port()}"})
         self.assertEqual(s, 200, b)
         a = b["analysis"]
-        self.assertEqual(a["decision"], "insufficient_information")
-        self.assertEqual(a["decision_source"], "rule")
-        self.assertIn("does not mean the business is irrelevant", a["explanation"])
+        self.assertEqual(a["business_identity"]["website_status"], "inaccessible")
+        self.assertFalse(a["research_quality"]["research_complete"])
+        self.assertEqual(b["intelligence"]["status"], "incomplete")
         self.assertEqual(len(fakes.FakeGemini.calls), n)  # no AI call, nothing invented
         self.assertEqual(b["lead"]["lead_status"], "REVIEW")  # not REJECTED
         s, r, _ = call("POST", f"/api/website-outreach/{b['lead']['id']}/draft", {"recipient_email": "a@b.test", "service_id": "1"})
         self.assertEqual(s, 400)
-        self.assertIn("not enough information", r["detail"])
+        self.assertIn("blocked", r["detail"])
 
     def test_05_insufficient_information_then_retry_with_notes(self):
-        n = len(fakes.FakeGemini.calls)
         b = self.analyze("sparse")
-        self.assertEqual(b["analysis"]["decision"], "insufficient_information")
-        self.assertEqual(len(fakes.FakeGemini.calls), n)
+        self.assertEqual(b["intelligence"]["status"], "incomplete")
+        self.assertEqual(b["intelligence"]["prospect_assessment"], None)
         before = lead_count()
         b2 = self.analyze("sparse", notes="They build composite decks in Dayton, Ohio.")
-        a = b2["analysis"]
-        self.assertEqual(a["decision"], "relevant")
-        self.assertEqual(a["evidence"][0]["source"], "team notes")  # labelled, not passed off as website text
+        self.assertEqual(b2["intelligence"]["prospect_assessment"]["prospect_suitability"], "suitable")
+        self.assertEqual(b2["analysis"]["evidence"][0]["source"], "User-provided notes")
         self.assertEqual(b2["lead"]["id"], b["lead"]["id"])  # same company, same lead
         self.assertEqual(lead_count(), before)
 
     def test_05b_invented_findings_are_rejected(self):
-        a = self.analyze("lagoon")["analysis"]
-        self.assertEqual(a["decision"], "insufficient_information")  # downgraded: no verifiable evidence
-        self.assertEqual(a["evidence"], [])
-        self.assertIsNone(a["recommended_service_id"])  # "999" is not a real service
-        self.assertEqual(a["services_offered"], ["Swimming pools"])  # "skyscraper engineering" removed
-        self.assertTrue(any("do not appear on the website" in c for c in a["checks"]))
+        result = self.analyze("lagoon")
+        a = result["analysis"]
+        self.assertEqual(result["intelligence"]["prospect_assessment"]["prospect_suitability"], "not_suitable")
+        self.assertEqual(a["evidence"][0]["evidence_type"], "verified_fact")
+        self.assertEqual(a["evidence"][0]["source"], result["site"]["pages"][0]["url"])
+        self.assertEqual(a["business_understanding"]["main_services"], ["Pool construction", "Pool repairs", "Pool cleaning"])
 
     def test_05c_url_validation(self):
         import scraper.website_analyzer as wa
@@ -1701,8 +1709,8 @@ class T10Workflows(unittest.TestCase):
         self.assertEqual(len(SMTP.messages), before + 1)
         lead = db.get_by_ids([summit["lead_id"]])[0]
         self.assertEqual((lead["email_sent"], lead["lead_status"]), (1, "SENT"))
-        # Qualification and email status stay separate: the AI decision is unchanged.
-        self.assertEqual(json.loads(lead["ai_analysis"])["decision"], "relevant")
+        # Qualification and email status stay separate: Prompt 3 remains recorded.
+        self.assertEqual(json.loads(lead["ai_analysis"])["prospect_assessment"]["prospect_suitability"], "suitable")
 
     def test_11_failed_send_is_not_marked_sent(self):
         _, r, _ = call("POST", "/api/manual-email/draft", {"email": "bounce@nowhere.test"})

@@ -255,10 +255,18 @@ export const api = {
   lead: (id: number) => get<Lead>(`/api/leads/${id}`),
   recentQualified: (limit = 50) =>
     get<{ leads: Lead[] }>(`/api/leads/recent-qualified?limit=${limit}`),
-  discoveryLeads: (category?: string, q = "") =>
-    get<{ leads: Lead[]; counts: Record<string, number> }>(`/api/discovery/leads${category ? `?category=${encodeURIComponent(category)}` : ""}${q ? `${category ? "&" : "?"}q=${encodeURIComponent(q)}` : ""}`),
+  discoveryLeads: (category?: string, q = "", limit?: number) => {
+    const params = new URLSearchParams();
+    if (category) params.set("category", category);
+    if (q) params.set("q", q);
+    if (limit) params.set("limit", String(limit));
+    const encoded = params.toString();
+    const suffix = encoded ? `?${encoded}` : "";
+    return get<{ leads: Lead[]; counts: Record<string, number> }>(`/api/discovery/leads${suffix}`);
+  },
+  clearWebsiteOnlyLeads: () => del<{ deleted: number }>("/api/discovery/leads/website-only"),
   validateDiscoveryCampaignSelection: (lead_ids: number[]) =>
-    post<{ leads: Lead[]; rejected: Array<{ lead_id: number; business_name: string; category: string; reason: string }> }>("/api/discovery/campaign-selection", { lead_ids }),
+    post<{ leads: Lead[]; rejected: Array<{ lead_id: number; business_name: string; category: string; reason: string }>; search_criteria?: { keyword?: string; state?: string; county?: string } | null }>("/api/discovery/campaign-selection", { lead_ids }),
   discoveryDrafts: (channel: string, status?: string) =>
     get<{ drafts: Draft[]; counts: Record<string, number> }>(`/api/discovery/drafts?channel=${encodeURIComponent(channel)}${status ? `&status=${encodeURIComponent(status)}` : ""}`),
   startDiscoveryReview: (body: { draft_ids: number[]; sender_account_id: number }) =>

@@ -150,7 +150,7 @@ export default function SearchView() {
             </Field>
 
             <Field label="Country" htmlFor="country">
-              <select id="country" className={inputCls} value={criteria.country} onChange={(e) => setCriteria({ country: e.target.value, state: "", province: "", emirate: "", administrative_region: "", district: "", county: "" })}>
+              <select id="country" className={inputCls} value={criteria.country} onChange={(e) => setCriteria({ country: e.target.value, state: "", province: "", emirate: "", administrative_region: "", district: "", county: "", city: "" })}>
                 <option value="United States">United States</option>
                 <option value="Canada">Canada</option>
                 <option value="United Arab Emirates">United Arab Emirates (AE)</option>
@@ -194,9 +194,9 @@ export default function SearchView() {
               </select>
             </Field>}
 
-            <Field label="City (Optional)" htmlFor="city">
+            {criteria.country === "Pakistan" && <Field label="City (Optional)" htmlFor="city">
               <input id="city" className={inputCls} placeholder="e.g. Savannah" value={criteria.city} onChange={(e) => setCriteria({ city: e.target.value })} />
-            </Field>
+            </Field>}
 
             {criteria.country === "Pakistan" && <Field label="District / Area (Optional)" htmlFor="district">
               <input id="district" className={inputCls} value={criteria.district || ""} onChange={(e) => setCriteria({ district: e.target.value })} />
@@ -218,7 +218,9 @@ export default function SearchView() {
             {warning && <Alert tone="warning">{warning}</Alert>}
 
             <Button type="submit" className="w-full" loading={busy}>
-              {busy ? "Searching Foursquare, OpenStreetMap and Overture..." : "🔎 FIND BUSINESSES"}
+              {busy
+                ? criteria.quantity_enabled ? "Searching Foursquare first…" : "Searching all sources…"
+                : "🔎 FIND BUSINESSES"}
             </Button>
           </form>
         </Card>

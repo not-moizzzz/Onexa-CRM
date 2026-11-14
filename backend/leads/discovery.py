@@ -30,9 +30,37 @@ def usable_website(value):
     candidate = raw if "://" in raw else f"https://{raw}"
     try:
         parsed = urlsplit(candidate)
-        return parsed.scheme in {"http", "https"} and bool(parsed.hostname) and "." in parsed.hostname
+        hostname = (parsed.hostname or "").lower().rstrip(".")
+        if parsed.scheme not in {"http", "https"} or not hostname or "." not in hostname:
+            return False
+        if parsed.username or parsed.password:
+            return False
+        # Accessing .port also rejects malformed or out-of-range ports.
+        _ = parsed.port
+        hostname = hostname.encode("idna").decode("ascii")
+        labels = hostname.split(".")
+        return all(
+            label and len(label) <= 63
+            and re.fullmatch(r"[a-z0-9](?:[a-z0-9-]*[a-z0-9])?", label)
+            for label in labels
+        )
     except ValueError:
         return False
+
+
+def website_email_section(lead):
+    """Bucket a saved business by URL and email presence, independent of outreach eligibility."""
+    has_website = usable_website(lead.get("website"))
+    has_email = bool(str(lead.get("email") or "").strip())
+    if has_website and has_email:
+        section = "WITH_WEBSITE_EMAIL"
+    elif not has_website and has_email:
+        section = "WITHOUT_WEBSITE_EMAIL"
+    elif has_website:
+        section = "WEBSITE_ONLY"
+    else:
+        section = "DISCARDED_NO_WEBSITE_EMAIL"
+    return section, has_website, has_email
 
 
 def website_accessible(value, *, timeout=8):

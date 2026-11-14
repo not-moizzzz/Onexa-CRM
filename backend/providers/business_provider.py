@@ -108,7 +108,8 @@ def _element_record(element, keyword, country, state, county, city, zip_code):
 class OSMOverpassProvider(BusinessSearchProvider):
     """Single bounded-area Overpass query; rate limited, retried and cached."""
 
-    def search(self, keyword, country, state="", county="", city="", zip_code="", limit=None, bbox=None):
+    def search(self, keyword, country, state="", county="", city="", zip_code="", limit=None, bbox=None,
+               request_timeout=None, max_retries=None):
         if not bbox or len(bbox) != 4:
             raise ValueError("OSM search needs a geographic bounding box.")
         south, west, north, east = (float(value) for value in bbox)
@@ -118,7 +119,7 @@ class OSMOverpassProvider(BusinessSearchProvider):
         key = "osm:" + hashlib.sha256(query.encode()).hexdigest()
         payload = cache.get(key, settings.osm_cache_ttl_seconds)
         if payload is None:
-            payload = self._fetch(query)
+            payload = self._fetch(query, request_timeout=request_timeout, max_retries=max_retries)
             cache.put(key, payload)
         results = []
         for element in payload.get("elements", []):
@@ -129,16 +130,18 @@ class OSMOverpassProvider(BusinessSearchProvider):
             results = results[: max(1, int(limit))]
         return results
 
-    def _fetch(self, query):
+    def _fetch(self, query, request_timeout=None, max_retries=None):
         last_error = None
         endpoints = list(settings.overpass_urls)
-        for attempt in range(settings.osm_max_retries + 1):
+        retry_count = settings.osm_max_retries if max_retries is None else max(0, int(max_retries))
+        timeout = settings.osm_request_timeout_seconds if request_timeout is None else max(1, request_timeout)
+        for attempt in range(retry_count + 1):
             endpoint = endpoints[attempt % len(endpoints)]
             _limiter.wait()
             try:
                 response = requests.post(endpoint, data={"data": query},
                                          headers={"User-Agent": settings.user_agent},
-                                         timeout=settings.osm_request_timeout_seconds)
+                                         timeout=timeout)
                 status = getattr(response, "status_code", 200)
                 if status in (429, 502, 503, 504):
                     last_error = RuntimeError(f"Overpass HTTP {status}")

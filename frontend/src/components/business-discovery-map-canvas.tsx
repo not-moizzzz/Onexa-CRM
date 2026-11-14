@@ -10,10 +10,10 @@ type Item = { lead: Lead; point: [number, number] | null; key: string | number }
 type Props = { items: Item[]; selectedKey: string | number | null; onSelect: (key: string | number) => void; searchLocation: string; onSeeResults?: () => void };
 
 function markerColor(category: string | null | undefined) {
-  const value = String(category || "DISCARDED").toUpperCase();
-  if (value === "WEBSITE") return "#059669";
-  if (value === "EMAIL") return "#0284c7";
-  if (value === "CONTACT") return "#f59e0b";
+  const value = String(category || "DISCARDED_NO_WEBSITE_EMAIL").toUpperCase();
+  if (value === "WITH_WEBSITE_EMAIL") return "#059669";
+  if (value === "WITHOUT_WEBSITE_EMAIL") return "#0284c7";
+  if (value === "WEBSITE_ONLY") return "#f59e0b";
   return "#64748b";
 }
 
@@ -76,7 +76,7 @@ export default function BusinessDiscoveryMapCanvas({ items, selectedKey, onSelec
             iconSize: [30, 38],
             iconAnchor: [15, 36],
             tooltipAnchor: [0, -32],
-            html: `<span class="onexa-pin ${selectedKey === key ? "is-selected" : ""}" style="--pin-color:${markerColor(lead.business_lead_type)}"><svg viewBox="0 0 28 36" aria-hidden="true"><path d="M14 1C6.8 1 1 6.8 1 14c0 9 13 21 13 21s13-12 13-21C27 6.8 21.2 1 14 1Z"/><circle cx="14" cy="14" r="5.2"/></svg></span>`,
+            html: `<span class="onexa-pin ${selectedKey === key ? "is-selected" : ""}" style="--pin-color:${markerColor(lead.website_email_section)}"><svg viewBox="0 0 28 36" aria-hidden="true"><path d="M14 1C6.8 1 1 6.8 1 14c0 9 13 21 13 21s13-12 13-21C27 6.8 21.2 1 14 1Z"/><circle cx="14" cy="14" r="5.2"/></svg></span>`,
           })} eventHandlers={{ click: () => onSelect(key) }}>
             <Tooltip direction="top" offset={[0, -8]} opacity={1}>
               <strong>{lead.business_name || "Business"}</strong><br />
