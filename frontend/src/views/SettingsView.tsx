@@ -198,7 +198,7 @@ function LayoutSettings() {
   return <div className="space-y-6">
       <Card title="Live navigation preview" description="Preview the existing menu in the selected position. Themes and palettes remain unchanged.">
         <div className={`layout-live-preview position-${draft.position}`}>
-          <div className="layout-preview-nav">{["▦ Dashboard", "⌕ Google leads", "↗ Directory leads", "🌐 Website Outreach", "✎ Manual Email", "⟲ Campaign History", "✉ Campaign Queue", "▤ Business Overview", "▥ Campaign Metrics", "▩ Active & Archive", "▧ Reports", "⚙ Settings"].map((item, i) => <span key={item} className={i === 0 ? "active" : ""}>{item}</span>)}</div>
+          <div className="layout-preview-nav">{["▦ Dashboard", "⌕ Google leads", "⌖ Business Discovery", "🌐 Website Outreach", "✎ Manual Email", "⟲ Campaign History", "✉ Campaign Queue", "▤ Business Overview", "▥ Campaign Metrics", "▩ Active & Archive", "▧ Reports", "⚙ Settings"].map((item, i) => <span key={item} className={i === 0 ? "active" : ""}>{item}</span>)}</div>
           <div className="layout-preview-work"><header /><div className="layout-preview-cards"><i /><i /><i /></div><div className="layout-preview-lines" /></div>
         </div>
       </Card>

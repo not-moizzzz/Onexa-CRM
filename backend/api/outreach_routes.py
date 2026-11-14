@@ -20,9 +20,9 @@ from api import jobs
 from config import app_settings
 from config.settings import settings
 from database import outreach_db as odb
-from database.db import get_by_ids, latest_search_run, update_lead_fields
+from database.db import clear_website_only_leads, get_by_ids, latest_search_run, update_lead_fields
 from database.db import get_all
-from leads.discovery import classify_lead, information_confidence, usable_email, usable_website
+from leads.discovery import classify_lead, information_confidence, usable_email, website_email_section
 from mailer import accounts
 from proposal_engine import load_proposals
 from utils.secret_box import SecretError
@@ -31,37 +31,62 @@ router = APIRouter()
 
 
 @router.get("/api/discovery/leads")
-def discovery_leads(category: Optional[str] = None, q: str = "", limit: int = Query(500, ge=1, le=5000)):
-    """Discovery view is history-independent; contact/qualification never filters visibility."""
+def discovery_leads(category: Optional[str] = None, q: str = "", limit: Optional[int] = Query(None, ge=1, le=100000)):
+    """List all scraped leads, with website-presence and outreach filters."""
     wanted = str(category or "").upper()
-    if wanted and wanted not in {"WEBSITE", "EMAIL", "CONTACT", "DISCARDED"}:
+    presence_categories = {"WITH_WEBSITE_EMAIL", "WITHOUT_WEBSITE_EMAIL", "WEBSITE_ONLY", "DISCARDED_NO_WEBSITE_EMAIL"}
+    outreach_categories = {"WEBSITE", "EMAIL", "CONTACT", "DISCARDED"}
+    if wanted and wanted not in presence_categories | outreach_categories:
         raise HTTPException(422, "Unknown discovery section.")
     leads = get_all()
     rows = []
+    counts = {name: 0 for name in presence_categories | outreach_categories}
     for lead in leads:
-        site_state = None
-        if lead.get("website"):
+        search_text = " ".join(str(lead.get(key) or "") for key in (
+            "business_name", "industry", "description", "email", "phone", "address",
+            "city", "county", "state", "country", "website", "source",
+        ))
+        if q and q.casefold() not in search_text.casefold():
+            continue
+
+        presence, has_website, has_email = website_email_section(lead)
+        counts[presence] += 1
+        status = str(lead.get("email_status") or "").upper()
+        email_verified = usable_email(lead.get("email"), status=status, verified=status in {"VALID", "VERIFIED"})
+        saved_site_state = lead.get("website_status")
+        site_state = True if saved_site_state == "accessible" else False if not has_website or saved_site_state == "unavailable" else None
+        if has_website and wanted not in presence_categories:
             try:
                 from leads.discovery import website_accessible
                 site_state = website_accessible(lead.get("website"))
             except Exception:
                 site_state = False
-        status = str(lead.get("email_status") or "").upper()
-        routing = classify_lead(lead, website_accessible=site_state, email_verified=status in {"VALID", "VERIFIED"})
-        if wanted and routing["business_lead_type"] != wanted:
+        routing = classify_lead(lead, website_accessible=site_state, email_verified=email_verified)
+        saved_category = str(lead.get("business_lead_type") or "").upper()
+        if wanted in presence_categories and saved_category in outreach_categories:
+            routing["business_lead_type"] = saved_category
+        counts[routing["business_lead_type"]] += 1
+
+        if wanted in presence_categories and presence != wanted:
             continue
-        if q and q.casefold() not in " ".join(str(lead.get(k) or "") for k in ("business_name", "industry", "city", "state", "country")).casefold():
+        if wanted in outreach_categories and routing["business_lead_type"] != wanted:
             continue
-        lead.update(routing)
+        lead.update(routing, has_website=has_website, has_email=has_email, website_email_section=presence,
+                    draft_eligible=email_verified and str(lead.get("lead_status") or "").upper() != "DISCARDED")
         facts = [lead.get(key) for key in ("business_name", "industry", "address", "website") if lead.get(key)]
         lead["information_confidence"] = lead.get("information_confidence") or information_confidence(lead, facts)
         lead["verified_facts"] = lead.get("verified_facts") or facts
         lead["inferred_opportunities"] = lead.get("inferred_opportunities") or []
         lead["unknowns"] = [key for key in ("website", "email", "phone", "industry", "description") if not lead.get(key)]
-        rows.append(lead)
-        if len(rows) >= limit:
-            break
-    return {"leads": rows, "counts": {key: sum(1 for row in rows if row["business_lead_type"] == key) for key in ("WEBSITE", "EMAIL", "CONTACT", "DISCARDED")}}
+        if limit is None or len(rows) < limit:
+            rows.append(lead)
+    return {"leads": rows, "counts": counts}
+
+
+@router.delete("/api/discovery/leads/website-only")
+def clear_discovery_website_only_leads():
+    """Clear records from the Website Only section when explicitly requested."""
+    return {"deleted": clear_website_only_leads()}
 
 
 class CampaignLeadSelection(BaseModel):
@@ -92,7 +117,22 @@ def discovery_campaign_selection(req: CampaignLeadSelection):
         else:
             rejected.append({"lead_id": lead.get("id"), "business_name": lead.get("business_name"),
                              "category": route["business_lead_type"], "reason": "Only Website Leads and Email Leads with usable email can enter email campaigns."})
-    return {"leads": allowed, "rejected": rejected}
+    search_criteria = None
+    batches = {str(lead.get("search_batch") or "") for lead in rows}
+    if len(batches) == 1 and "" not in batches:
+        try:
+            batch_id = int(next(iter(batches)))
+            from database.db import con
+            with con() as connection:
+                connection.row_factory = sqlite3.Row
+                found = connection.execute(
+                    "SELECT keyword,state,county FROM search_runs WHERE id=?", (batch_id,)
+                ).fetchone()
+            if found:
+                search_criteria = dict(found)
+        except (TypeError, ValueError, sqlite3.Error):
+            search_criteria = None
+    return {"leads": allowed, "rejected": rejected, "search_criteria": search_criteria}
 
 
 @router.get("/api/discovery/whatsapp-drafts")

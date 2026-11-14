@@ -9,12 +9,11 @@ import "leaflet/dist/leaflet.css";
 type Item = { lead: Lead; point: [number, number] | null; key: string | number };
 type Props = { items: Item[]; selectedKey: string | number | null; onSelect: (key: string | number) => void; searchLocation: string; onSeeResults?: () => void };
 
-function markerColor(status: string | null | undefined) {
-  const value = String(status || "NEW").toUpperCase();
-  if (value === "QUALIFIED") return "#2f9e52";
-  if (value === "REJECTED") return "#94a3b8";
-  if (value === "REVIEW") return "#fbbf24";
-  if (value === "IN_PROGRESS") return "#38bdf8";
+function markerColor(category: string | null | undefined) {
+  const value = String(category || "DISCARDED_NO_WEBSITE_EMAIL").toUpperCase();
+  if (value === "WITH_WEBSITE_EMAIL") return "#059669";
+  if (value === "WITHOUT_WEBSITE_EMAIL") return "#0284c7";
+  if (value === "WEBSITE_ONLY") return "#f59e0b";
   return "#64748b";
 }
 
@@ -77,11 +76,11 @@ export default function BusinessDiscoveryMapCanvas({ items, selectedKey, onSelec
             iconSize: [30, 38],
             iconAnchor: [15, 36],
             tooltipAnchor: [0, -32],
-            html: `<span class="onexa-pin ${String(lead.lead_status || "").toUpperCase() === "QUALIFIED" ? "is-qualified" : ""} ${selectedKey === key ? "is-selected" : ""}" style="--pin-color:${markerColor(lead.lead_status)}"><svg viewBox="0 0 28 36" aria-hidden="true"><path d="M14 1C6.8 1 1 6.8 1 14c0 9 13 21 13 21s13-12 13-21C27 6.8 21.2 1 14 1Z"/><circle cx="14" cy="14" r="5.2"/></svg></span>`,
+            html: `<span class="onexa-pin ${selectedKey === key ? "is-selected" : ""}" style="--pin-color:${markerColor(lead.website_email_section)}"><svg viewBox="0 0 28 36" aria-hidden="true"><path d="M14 1C6.8 1 1 6.8 1 14c0 9 13 21 13 21s13-12 13-21C27 6.8 21.2 1 14 1Z"/><circle cx="14" cy="14" r="5.2"/></svg></span>`,
           })} eventHandlers={{ click: () => onSelect(key) }}>
             <Tooltip direction="top" offset={[0, -8]} opacity={1}>
               <strong>{lead.business_name || "Business"}</strong><br />
-              {lead.lead_status || "NEW"}{lead.industry ? ` · ${lead.industry}` : ""}
+              {lead.business_lead_type || "DISCARDED"}{lead.industry ? ` · ${lead.industry}` : ""}
             </Tooltip>
           </Marker>
         ))}
@@ -105,7 +104,6 @@ export default function BusinessDiscoveryMapCanvas({ items, selectedKey, onSelec
         .onexa-leaflet-map .onexa-pin svg circle { fill:#fff; stroke:none; }
         .onexa-leaflet-map .onexa-pin:after { position:absolute; inset:4px 2px 7px; border:2px solid var(--pin-color); border-radius:50%; content:""; opacity:0; animation:onexa-pin-glow 2.4s ease-out infinite; }
         .onexa-leaflet-map .onexa-pin:hover,.onexa-leaflet-map .onexa-pin.is-selected { transform:scale(1.16); filter:drop-shadow(0 0 5px var(--pin-color)); }
-        .onexa-leaflet-map .onexa-pin.is-qualified:after { animation-duration:1.9s; }
         @keyframes onexa-pin-in { from{opacity:0;transform:translateY(6px) scale(.6)} to{opacity:1;transform:translateY(0) scale(1)} }
         @keyframes onexa-pin-glow { 0%{transform:scale(.55);opacity:.45} 100%{transform:scale(1.8);opacity:0} }
         @media (prefers-reduced-motion:reduce) { .onexa-leaflet-map .onexa-pin,.onexa-leaflet-map .onexa-pin:after { animation:none;transition:none; } }

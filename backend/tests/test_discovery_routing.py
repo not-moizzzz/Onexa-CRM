@@ -33,6 +33,18 @@ class DiscoveryRoutingTests(unittest.TestCase):
         self.assertEqual(information_confidence({"business_name": "Cafe"}), "LOW")
         self.assertEqual(information_confidence({"business_name": "Cafe", "city": "Lahore", "industry": "Cafe"}, ["Cafe listing"]), "MEDIUM")
 
+    def test_classification_exactly_one_category_and_unverified_is_unusable(self):
+        cases = [
+            ({"website": "https://site.test", "email": "x@y.test", "email_status": "VALID"}, True, "WEBSITE"),
+            ({"website": "", "email": "x@y.test", "email_status": "VERIFIED"}, None, "EMAIL"),
+            ({"website": "https://site.test", "email": "bad", "phone": "123", "email_status": "INVALID"}, True, "CONTACT"),
+            ({"email": "", "phone": ""}, None, "DISCARDED"),
+            ({"email": "x@y.test", "email_status": "UNKNOWN", "phone": "123"}, None, "CONTACT"),
+        ]
+        for lead, accessible, expected in cases:
+            result = classify_lead(lead, website_accessible=accessible)
+            self.assertEqual(result["business_lead_type"], expected)
+
     def test_contact_history_does_not_change_classification(self):
         lead = {"website": "", "email": "a@b.test", "phone": "", "email_status": "VALID"}
         before = classify_lead(lead)
@@ -76,6 +88,8 @@ class DiscoveryRoutingTests(unittest.TestCase):
                 for name in ("Web Co", "Email Co", "Phone Co", "No Contact Co"):
                     self.assertIn(name, by_name)
                 self.assertEqual(by_name["Phone Co"]["business_lead_type"], "CONTACT")
+                self.assertEqual({row["business_lead_type"] for row in by_name.values()}, {"WEBSITE", "EMAIL", "CONTACT", "DISCARDED"})
+                self.assertEqual(sum(1 for row in by_name.values() if row["business_lead_type"] in {"WEBSITE", "EMAIL", "CONTACT", "DISCARDED"}), len(by_name))
         finally:
             object.__setattr__(config_settings.settings, "database_path", original)
             object.__setattr__(config_settings.settings, "auth_enabled", original_auth)

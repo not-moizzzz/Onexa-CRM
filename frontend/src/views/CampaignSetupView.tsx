@@ -85,7 +85,13 @@ export default function CampaignSetupView({
     tone: string;
     account: number | "";
     recipientType: string;
-  }>({ campaignName: "", proposal: "auto", tone: "", account: "", recipientType: "auto" });
+  }>(() => ({
+    campaignName: [searchCriteria?.keyword, searchCriteria?.state, searchCriteria?.county].filter(Boolean).join(" / "),
+    proposal: "auto",
+    tone: "",
+    account: "",
+    recipientType: "auto",
+  }));
   const [genError, setGenError] = useState<string | null>(null);
   const [generating, setGenerating] = useState(false);
   const [campaignId, setCampaignId] = useState<string | null>(null);

@@ -339,6 +339,28 @@ def get_all():
         """
     )
 
+
+def clear_website_only_leads():
+    """Permanently remove saved leads with a valid website and no email."""
+    from leads.discovery import usable_website
+
+    init_db()
+    with con() as c:
+        c.execute("BEGIN IMMEDIATE")
+        rows = c.execute("SELECT id, website, email FROM leads").fetchall()
+        ids = [
+            int(row[0]) for row in rows
+            if usable_website(row[1]) and not str(row[2] or "").strip()
+        ]
+        if not ids:
+            return 0
+        placeholders = ",".join("?" for _ in ids)
+        deleted = c.execute(
+            f"DELETE FROM leads WHERE id IN ({placeholders}) AND trim(COALESCE(email, '')) = ''",
+            ids,
+        )
+        return int(deleted.rowcount)
+
 def get_sendable(limit=100):
     """
     Return leads that are eligible for email sending.
@@ -778,8 +800,8 @@ def get_website_analyzed(limit=100):
     with con() as c:
         c.row_factory = sqlite3.Row
         r = c.execute(
-            "SELECT * FROM leads WHERE ai_analysis LIKE ? ORDER BY updated_at DESC, id DESC LIMIT ?",
-            ('%"workflow": "website"%', int(limit)),
+            "SELECT * FROM leads WHERE ai_analysis LIKE ? OR ai_analysis LIKE ? ORDER BY updated_at DESC, id DESC LIMIT ?",
+            ('%"workflow": "website"%', '%"workflow": "business_research_intelligence"%', int(limit)),
         ).fetchall()
     return [dict(x) for x in r]
 

@@ -15,7 +15,6 @@ type Props = {
   keyword: string;
   location: string;
   busy?: boolean;
-  newlyQualifiedIds?: Set<number>;
   onSelectLead?: (lead: Lead) => void;
 };
 
@@ -35,15 +34,14 @@ function missingReason(lead: Lead) {
 }
 
 function status(lead: Lead) {
-  const raw = String(lead.lead_status || "NEW").toUpperCase();
-  if (raw === "QUALIFIED") return { label: "Qualified", dot: "bg-rose-700", text: "text-rose-800" };
-  if (raw === "REJECTED") return { label: "Not suitable", dot: "bg-slate-400", text: "text-slate-600" };
-  if (raw === "REVIEW") return { label: "Needs review", dot: "bg-amber-500", text: "text-amber-800" };
-  if (raw === "IN_PROGRESS") return { label: "In progress", dot: "bg-sky-500", text: "text-sky-800" };
-  return { label: "New", dot: "bg-slate-400", text: "text-slate-600" };
+  const category = String(lead.website_email_section || "DISCARDED_NO_WEBSITE_EMAIL").toUpperCase();
+  if (category === "WITH_WEBSITE_EMAIL") return { label: "Businesses With Websites", dot: "bg-emerald-600", text: "text-emerald-800" };
+  if (category === "WITHOUT_WEBSITE_EMAIL") return { label: "Businesses Without Websites", dot: "bg-sky-600", text: "text-sky-800" };
+  if (category === "WEBSITE_ONLY") return { label: "Website Only", dot: "bg-amber-500", text: "text-amber-800" };
+  return { label: "Discarded", dot: "bg-slate-400", text: "text-slate-600" };
 }
 
-export default function BusinessDiscoveryMap({ leads, keyword, location, busy = false, newlyQualifiedIds = new Set(), onSelectLead }: Props) {
+export default function BusinessDiscoveryMap({ leads, keyword, location, busy = false, onSelectLead }: Props) {
   const [selectedId, setSelectedId] = useState<string | number | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const mapped = useMemo(() => leads.map((lead, index) => ({ lead, point: coords(lead), key: lead.id ?? `${lead.business_name}-${index}` })), [leads]);
@@ -75,14 +73,14 @@ export default function BusinessDiscoveryMap({ leads, keyword, location, busy = 
           <h2 className="mt-1 truncate text-base font-semibold text-slate-900">{keyword || "Search results"} <span className="font-normal text-slate-500">in {location}</span></h2>
           <p className="mt-1 text-xs text-slate-500">{leads.length} results · {mappedCount} mapped · {leads.length - mappedCount} without coordinates</p>
         </div>
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-[11px] text-slate-700 shadow-sm" aria-label="Qualification status legend">
-          {[{ label: "Qualified", dot: "bg-rose-700" }, { label: "Review", dot: "bg-amber-500" }, { label: "New", dot: "bg-slate-400" }, { label: "Rejected", dot: "bg-slate-300" }].map((item) => (
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-[11px] text-slate-700 shadow-sm" aria-label="ONEXA lead category legend">
+          {[{ label: "Businesses With Websites", dot: "bg-emerald-600" }, { label: "Businesses Without Websites", dot: "bg-sky-600" }, { label: "Website Only", dot: "bg-amber-500" }, { label: "Discarded", dot: "bg-slate-400" }].map((item) => (
             <span key={item.label} className="inline-flex items-center gap-1.5"><i className={`h-2 w-2 rounded-full ${item.dot}`} />{item.label}</span>
           ))}
         </div>
       </div>
 
-      {busy && <div className="flex items-center gap-3 border-b border-sky-100 bg-sky-50 px-5 py-3 text-sm text-sky-900" role="status"><span className="h-4 w-4 animate-spin rounded-full border-2 border-sky-200 border-t-sky-700" />Searching and qualifying businesses…</div>}
+      {busy && <div className="flex items-center gap-3 border-b border-sky-100 bg-sky-50 px-5 py-3 text-sm text-sky-900" role="status"><span className="h-4 w-4 animate-spin rounded-full border-2 border-sky-200 border-t-sky-700" />Searching and categorizing businesses…</div>}
 
       <div className="business-discovery-map-grid">
         <div className="business-discovery-map-canvas">
@@ -103,7 +101,6 @@ export default function BusinessDiscoveryMap({ leads, keyword, location, busy = 
               {mapped.map(({ lead, point, key }) => {
                 const state = status(lead);
                 const active = selectedId === key;
-                const newlyQualified = lead.id != null && newlyQualifiedIds.has(Number(lead.id));
                 return (
                   <button key={key} type="button" data-map-result={key} onClick={() => { setSelectedId(key); onSelectLead?.(lead); }} className={`block w-full border-l-2 px-4 py-3 text-left transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-inset focus-visible:outline-sky-700 ${active ? "border-sky-700 bg-sky-50" : "border-transparent hover:bg-slate-50"}`}>
                     <div className="flex items-start gap-3">
@@ -112,9 +109,8 @@ export default function BusinessDiscoveryMap({ leads, keyword, location, busy = 
                         <span className="block truncate text-sm font-semibold text-slate-900">{lead.business_name || "Unnamed business"}</span>
                         <span className="mt-1 block truncate text-xs text-slate-500">{lead.address || [lead.city, lead.state].filter(Boolean).join(", ") || "Address unavailable"}</span>
                         <span className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-[10px]">
-                          <span className={`${newlyQualified ? "lead-qualified-alert" : ""} ${String(lead.lead_status).toUpperCase() === "QUALIFIED" ? "business-qualified-badge" : state.text}`}>
-                            {newlyQualified && <span aria-hidden="true">⚑ </span>}
-                            {String(lead.lead_status).toUpperCase() === "QUALIFIED" ? "QUALIFIED" : state.label}
+                          <span className={state.text}>
+                            {state.label}
                           </span>
                           {lead.industry && <span className="truncate text-slate-500">· {lead.industry}</span>}
                           {!point && <span className="text-slate-500">· {missingReason(lead)}</span>}

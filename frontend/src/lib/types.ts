@@ -33,6 +33,11 @@ export interface Lead {
   source: string;
   business_lead_type?: "WEBSITE" | "EMAIL" | "CONTACT" | "DISCARDED";
   website_status?: string;
+  has_website?: boolean;
+  has_email?: boolean;
+  website_presence?: "WITH_WEBSITE" | "WITHOUT_WEBSITE";
+  website_email_section?: "WITH_WEBSITE_EMAIL" | "WITHOUT_WEBSITE_EMAIL" | "WEBSITE_ONLY" | "DISCARDED_NO_WEBSITE_EMAIL";
+  draft_eligible?: boolean;
   information_confidence?: "HIGH" | "MEDIUM" | "LOW";
   information_confidence_reason?: string;
   verified_facts?: string[];
@@ -252,7 +257,7 @@ export interface SearchResult {
   };
 }
 
-export type ProviderRunStatus = "success" | "partial" | "failed" | "not_configured" | "pending" | "running";
+export type ProviderRunStatus = "success" | "partial" | "failed" | "not_configured" | "pending" | "running" | "skipped";
 
 export interface ProviderReport {
   status: ProviderRunStatus;
@@ -310,6 +315,7 @@ export interface DiscoveryPartial {
   finished: string[];
   pending: string[];
   counts: Record<string, number>;
+  statuses?: Record<string, ProviderRunStatus>;
 }
 
 export interface IntegrationStatus {
@@ -773,29 +779,22 @@ export interface SettingsResponse {
 export type RelevanceDecision = "relevant" | "not_relevant" | "insufficient_information";
 
 export interface WebsiteAnalysis {
-  workflow: "website";
-  analyzed_at: string;
-  decision: RelevanceDecision;
-  decision_source: "ai" | "rule" | "ai_unavailable";
-  confidence: "high" | "medium" | "low";
-  explanation: string;
-  company_name: string;
-  business_type: string;
-  services_offered: string[];
-  target_customers: string;
-  project_types: string[];
-  evidence: { quote: string; url: string; source: "website" | "team notes" }[];
-  recommended_service_id: string | null;
-  recommended_service: string;
-  secondary_service_id: string | null;
-  service_fit_reason: string;
-  prospect_fit: ProspectFit;
-  missing_information: string;
-  /** Safety checks applied to the AI's answer (removed quotes etc.). */
-  checks: string[];
-  user_notes: string;
+  business_identity: { business_name: string; industry: string; business_model: string; location: string; website_status: string };
+  business_understanding: { description: string; main_services: string[]; target_customers: string[]; service_area: string[] };
+  digital_presence: { website_url: string; website_features: string[]; customer_interaction_features: string[]; observed_limitations: string[] };
+  technology_research: { observable_processes: string[]; potential_technology_opportunities: string[]; unknown_information: string[] };
+  evidence: { finding?: string; quote?: string; source: string; url?: string; evidence_type?: "verified_fact" | "reasonable_possibility" }[];
+  research_quality: { confidence: "high" | "medium" | "low"; missing_information: string[]; research_complete: boolean };
+  // Legacy-only fields retained to render historical draft snapshots.
+  decision?: RelevanceDecision;
   override?: { decision: "relevant" | "not_relevant"; note: string; at: string; by: string };
-  site: {
+  prospect_assessment?: WebsiteIntelligence["prospect_assessment"];
+  manual_override?: WebsiteIntelligence["manual_override"];
+  site?: WebsiteSite;
+  research?: Pick<WebsiteAnalysis, "evidence" | "business_identity" | "business_understanding">;
+}
+
+export interface WebsiteSite {
     url: string;
     final_url: string;
     reachable: boolean;
@@ -804,12 +803,36 @@ export interface WebsiteAnalysis {
     failed_pages: { url: string; error: string }[];
     text_chars: number;
     contacts: { emails: string[]; phones: string[] };
-  };
+}
+
+export interface WebsiteIntelligence {
+  version: number;
+  opportunities?: {
+    website_digital?: { assessment_status: string; opportunities: Array<{ opportunity: string; basis: string; evidence: Array<{ finding: string; evidence_type: string; source?: string }> }> };
+    automation?: { assessment_status: string; opportunities: Array<{ opportunity: string; basis: string; evidence: Array<{ finding: string; evidence_type: string; source?: string }> }> };
+  } | null;
+  prospect_assessment?: {
+    prospect_suitability: "suitable" | "not_suitable" | "needs_review";
+    suitability_score: number;
+    rationale: string;
+    opportunity_assessments: Array<{ opportunity_type: string; score: number; rationale: string; evidence: unknown[] }>;
+    selected_services: Array<{ service_id: string; reason: string; supporting_opportunities: string[] }>;
+    unknowns: string[];
+    decision_evidence: Array<{ finding: string; source: string; evidence_type: string }>;
+    research_complete: boolean;
+  } | null;
+  stages: Record<string, { status: string; attempts?: number; error?: string }>;
+  status: string;
+  error?: string;
+  manual_override?: { decision: "relevant" | "not_relevant"; note: string; at: string; by: string } | null;
 }
 
 export interface WebsiteResult {
   lead: Lead;
   analysis: WebsiteAnalysis;
+  intelligence: WebsiteIntelligence;
+  site: WebsiteSite;
+  analyzed_at: string;
   open_draft: { id: number; status: DraftStatus } | null;
 }
 
@@ -819,6 +842,8 @@ export interface WebsiteBatchRow {
   error?: string;
   lead?: Lead;
   analysis?: WebsiteAnalysis;
+  intelligence?: WebsiteIntelligence;
+  site?: WebsiteSite;
   open_draft?: { id: number; status: DraftStatus } | null;
 }
 
@@ -851,10 +876,11 @@ export interface WebsiteRecent {
   business_name: string;
   website: string;
   email: string;
-  decision: RelevanceDecision;
-  effective_decision: RelevanceDecision;
+  decision: "suitable" | "not_suitable" | "needs_review";
+  effective_decision: "suitable" | "not_suitable" | "needs_review";
   overridden: boolean;
   recommended_service: string;
+  stage_status?: string;
   analyzed_at: string;
   email_sent: number;
   open_draft: { id: number; status: DraftStatus } | null;

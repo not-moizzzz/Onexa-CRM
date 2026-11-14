@@ -118,19 +118,19 @@ class OverturePlacesProvider:
         path, remote = self._path()
         terms = [t.strip().lower() for t in re.split(r"[,;/]+", str(keyword or "")) if t.strip()]
         key = "overture:" + hashlib.sha256(json.dumps([path, terms, round(south, 5), round(west, 5),
-                                                       round(north, 5), round(east, 5)]).encode()).hexdigest()
+                                                       round(north, 5), round(east, 5), limit]).encode()).hexdigest()
         cached = cache.get(key, settings.overture_cache_ttl_seconds)
         if cached is not None:
             rows = cached
         else:
-            rows = self._query(duckdb, path, remote, terms, (south, west, north, east))
+            rows = self._query(duckdb, path, remote, terms, (south, west, north, east), limit=limit)
             cache.put(key, rows)
         results = [self._record(row, keyword) for row in rows]
         if limit:
             results = results[: max(1, int(limit))]
         return results
 
-    def _query(self, duckdb, path, remote, terms, bbox):
+    def _query(self, duckdb, path, remote, terms, bbox, limit=None):
         south, west, north, east = bbox
         source = "read_parquet(?, hive_partitioning=1, union_by_name=true)"
         try:
@@ -186,8 +186,9 @@ class OverturePlacesProvider:
                         params.append(cat_like)
                 if matchers:
                     select += " AND (" + " OR ".join(matchers) + ")"
-                if settings.overture_max_rows:
-                    select += f" LIMIT {int(settings.overture_max_rows)}"
+                row_limit = min(int(settings.overture_max_rows), int(limit)) if settings.overture_max_rows and limit else int(settings.overture_max_rows or limit or 0)
+                if row_limit > 0:
+                    select += f" LIMIT {row_limit}"
                 cursor = con.execute(select, params)
                 names = [d[0] for d in cursor.description]
                 return [dict(zip(names, row)) for row in cursor.fetchall()]

@@ -445,38 +445,71 @@ def _common_rules(identity, max_words):
 
 def build_website_prompt(analysis, lead, identity, service_id, history=None, tone="", instructions="",
                          alternative_of=None, max_words=170, part="all", current=None, seed=""):
-    """Email based ONLY on facts verified on the prospect's website."""
+    """Build an email from the staged research and opportunity evidence."""
     company = identity.get("company") or "US Archit LLC"
     a = analysis or {}
-    evidence = "\n".join(f'- "{e.get("quote", "")}"' + (" (from our team member's notes)" if e.get("source") == "team notes" else "")
-                         for e in a.get("evidence", [])) or "- none"
+    research = a.get("research") or a
+    opportunities = a.get("opportunities") or {}
+    assessment = a.get("prospect_assessment") or {}
+    identity_facts = research.get("business_identity") or {}
+    understanding = research.get("business_understanding") or {}
+    digital = research.get("digital_presence") or {}
+    research_evidence = research.get("evidence") or []
+    decision_evidence = assessment.get("decision_evidence") or []
+    evidence_items = research_evidence + decision_evidence
+    evidence = "\n".join(
+        f'- [{e.get("evidence_type", "unknown")}; {e.get("source", "source unknown")}] {e.get("finding", "")}'
+        for e in evidence_items if isinstance(e, dict) and e.get("finding")
+    ) or "- none"
     history = history or {"state": "new"}
     if history.get("state") == "previously_contacted":
         history_text = ("We emailed this address before. You may say we reached out previously. Never claim "
                         "they replied or that any conversation took place.")
     else:
         history_text = "First email to this address. Do not imply any previous contact or relationship."
-    override = (a.get("override") or {})
+    override = (a.get("manual_override") or a.get("override") or {})
     override_text = ""
-    if override.get("decision") == "relevant" and a.get("decision") != "relevant":
-        override_text = ("NOTE: our team member decided to contact this company although the website evidence "
-                         "was not conclusive. Keep the email general and do not claim they need our services.\n")
+    if override.get("decision") == "relevant":
+        override_text = ("NOTE: a team member made the final suitability decision. Do not present that decision "
+                         "as a verified fact or claim an unverified business need.\n")
+
+    website_op = opportunities.get("website_digital") or {}
+    automation_op = opportunities.get("automation") or {}
+    selected = next((s for s in assessment.get("selected_services", [])
+                     if str(s.get("service_id")) == str(service_id)), {})
+    selected_opportunity_names = set(selected.get("supporting_opportunities") or [])
+    relevant_opportunities = [
+        item for section in (website_op, automation_op)
+        for item in (section.get("opportunities") or [])
+        if isinstance(item, dict) and item.get("opportunity") in selected_opportunity_names
+    ]
+    opportunity_lines = []
+    for item in relevant_opportunities:
+        opportunity_lines.append(f'- Potential opportunity: {item.get("opportunity", "")} — {item.get("basis", "")}')
+        opportunity_lines.extend(
+            f'  Evidence [{e.get("evidence_type", "unknown")}; {e.get("source", "source unknown")}]: {e.get("finding", "")}'
+            for e in item.get("evidence", []) if isinstance(e, dict) and e.get("finding")
+        )
+    opportunity_text = "\n".join(opportunity_lines) or "- none identified"
 
     prompt = f"""TASK: OUTREACH_EMAIL (website-based)
 You write one short, personalised B2B outreach email on behalf of {company} ({identity.get('website', '')}).
 About {company}: {service_knowledge.company().get('summary', '')}
 
-VERIFIED FACTS FROM THE PROSPECT'S WEBSITE (the only facts about them you may use):
-Company: {a.get('company_name') or lead.get('business_name', '')}
+BUSINESS RESEARCH (distinguish facts from possibilities; do not turn unknowns into claims):
+Company: {identity_facts.get('business_name') or lead.get('business_name', '')}
 Website: {lead.get('website', '')}
-Business type: {a.get('business_type', '')}
-Services they offer: {', '.join(a.get('services_offered', [])) or 'not stated'}
-Their customers: {a.get('target_customers', '') or 'not stated'}
-Project types: {', '.join(a.get('project_types', [])) or 'not stated'}
-Quotes from their website:
+Industry: {identity_facts.get('industry', '') or 'unknown'}
+Description: {understanding.get('description', '') or 'unknown'}
+Services: {', '.join(understanding.get('main_services', [])) or 'unknown'}
+Target customers: {', '.join(understanding.get('target_customers', [])) or 'unknown'}
+Website features: {', '.join(digital.get('website_features', [])) or 'unknown'}
+Evidence (type and source included):
 {evidence}
 {override_text}
-WHY THIS SERVICE FITS (our analysis): {a.get('service_fit_reason', '') or 'not stated'}
+OPPORTUNITY EVIDENCE (possibilities must be framed as possibilities):
+{opportunity_text}
+WHY THE SELECTED SERVICE WAS CHOSEN: {selected.get('reason', '') or 'not stated'}
 
 SERVICE TO OFFER (focus on this one; do not switch to another service):
 {_service_section(service_id, "No specific service chosen: offer outsourced drafting and design support in general terms.")}

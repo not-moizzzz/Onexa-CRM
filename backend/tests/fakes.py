@@ -14,6 +14,7 @@ scoring/proposal engine, real pandas/openpyxl export and real smtplib
 
 import base64
 import json
+import re
 import socket
 import socketserver
 import sys
@@ -237,6 +238,12 @@ class FakeGemini:
 
     def generate(self, prompt):
         FakeGemini.calls.append(prompt)
+        if prompt.startswith("You are ONEXA's Business Research Intelligence Engine."):
+            return json.dumps(_business_research_answer(prompt))
+        if prompt.startswith("You are ONEXA Prompt 2."):
+            return json.dumps(_business_opportunity_answer(prompt))
+        if prompt.startswith("You are ONEXA Prompt 3."):
+            return json.dumps(_prospect_assessment_answer(prompt))
         if prompt.startswith("TASK: WEBSITE_RELEVANCE"):
             return json.dumps(_relevance_answer(prompt))
         if "REGENERATE ONLY THE SUBJECT LINE" in prompt:
@@ -313,6 +320,115 @@ def _relevance_answer(prompt):
             "recommended_service_id": "12", "prospect_fit": "customer",
         }
     return {"decision": "insufficient_information", "evidence": []}
+
+
+def _business_research_answer(prompt):
+    """Return schema-valid staged research for the local prospect websites."""
+    urls = re.findall(r"SOURCE URL: (https?://[^\s]+)", prompt)
+    pages_text = prompt.split("WEBSITE PAGES AND THEIR SOURCE URLS:", 1)[-1]
+    if "Northwind Architects" in pages_text:
+        name, industry, desc = "Northwind Architects", "Architecture", "Architecture studio serving developers and private clients."
+        services, customers, area = ["Schematic design", "Construction documents"], ["Developers", "Private clients"], ["Central Texas"]
+        evidence = [{"finding": "During busy seasons we partner with outside drafters to keep construction documents on schedule.",
+                     "source": next((u for u in urls if u.endswith("/about-us")), urls[0] if urls else ""), "evidence_type": "verified_fact"}]
+        confidence, complete = "high", True
+    elif "Summit Builders" in pages_text:
+        name, industry, desc = "Summit Builders", "General contractor", "Family-owned contractor building and remodeling homes."
+        services, customers, area = ["Custom homes", "Kitchen remodels", "Room additions"], ["Homeowners"], ["Columbus, Ohio"]
+        evidence = [{"finding": "We manage every project from permits to final walkthrough.",
+                     "source": next((u for u in urls if u.endswith("/")), urls[0] if urls else ""), "evidence_type": "verified_fact"}]
+        confidence, complete = "high", True
+    elif "Sweet Crumb Bakery" in pages_text:
+        name, industry, desc = "Sweet Crumb Bakery", "Bakery", "Bakery and cafe offering baked goods and pickup orders."
+        services, customers, area = ["Bread", "Cupcakes", "Wedding cakes"], ["Local customers"], ["Portland"]
+        evidence = [{"finding": "We bake fresh sourdough bread, cupcakes and custom wedding cakes every morning in downtown Portland.",
+                     "source": next((u for u in urls if u.endswith("/")), urls[0] if urls else ""), "evidence_type": "verified_fact"}]
+        confidence, complete = "high", True
+    elif "Blue Lagoon Pools" in pages_text:
+        name, industry, desc = "Blue Lagoon Pools", "Pool contractor", "Residential pool construction and maintenance."
+        services, customers, area = ["Pool construction", "Pool repairs", "Pool cleaning"], ["Homeowners"], ["Tampa Bay"]
+        evidence = [{"finding": "Blue Lagoon Pools builds residential swimming pools and spas.",
+                     "source": next((u for u in urls if u.endswith("/")), urls[0] if urls else ""), "evidence_type": "verified_fact"}]
+        confidence, complete = "high", True
+    elif "composite decks in Dayton" in prompt:
+        name, industry, desc = "Dayton Composite Decks", "Deck builder", "User-provided details describe a composite deck builder in Dayton."
+        services, customers, area = ["Composite deck construction"], [], ["Dayton"]
+        evidence = [{"finding": "They build composite decks in Dayton, Ohio.", "source": "User-provided notes", "evidence_type": "reasonable_possibility"}]
+        confidence, complete = "medium", True
+    else:
+        name, industry, desc = "", "", ""
+        services, customers, area, evidence = [], [], [], []
+        confidence, complete = "low", False
+    status = "available" if urls else "unknown"
+    if "page_content_reachable=False" in prompt or "Reachable: False" in prompt:
+        status = "inaccessible" if urls else "unavailable"
+    return {
+        "business_identity": {"business_name": name, "industry": industry, "business_model": "Service provider" if complete else "",
+                              "location": area[0] if area else "", "website_status": status},
+        "business_understanding": {"description": desc, "main_services": services, "target_customers": customers, "service_area": area},
+        "digital_presence": {"website_url": urls[0] if urls else "", "website_features": [],
+                             "customer_interaction_features": [], "observed_limitations": []},
+        "technology_research": {"observable_processes": [], "potential_technology_opportunities": [], "unknown_information": [] if complete else ["Business details are limited."]},
+        "evidence": evidence,
+        "research_quality": {"confidence": confidence, "missing_information": [] if complete else ["Business identity and industry could not be verified."],
+                             "research_complete": complete},
+    }
+
+
+def _business_opportunity_answer(prompt):
+    no_website = "Prompt 1 website_status=unavailable" in prompt
+    inaccessible = "Prompt 1 website_status=inaccessible" in prompt
+    kind = "website_digital" if "Evaluate the official website" in prompt else "automation"
+    complete_research = '"research_complete": true' in prompt
+    status = "complete" if complete_research and not inaccessible else "incomplete"
+    opportunities = []
+    if status == "complete" and kind == "automation" and any(name in prompt for name in ("Northwind Architects", "Summit Builders", "Dayton Composite Decks")):
+        name = ("Construction document drafting capacity" if "Northwind Architects" in prompt else
+                "Permit drawing support" if "Summit Builders" in prompt else "Deck project drawing support")
+        basis = "The business offers project-based design or construction services."
+        opportunities = [{"opportunity": name, "basis": basis,
+                         "evidence": [{"finding": "The business offers project-based design or construction services.",
+                                       "source": "Prompt 1 research", "evidence_type": "reasonable_possibility"}]}]
+    if status == "complete" and kind == "website_digital" and "Northwind Architects" in prompt:
+        opportunities = [{"opportunity": "Project inquiry workflow", "basis": "The public website provides a contact route; the intake process is unknown.",
+                         "evidence": [{"finding": "The intake process is not described in the supplied pages.",
+                                       "source": "Prompt 1 research", "evidence_type": "reasonable_possibility"}]}]
+    unknowns = ["No official website was supplied for review."] if no_website else []
+    if inaccessible:
+        unknowns.append("The supplied website could not be reached.")
+    return {"assessment_status": status, "observable_features": [], "opportunities": opportunities,
+            "limitations": [], "unknowns": unknowns}
+
+
+def _prospect_assessment_answer(prompt):
+    decoder = json.JSONDecoder()
+    research_marker = "PROMPT 1 BUSINESS RESEARCH (single source of business facts):"
+    opp_marker = "PROMPT 2 INDEPENDENT OPPORTUNITY ASSESSMENTS:"
+    research_start = prompt.index(research_marker) + len(research_marker)
+    research, _ = decoder.raw_decode(prompt[research_start:].lstrip())
+    opp_start = prompt.index(opp_marker) + len(opp_marker)
+    opportunities, _ = decoder.raw_decode(prompt[opp_start:].lstrip())
+    name = research.get("business_identity", {}).get("business_name")
+    p2_items = [(kind, item) for kind, section in opportunities.items()
+                for item in section.get("opportunities", [])]
+    if not research.get("research_quality", {}).get("research_complete") or not name:
+        suitability, selected, decisions, evidence = "needs_review", [], [], []
+    elif research.get("business_identity", {}).get("industry") == "Bakery":
+        suitability, selected, decisions, evidence = "not_suitable", [], [], []
+    elif p2_items:
+        kind, item = p2_items[0]
+        suitability = "suitable"
+        sid = "19" if research.get("business_identity", {}).get("industry") == "Architecture" else "9"
+        evidence = [{"finding": item["basis"], "source": "Prompt 2 " + kind, "evidence_type": "reasonable_possibility"}]
+        decisions = [{"opportunity": item["opportunity"], "score": 76, "decision": "pursue", "evidence": evidence}]
+        selected = [{"service_id": sid, "reason": "Matches the supported project opportunity.",
+                     "supporting_opportunities": [item["opportunity"]]}]
+    else:
+        suitability, selected, decisions, evidence = "not_suitable", [], [], []
+    return {"prospect_suitability": suitability, "suitability_score": 76 if suitability == "suitable" else 20,
+            "rationale": "Assessment based on the supplied research and opportunity evidence.",
+            "opportunity_assessments": decisions, "selected_services": selected, "unknowns": [],
+            "decision_evidence": evidence, "research_complete": True}
 
 
 def patch_gemini():

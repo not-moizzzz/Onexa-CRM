@@ -46,7 +46,7 @@ from database.db import (
 )
 from scraper.website_scraper import WebsiteScraper
 from leads.cleaner import deduplicate
-from leads.discovery import classify_lead, information_confidence
+from leads.discovery import classify_lead, information_confidence, website_email_section
 from leads.scorer import score
 from enrichment.email_verifier import validate as validate_email
 from ai.gemini_client import GeminiClient
@@ -102,7 +102,8 @@ def find_businesses(keyword, country, state, county, city, zip_code, limit,
     contact history, CRM status or campaign membership: those are returned
     only as informational fields on each result.
 
-    `limit` applies only when `quantity_enabled` is true (optional maximum).
+    `limit` applies to actual source retrieval and the unique final result set
+    when `quantity_enabled` is true. Maximum mode preserves source bounds.
     """
 
     if not str(keyword or "").strip():
@@ -113,8 +114,7 @@ def find_businesses(keyword, country, state, county, city, zip_code, limit,
         raise PipelineError("Please select a County.")
 
     def publish_partial(data):
-        # Early results while slower sources are still running. Mark those
-        # already in the database; nothing is filtered.
+        # Categorize early results before publishing them to the live UI.
         try:
             known = known_provider_ids([pid for r in data["leads"] for pid in r.get("provider_ids") or []])
         except Exception:  # noqa: BLE001 - informational only
@@ -126,7 +126,15 @@ def find_businesses(keyword, country, state, county, city, zip_code, limit,
             item["search_latitude"] = _float_or_none(record.get("latitude"))
             item["search_longitude"] = _float_or_none(record.get("longitude"))
             item["previously_discovered"] = any(pid in known for pid in record.get("provider_ids") or [])
+            site_state = None
+            if item.get("website"):
+                from leads.discovery import website_accessible
+                site_state = website_accessible(item.get("website"))
+            item.update(classify_lead(item, website_accessible=site_state))
+            item["website_email_section"], item["has_website"], item["has_email"] = website_email_section(item)
             leads.append(item)
+        if quantity_enabled and limit:
+            leads = leads[:max(1, int(limit))]
         partial({**data, "leads": leads, "unique_count": len(leads)})
 
     try:
@@ -134,6 +142,7 @@ def find_businesses(keyword, country, state, county, city, zip_code, limit,
             keyword.strip(), country, state, county, city, zip_code,
             sources=sources, log=log, progress=progress,
             partial=publish_partial if partial else None,
+            quantity_enabled=quantity_enabled, limit=limit,
         )
     except ValueError as exc:
         raise PipelineError(str(exc)) from exc
@@ -148,9 +157,18 @@ def find_businesses(keyword, country, state, county, city, zip_code, limit,
             f"{name}: {message}" for name, message in report["provider_errors"].items()))
 
     leads = [normalize(record, record.get("source") or "") for record in merged]
+    if quantity_enabled and limit:
+        leads = leads[:max(1, int(limit))]
     for lead in leads:
-        lead.update(classify_lead(lead))
-        lead["website_status"] = "unknown" if lead.get("website") else "missing"
+        site_state = None
+        if lead.get("website"):
+            try:
+                from leads.discovery import website_accessible
+                site_state = website_accessible(lead.get("website"))
+            except Exception:
+                site_state = False
+        lead.update(classify_lead(lead, website_accessible=site_state))
+        lead["website_email_section"], lead["has_website"], lead["has_email"] = website_email_section(lead)
         lead["information_confidence"] = information_confidence(lead, lead.get("verified_facts") or [])
         lead.setdefault("verified_facts", [lead.get(key) for key in ("business_name", "industry", "address") if lead.get(key)])
         lead.setdefault("inferred_opportunities", [])
@@ -180,6 +198,9 @@ def find_businesses(keyword, country, state, county, city, zip_code, limit,
             "provider_ids": record.get("provider_ids") or [],
             "field_sources": record.get("field_sources") or {},
             "previously_discovered": bool(existed),
+            "website_email_section": record.get("website_email_section"),
+            "has_website": record.get("has_website", False),
+            "has_email": record.get("has_email", False),
         })
         info = history.get(int(lead_id), {})
         row["previously_contacted"] = bool(info.get("contacted"))

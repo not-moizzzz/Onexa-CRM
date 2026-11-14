@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { DataTable } from "@/components/DataTable";
-import { accountLabel, DecisionBadge, FIT_LABELS, DraftEditor, SendConfirmModal, SendResultCard, StatusBadge, TONES, useDraftSender } from "@/components/drafts";
+import { accountLabel, DecisionBadge, DraftEditor, SendConfirmModal, SendResultCard, StatusBadge, TONES, useDraftSender } from "@/components/drafts";
 import { Alert, Badge, Button, Card, Field, inputCls, Modal, PageHeader } from "@/components/ui";
 import { JobPanel } from "@/components/shell";
 import { useEmailRefs } from "@/components/workspace";
@@ -15,9 +15,9 @@ import type { WebsiteBatchRow, WebsiteRecent, WebsiteResult, Job, WebsiteBatchRe
 const errMsg = (e: unknown) => (e instanceof ApiError ? e.message : String(e));
 
 const DECISION_TEXT: Record<string, { tone: "success" | "error" | "warning"; title: string }> = {
-  relevant: { tone: "success", title: "Relevant prospect" },
-  not_relevant: { tone: "error", title: "Not a relevant prospect" },
-  insufficient_information: { tone: "warning", title: "Not enough information to decide" },
+  suitable: { tone: "success", title: "Suitable prospect" },
+  not_suitable: { tone: "error", title: "Not suitable" },
+  needs_review: { tone: "warning", title: "Needs human review" },
 };
 
 export default function WebsiteOutreachView() {
@@ -96,7 +96,7 @@ export default function WebsiteOutreachView() {
       if (["QUALIFIED", "NO_EMAIL", "REJECTED", "REVIEW"].includes(item.status)) {
         try {
           const result = await api.websiteLead(item.lead_id!);
-          return { url: item.url, status: item.status, lead: result.lead, analysis: result.analysis, open_draft: result.open_draft } as WebsiteBatchRow;
+          return { url: item.url, status: item.status, lead: result.lead, analysis: result.analysis, intelligence: result.intelligence, site: result.site, open_draft: result.open_draft } as WebsiteBatchRow;
         } catch { return { url: item.url, status: "FAILED", error: "Saved lead could not be loaded." } as WebsiteBatchRow; }
       }
       return { url: item.url, status: item.status === "PENDING" ? "FAILED" : item.status, error: item.error } as WebsiteBatchRow;
@@ -191,11 +191,11 @@ export default function WebsiteOutreachView() {
     setError(null);
     setWriteMsg(null);
     const a = r.analysis;
-    setRecipient(r.lead.email || a.site.contacts.emails[0] || "");
-    setServiceId(a.recommended_service_id || "");
-    setOvDecision(a.decision === "relevant" ? "not_relevant" : "relevant");
+    setRecipient(r.lead.email || r.site.contacts.emails[0] || "");
+    setServiceId(r.intelligence.prospect_assessment?.selected_services?.[0]?.service_id || "");
+    setOvDecision(r.intelligence.prospect_assessment?.prospect_suitability === "suitable" ? "not_relevant" : "relevant");
     setOvNote("");
-    if (!url) setUrl(a.site.url);
+    if (!url) setUrl(r.site.url);
   };
 
   const analyze = async (withNotes: boolean) => {
@@ -368,7 +368,13 @@ export default function WebsiteOutreachView() {
   };
 
   const a = result?.analysis;
-  const effective = a ? a.override?.decision || a.decision : null;
+  const intelligence = result?.intelligence;
+  const assessment = intelligence?.prospect_assessment;
+  const overrideValue = intelligence?.manual_override;
+  const effective = overrideValue?.decision === "relevant" ? "suitable" : overrideValue?.decision === "not_relevant" ? "not_suitable" : assessment?.prospect_suitability;
+  const stagesComplete = intelligence?.status === "complete" && Object.values(intelligence.stages || {}).filter((s) => s.status === "succeeded").length >= 4;
+  const selectedService = assessment?.selected_services?.find((s) => s.service_id === serviceId) || assessment?.selected_services?.[0];
+  const websiteEmails = result?.site.contacts.emails || [];
   const services = refs.options?.services || [];
 
   return (
@@ -415,7 +421,7 @@ export default function WebsiteOutreachView() {
             </div>
           </Card>
 
-          {a && a.decision_source !== "rule" && effective === "relevant" && (
+          {a && intelligence && stagesComplete && effective === "suitable" && (
             <Card title="Write the email" description="Uses only facts verified on the website. Review the draft before anything is sent.">
               <div className="space-y-4">
                 {result?.open_draft && (
@@ -426,21 +432,21 @@ export default function WebsiteOutreachView() {
                     </button>
                   </Alert>
                 )}
-                <Field label="Send to" htmlFor="w-to" hint={a.site.contacts.emails.length ? "Addresses found on the website are suggested." : "No email address was found on the website; type one."}>
+                <Field label="Send to" htmlFor="w-to" hint={websiteEmails.length ? "Addresses found on the website are suggested." : "No email address was found on the website; type one."}>
                   <input id="w-to" list="w-emails" className={inputCls} value={recipient} onChange={(e) => setRecipient(e.target.value)} placeholder="name@company.com" />
                   <datalist id="w-emails">
-                    {a.site.contacts.emails.map((e) => (
+                    {websiteEmails.map((e) => (
                       <option key={e} value={e} />
                     ))}
                   </datalist>
                 </Field>
-                <Field label="Service to offer" htmlFor="w-service" hint={a.recommended_service ? `AI recommendation: ${a.recommended_service}` : "Choose the service that fits best."}>
+                <Field label="Service to offer" htmlFor="w-service" hint={selectedService ? `Prompt 3 recommendation: ${selectedService.reason}` : "Choose a service manually."}>
                   <select id="w-service" className={inputCls} value={serviceId} onChange={(e) => setServiceId(e.target.value)}>
                     <option value="">— choose a service —</option>
                     {services.map((s) => (
                       <option key={s.id} value={s.id}>
                         {s.id}. {s.category}
-                        {s.id === a.recommended_service_id ? " (recommended)" : ""}
+                        {assessment?.selected_services?.some((selected) => selected.service_id === s.id) ? " (recommended)" : ""}
                       </option>
                     ))}
                   </select>
@@ -477,13 +483,13 @@ export default function WebsiteOutreachView() {
             </Card>
           )}
 
-          {a && a.decision_source !== "rule" && (
-            <Card title="Your decision" description="You can overrule the AI. Your decision is saved next to the AI’s, not instead of it.">
-              {a.override ? (
+          {a && intelligence && (
+            <Card title="Your decision" description="Your decision is saved separately and takes priority for outreach without changing the AI assessment.">
+              {overrideValue ? (
                 <div className="space-y-3 text-sm">
                   <p>
-                    You marked this company as <DecisionBadge decision={a.override.decision} /> on {formatDate(a.override.at)}: “{a.override.note}”. The AI said{" "}
-                    <DecisionBadge decision={a.decision} />.
+                    You marked this company as <DecisionBadge decision={overrideValue.decision} /> on {formatDate(overrideValue.at)}: “{overrideValue.note}”. Prompt 3 assessed it as{" "}
+                    <strong>{assessment?.prospect_suitability || "pending"}</strong>.
                   </p>
                   <Button variant="secondary" onClick={() => override(null)} loading={ovBusy}>
                     Remove my decision (use the AI’s)
@@ -538,7 +544,7 @@ export default function WebsiteOutreachView() {
                 const statusLabel = row.status === "QUALIFIED" ? "RELEVANT" : row.status === "REJECTED" ? "NOT RELEVANT" : row.status === "REVIEW" ? "INSUFFICIENT INFORMATION" : row.status === "NO_EMAIL" ? "NO EMAIL FOUND" : row.status === "FAILED" ? "FAILED - RETRY" : row.status;
                 return <div key={`${row.url}-${i}`} className="flex flex-wrap items-center gap-3 px-3 py-2.5 text-sm">
                   <div className="min-w-0 flex-1">
-                    <p className="truncate font-medium text-brand-900">{row.lead?.business_name || row.analysis?.company_name || row.url}</p>
+                    <p className="truncate font-medium text-brand-900">{row.lead?.business_name || row.analysis?.business_identity.business_name || row.url}</p>
                     <a className="break-all text-xs text-brand-700 hover:underline" href={websiteHref(row.url)} target="_blank" rel="noreferrer">{row.url}</a>
                     {row.lead?.email && <p className="text-xs text-slate-600">{row.lead.email}</p>}
                     {row.error && <p className="text-xs text-rose-700">{row.error}</p>}
@@ -581,37 +587,38 @@ export default function WebsiteOutreachView() {
             </Card>
           )}
 
-          {a && a.decision_source !== "rule" && (
+          {a && intelligence && result && (
             <Card
-              title={`2. Website analysis: ${a.company_name || result?.lead.business_name || a.site.url}`}
+              title={`2. Business research: ${a.business_identity.business_name || result.lead.business_name || result.site.url}`}
               description={
                 <>
-                  <a href={websiteHref(a.site.final_url || a.site.url)} target="_blank" rel="noreferrer" className="text-brand-700 hover:underline">
-                    {a.site.final_url || a.site.url}
+                  <a href={websiteHref(result.site.final_url || result.site.url)} target="_blank" rel="noreferrer" className="text-brand-700 hover:underline">
+                    {result.site.final_url || result.site.url}
                   </a>{" "}
-                  · analysed {formatDate(a.analyzed_at)}
+                  · analysed {formatDate(result.analyzed_at)}
                 </>
               }
             >
               <div className="space-y-4 text-sm">
-                <Alert tone={DECISION_TEXT[a.decision].tone} title={`AI decision: ${DECISION_TEXT[a.decision].title}`}>
-                  <p>{a.explanation}</p>
-                  {a.decision !== "insufficient_information" && <p className="mt-1 text-xs">Confidence: {a.confidence}</p>}
-                  {a.override && (
-                    <p className="mt-1 font-medium">
-                      Overridden by a team member → <DecisionBadge decision={a.override.decision} />
-                    </p>
-                  )}
-                </Alert>
+                <div className="rounded-lg border border-slate-200 p-3">
+                  <p className="font-semibold text-brand-900">Prompt 1 · Research only</p>
+                  <p className="mt-1">{a.business_understanding.description || "No business description was verified."}</p>
+                  <dl className="mt-3 grid gap-2 sm:grid-cols-2">
+                    <div><dt className="text-xs text-slate-500">Industry / model</dt><dd>{[a.business_identity.industry, a.business_identity.business_model].filter(Boolean).join(" · ") || "Unknown"}</dd></div>
+                    <div><dt className="text-xs text-slate-500">Location / service area</dt><dd>{[a.business_identity.location, ...(a.business_understanding.service_area || [])].filter(Boolean).join(" · ") || "Unknown"}</dd></div>
+                    <div><dt className="text-xs text-slate-500">Services</dt><dd>{a.business_understanding.main_services.join(", ") || "Unknown"}</dd></div>
+                    <div><dt className="text-xs text-slate-500">Target customers</dt><dd>{a.business_understanding.target_customers.join(", ") || "Unknown"}</dd></div>
+                    <div><dt className="text-xs text-slate-500">Website status</dt><dd>{a.business_identity.website_status}</dd></div>
+                    <div><dt className="text-xs text-slate-500">Confidence</dt><dd>{a.research_quality.confidence} · {a.research_quality.research_complete ? "research complete" : "research incomplete"}</dd></div>
+                  </dl>
+                </div>
 
-                {a.decision === "insufficient_information" && !a.override && (
+                {!stagesComplete && (
                   <div className="space-y-3 rounded-lg bg-slate-50 p-3">
-                    <p className="font-medium text-brand-900">What you can do</p>
-                    <ul className="list-disc pl-5 text-slate-600">
-                      <li>Check the address and analyze again, or try later if the website was down.</li>
-                      <li>Add what you know about the company below. It is sent to the AI clearly labelled as your information, not website facts.</li>
-                    </ul>
-                    {a.missing_information && <p className="text-xs text-slate-500">The AI would need: {a.missing_information}</p>}
+                    <p className="font-medium text-amber-800">Analysis is incomplete. Email drafting stays blocked until all stages succeed.</p>
+                    {intelligence.error && <p className="text-xs text-slate-600">{intelligence.error}</p>}
+                    {Object.entries(intelligence.stages || {}).map(([stage, detail]) => <p key={stage} className="text-xs text-slate-600">{stage.replaceAll("_", " ")}: {detail.status}{detail.error ? ` — ${detail.error}` : ""} (attempts: {detail.attempts || 0})</p>)}
+                    <p className="text-xs text-slate-500">Add any relevant context below, then retry the research stages.</p>
                     <Field label="What you know about this company" htmlFor="w-notes">
                       <textarea id="w-notes" rows={3} className={inputCls} value={notes} maxLength={2000} onChange={(e) => setNotes(e.target.value)} placeholder="e.g. They build custom homes in Dayton and do their own permit drawings." />
                     </Field>
@@ -626,87 +633,51 @@ export default function WebsiteOutreachView() {
                   </div>
                 )}
 
-                {a.decision === "not_relevant" && !a.override && (
-                  <p className="text-slate-600">No sales email is written for companies that don’t need US Archit’s services. If you know better, use “Your decision”.</p>
-                )}
-
-                {a.decision === "relevant" && a.recommended_service && (
-                  <div>
-                    <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Best-fitting service</p>
-                    <p className="font-medium text-slate-900">{a.recommended_service}</p>
-                    {a.service_fit_reason && <p className="text-slate-600">{a.service_fit_reason}</p>}
-                    <p className="mt-1 text-xs text-slate-500">Prospect type: {FIT_LABELS[a.prospect_fit] || a.prospect_fit}</p>
-                  </div>
-                )}
-
+                {(a.digital_presence.website_features.length > 0 || a.digital_presence.customer_interaction_features.length > 0 || a.digital_presence.observed_limitations.length > 0) && <p><strong>Digital presence:</strong> {[...a.digital_presence.website_features, ...a.digital_presence.customer_interaction_features, ...a.digital_presence.observed_limitations].join(" · ")}</p>}
+                <div className="grid gap-2 sm:grid-cols-3">
+                  <p><strong>Observable processes:</strong> {a.technology_research.observable_processes.join(" · ") || "Unknown"}</p>
+                  <p><strong>Potential technology opportunities:</strong> {a.technology_research.potential_technology_opportunities.join(" · ") || "Unknown"}</p>
+                  <p><strong>Unknown information:</strong> {[...a.technology_research.unknown_information, ...a.research_quality.missing_information].join(" · ") || "None reported"}</p>
+                </div>
                 {a.evidence.length > 0 && (
                   <div>
-                    <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Evidence (checked word-for-word against the website)</p>
+                    <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Research evidence</p>
                     <ul className="mt-1 space-y-1.5">
                       {a.evidence.map((e, i) => (
                         <li key={i} className="border-l-2 border-brand-200 pl-3">
-                          <span className="italic">“{e.quote}”</span>{" "}
-                          <span className="text-xs text-slate-400">{e.source === "team notes" ? "— your notes" : e.url ? `— ${e.url.replace(/^https?:\/\/[^/]+/, "") || "/"}` : ""}</span>
+                          <span>{e.finding}</span>{" "}
+                          <span className="text-xs text-slate-400">{e.evidence_type} · {e.source}</span>
                         </li>
                       ))}
                     </ul>
                   </div>
                 )}
 
-                {(a.business_type || a.services_offered.length > 0 || a.project_types.length > 0 || a.target_customers) && (
-                  <dl className="grid gap-x-4 gap-y-2 sm:grid-cols-2">
-                    {a.business_type && (
-                      <div>
-                        <dt className="text-xs font-semibold uppercase tracking-wide text-slate-500">Business type</dt>
-                        <dd>{a.business_type}</dd>
-                      </div>
-                    )}
-                    {a.target_customers && (
-                      <div>
-                        <dt className="text-xs font-semibold uppercase tracking-wide text-slate-500">Their customers</dt>
-                        <dd>{a.target_customers}</dd>
-                      </div>
-                    )}
-                    {a.services_offered.length > 0 && (
-                      <div>
-                        <dt className="text-xs font-semibold uppercase tracking-wide text-slate-500">Services they offer</dt>
-                        <dd>{a.services_offered.join(", ")}</dd>
-                      </div>
-                    )}
-                    {a.project_types.length > 0 && (
-                      <div>
-                        <dt className="text-xs font-semibold uppercase tracking-wide text-slate-500">Project types</dt>
-                        <dd>{a.project_types.join(", ")}</dd>
-                      </div>
-                    )}
-                  </dl>
-                )}
-
-                {(a.site.contacts.emails.length > 0 || a.site.contacts.phones.length > 0) && (
+                {(result.site.contacts.emails.length > 0 || result.site.contacts.phones.length > 0) && (
                   <p className="text-xs text-slate-600">
-                    Public contacts found: {[...a.site.contacts.emails, ...a.site.contacts.phones].join(" · ")}
+                    Public contacts found: {[...result.site.contacts.emails, ...result.site.contacts.phones].join(" · ")}
                   </p>
                 )}
-
-                {a.checks.length > 0 && (
-                  <Alert tone="warning" title="Safety checks on the AI’s answer">
-                    <ul className="list-disc pl-4">
-                      {a.checks.map((c) => (
-                        <li key={c}>{c}</li>
-                      ))}
-                    </ul>
-                  </Alert>
-                )}
+                <div className="grid gap-3 md:grid-cols-2">
+                  {(["website_digital", "automation"] as const).map((kind) => {
+                    const part = intelligence.opportunities?.[kind];
+                    return <section key={kind} className="rounded-lg border border-slate-200 p-3"><h3 className="font-semibold text-brand-900">Prompt 2 · {kind === "website_digital" ? "Website / digital opportunities" : "Automation opportunities"}</h3><p className="text-xs text-slate-500">Status: {part?.assessment_status || "incomplete"}</p><ul className="mt-2 list-disc space-y-2 pl-4">{(part?.opportunities || []).map((op, i) => <li key={i}><strong>{op.opportunity}</strong>{op.basis && <span>: {op.basis}</span>}<ul className="list-disc pl-4 text-xs text-slate-500">{op.evidence.map((item, j) => <li key={j}>{item.finding} ({item.evidence_type})</li>)}</ul></li>)}</ul>{!part?.opportunities?.length && <p className="mt-1 text-slate-500">No supported opportunities returned.</p>}</section>;
+                  })}
+                </div>
+                <section className="rounded-lg border border-slate-200 p-3">
+                  <h3 className="font-semibold text-brand-900">Prompt 3 · Final prospect assessment</h3>
+                  {assessment ? <><Alert tone={effective ? DECISION_TEXT[effective].tone : "warning"} title={`Suitability: ${effective ? DECISION_TEXT[effective].title : "Pending"}`}><p>{assessment.rationale}</p><p className="mt-1 text-xs">Score: {assessment.suitability_score}/100</p>{overrideValue && <p className="mt-1 font-medium">Manual override saved; AI assessment remains {assessment.prospect_suitability}.</p>}</Alert><p className="mt-2"><strong>Selected services:</strong> {assessment.selected_services.map((s) => `${s.service_id}: ${s.reason}`).join(" · ") || "None selected"}</p><p className="mt-1"><strong>Unknowns:</strong> {assessment.unknowns.join(" · ") || "None reported"}</p></> : <p>Waiting for both Prompt 2 assessments to succeed.</p>}
+                </section>
 
                 <details className="text-xs text-slate-500">
-                  <summary className="cursor-pointer">Pages read ({a.site.pages.length})</summary>
+                  <summary className="cursor-pointer">Pages read ({result.site.pages.length})</summary>
                   <ul className="mt-1 list-disc pl-4">
-                    {a.site.pages.map((p) => (
+                    {result.site.pages.map((p) => (
                       <li key={p.url} className="break-all">
                         {p.url} {p.title && `— ${p.title}`}
                       </li>
                     ))}
-                    {a.site.failed_pages.map((p) => (
+                    {result.site.failed_pages.map((p) => (
                       <li key={p.url} className="break-all text-slate-400">
                         {p.url} — not available ({p.error})
                       </li>
@@ -718,7 +689,7 @@ export default function WebsiteOutreachView() {
           )}
 
           <details className="rounded-xl border border-slate-200 bg-white p-4 shadow-card">
-            <summary className="cursor-pointer font-semibold text-brand-900">Legacy AI outreach history ({recent.length})</summary>
+            <summary className="cursor-pointer font-semibold text-brand-900">Recent business analyses ({recent.length})</summary>
             <div className="mt-3">
             <DataTable<WebsiteRecent>
               testId="website-recent"
@@ -729,7 +700,7 @@ export default function WebsiteOutreachView() {
                 api
                   .websiteLead(r.lead_id)
                   .then((x) => {
-                    setUrl(x.analysis.site.url);
+                    setUrl(x.site.url);
                     show(x);
                   })
                   .catch((e) => setError(errMsg(e)))
@@ -751,12 +722,12 @@ export default function WebsiteOutreachView() {
                   header: "Decision",
                   render: (r) => (
                     <span className="flex flex-wrap items-center gap-1">
-                      <DecisionBadge decision={r.effective_decision} />
+                      <Badge value={r.stage_status !== "complete" ? "incomplete · review" : r.effective_decision.replaceAll("_", " ")} />
                       {r.overridden && <span className="text-xs text-slate-500">(your decision)</span>}
                     </span>
                   ),
                 },
-                { key: "recommended_service", header: "Service" },
+                { key: "recommended_service", header: "Prompt 3 service" },
                 {
                   key: "open_draft",
                   header: "Email",

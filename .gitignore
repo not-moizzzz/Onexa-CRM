@@ -1,4 +1,4 @@
-# Secrets and environment files
+ba# Secrets and environment files
 .env
 .env.*
 !.env.example

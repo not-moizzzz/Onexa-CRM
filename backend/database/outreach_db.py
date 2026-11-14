@@ -1108,7 +1108,7 @@ def update_website_batch_item(batch_id, position, *, status, lead_id=None, email
                   (str(status), lead_id, str(email or ""), str(error or "")[:500], now, str(batch_id), int(position)))
         c.execute("""UPDATE website_outreach_batches SET
                     processed=(SELECT COUNT(*) FROM website_outreach_batch_items WHERE batch_id=? AND status!='PENDING'),
-                    emails_found=(SELECT COUNT(*) FROM website_outreach_batch_items WHERE batch_id=? AND status='QUALIFIED'),
+                    emails_found=(SELECT COUNT(*) FROM website_outreach_batch_items WHERE batch_id=? AND trim(COALESCE(email,''))!=''),
                     no_email=(SELECT COUNT(*) FROM website_outreach_batch_items WHERE batch_id=? AND status='NO_EMAIL'),
                     failed=(SELECT COUNT(*) FROM website_outreach_batch_items WHERE batch_id=? AND status='FAILED'),
                     status=CASE WHEN NOT EXISTS(SELECT 1 FROM website_outreach_batch_items WHERE batch_id=? AND status='PENDING') THEN 'COMPLETED' ELSE 'RUNNING' END
