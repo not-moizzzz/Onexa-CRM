@@ -19,16 +19,46 @@ class FakeClient:
 
 class BusinessOpportunityTests(unittest.TestCase):
     def setUp(self):
-        self.research = {"business_identity": {"business_name": "Northwind"}, "technology_research": {}}
-        self.site = {"reachable": True, "pages": [{"url": "https://northwind.example/contact", "title": "Contact", "text": "Call Northwind at 555-0100."}]}
+        # Prompt 2 receives the validated Prompt 1 schema. Keep this a complete
+        # research result so the test exercises Prompt 2 behavior, not the
+        # production incomplete-research gate.
+        self.research = {
+            "business_identity": {
+                "business_name": "Northwind", "industry": "Architecture",
+                "business_model": "Professional services", "location": "Austin",
+                "website_status": "available",
+            },
+            "business_understanding": {
+                "description": "Architecture studio.", "main_services": ["Architecture"],
+                "target_customers": ["Property owners"], "service_area": ["Austin"],
+            },
+            "digital_presence": {
+                "website_url": "https://northwind.example", "website_features": [],
+                "customer_interaction_features": [], "observed_limitations": [],
+            },
+            "technology_research": {
+                "observable_processes": [], "potential_technology_opportunities": [],
+                "unknown_information": [],
+            },
+            "evidence": [],
+            "research_quality": {
+                "confidence": "medium", "missing_information": [], "research_complete": True,
+            },
+        }
+        self.site = {
+            "url": "https://northwind.example", "final_url": "https://northwind.example",
+            "reachable": True, "pages": [{"url": "https://northwind.example/contact", "title": "Contact", "text": "Call Northwind at 555-0100."}],
+        }
         self.complete_empty = {"assessment_status": "complete", "observable_features": [], "opportunities": [], "limitations": [], "unknowns": []}
 
     def test_assessments_are_independent_and_receive_prompt1_research(self):
         web_prompt = business_opportunities.build_prompt("website_digital", self.research, self.site)
         auto_prompt = business_opportunities.build_prompt("automation", self.research, self.site)
         self.assertIn('"business_name": "Northwind"', web_prompt)
-        self.assertIn("website and customer-facing digital experience", web_prompt)
-        self.assertIn("appointment handling", auto_prompt)
+        self.assertIn("observable digital and technology capabilities", web_prompt)
+        self.assertIn("manual data entry", auto_prompt)
+        self.assertIn("reporting and business intelligence", auto_prompt)
+        self.assertIn("AI agents", auto_prompt)
         self.assertIn("independent", web_prompt)
 
     def test_empty_assessment_is_valid_and_does_not_suppress_other_type(self):

@@ -1321,8 +1321,6 @@ class T10Workflows(unittest.TestCase):
         self.assertEqual(s, 200, b)
         return b
 
-    # ---------------- relevance decisions ----------------
-
     def test_01_relevant_architecture_firm(self):
         b = self.analyze("northwind")
         a = b["analysis"]
@@ -1330,7 +1328,7 @@ class T10Workflows(unittest.TestCase):
         self.assertEqual(a["business_identity"]["industry"], "Architecture")
         self.assertTrue(b["intelligence"]["status"] == "complete")
         self.assertEqual(b["intelligence"]["prospect_assessment"]["prospect_suitability"], "suitable")
-        self.assertEqual(b["intelligence"]["prospect_assessment"]["selected_services"][0]["service_id"], "19")
+        self.assertEqual(b["intelligence"]["prospect_assessment"]["selected_services"][0]["service_id"], "onexa.workflow_automation")
         self.assertTrue(b["intelligence"]["opportunities"]["website_digital"]["opportunities"])
         self.assertTrue(b["intelligence"]["opportunities"]["automation"]["opportunities"])
         self.assertTrue(a["evidence"])
@@ -1467,19 +1465,19 @@ class T10Workflows(unittest.TestCase):
     def test_02_relevant_construction_business_and_email(self):
         b = self.analyze("summit")
         self.assertEqual(b["intelligence"]["prospect_assessment"]["prospect_suitability"], "suitable")
-        self.assertEqual(b["intelligence"]["prospect_assessment"]["selected_services"][0]["service_id"], "9")
+        self.assertEqual(b["intelligence"]["prospect_assessment"]["selected_services"][0]["service_id"], "onexa.workflow_automation")
         s, r, _ = call("POST", f"/api/website-outreach/{b['lead']['id']}/draft",
                        {"recipient_email": "projects@summitbuilders.test", "tone": "friendly"})
         self.assertEqual(s, 200, r)
         d = r["draft"]
         self.assertFalse(r["existing"])
-        self.assertEqual(d["proposal_id"], "9")
+        self.assertEqual(d["proposal_id"], "onexa.workflow_automation")
         self.assertEqual(d["campaign_id"], "WEBSITE-OUTREACH")
         self.assertEqual(d["context"]["kind"], "website")
         self.assertEqual(d["status"], "APPROVED")  # passes every check -> ready to send
         self.assertTrue(d["context"].get("auto_approved"))
         prompt = fakes.FakeGemini.calls[-1]
-        self.assertIn("TASK: OUTREACH_EMAIL (website-based)", prompt)
+        self.assertIn("TASK: OUTREACH_EMAIL (researched business)", prompt)
         self.assertIn("We manage every project from permits to final walkthrough", prompt)  # verified quote
         self.assertIn("Residential Additions & ADU Design", prompt)  # the selected service
         self.assertIn("Never guarantee permit approval", prompt)

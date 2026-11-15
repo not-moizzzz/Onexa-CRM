@@ -131,7 +131,7 @@ def _check_service(service_id, required=False):
     sid = str(service_id or "").strip()
     if not sid:
         if required:
-            raise OutreachError("Choose the US Archit service to offer.")
+            raise OutreachError("Choose the ONEXA service to offer.")
         return "", ""
     s = service_knowledge.get(sid)
     if not s:
@@ -154,14 +154,29 @@ def _open_draft(lead_id):
 def _business_context(lead):
     if not lead:
         return {}
-    location = ", ".join(str(lead.get(key) or "").strip() for key in ("city", "state", "country")
+    location = ", ".join(str(lead.get(key) or "").strip() for key in ("city", "county", "state", "country", "zip_code")
                           if str(lead.get(key) or "").strip())
-    return {key: value for key, value in {
+    context = {
         "business_name": lead.get("business_name"), "industry": lead.get("industry"),
-        "business_description": lead.get("description"), "location": location,
+        "business_description": lead.get("description"), "services": lead.get("services"),
+        "address": lead.get("address") or lead.get("street"), "location": location,
+        "contact_name": lead.get("contact_name"), "contact_role": lead.get("job_title"),
         "email": lead.get("email"), "phone": lead.get("phone"), "website": lead.get("website"),
         "directory_source": lead.get("source"),
-    }.items() if str(value or "").strip()}
+    }
+    for source_field, prompt_field in (("sources", "directory_sources"),
+                                       ("field_sources", "directory_field_sources"),
+                                       ("source_metadata_by_source", "directory_listing_details")):
+        value = lead.get(source_field)
+        if isinstance(value, str):
+            try:
+                value = json.loads(value)
+            except ValueError:
+                pass
+        if isinstance(value, (dict, list)):
+            value = json.dumps(value, ensure_ascii=False)
+        context[prompt_field] = value
+    return {key: value for key, value in context.items() if str(value or "").strip()}
 
 
 def _public_result(lead, wrapper):
@@ -180,6 +195,7 @@ def _public_result(lead, wrapper):
 def _site_metadata(site):
     return {
         "url": site.get("url", ""), "final_url": site.get("final_url") or site.get("url", ""),
+        "website_status": site.get("website_status") or ("available" if site.get("reachable") else "inaccessible" if site.get("url") else "unknown"),
         "reachable": bool(site.get("reachable")), "fetch_error": site.get("error", ""),
         "pages": [{"url": page.get("url", ""), "title": page.get("title", "")} for page in site.get("pages", [])],
         "failed_pages": site.get("failed_pages", []), "text_chars": site.get("text_chars", 0),
@@ -190,6 +206,40 @@ def _site_metadata(site):
 # ============================================================
 # WEBSITE-BASED SMART OUTREACH
 # ============================================================
+
+def _website_absence_confirmed(lead):
+    """Only explicit saved evidence can distinguish no website from no URL."""
+    if not lead:
+        return False
+    if lead.get("website_absence_confirmed") is True:
+        return True
+    return str(lead.get("website_status") or "").strip().lower() in {"confirmed_absent", "no_website_confirmed"}
+
+
+def analyze_directory_lead(lead_id, notes="", ai_factory=None):
+    """Run the shared BI pipeline on a saved Email or Contact directory lead."""
+    from leads.discovery import usable_website
+
+    lead = _lead(lead_id)
+    category = str(lead.get("business_lead_type") or "").strip().upper()
+    if category not in {"EMAIL", "CONTACT"}:
+        raise OutreachError("Only saved Email Leads and Contact Leads can use directory-based analysis.")
+    if usable_website(lead.get("website")):
+        raise OutreachError("This business has a saved website URL. Use website analysis for this lead.")
+    confirmed_absence = _website_absence_confirmed(lead) or business_intelligence.business_research.has_confirmed_website_absence(_business_context(lead), notes)
+    site = {"url": "", "final_url": "", "reachable": False, "error": "", "pages": [],
+            "failed_pages": [], "emails": [], "phones": [], "site_name": lead.get("business_name", ""),
+            "text_chars": 0, "website_status": "unavailable" if confirmed_absence else "unknown"}
+    context = _business_context(lead)
+    context.pop("website", None)
+    context["website_status_evidence"] = (
+        "The saved record explicitly confirms no official website." if confirmed_absence
+        else "No website URL is saved; website presence is unknown."
+    )
+    result = business_intelligence.run(outreach._ai_client(ai_factory), site, context, notes)
+    saved = _save_analysis(site, result, context, notes, existing_lead=lead, preserve_lead_status=True)
+    return _public_result(saved, _analysis(saved))
+
 
 def analyze_website(url, notes="", ai_factory=None, session=None):
     """Fetch a website, run Prompts 1-3, and save the staged analysis."""
@@ -356,7 +406,7 @@ def process_website_batch(urls, *, source="manual", source_lead_ids=None, origin
             "failed": sum(bool(r and r.get("status") == "FAILED") for r in results)}
 
 
-def _save_analysis(site, result, business_info=None, user_notes="", existing_lead=None):
+def _save_analysis(site, result, business_info=None, user_notes="", existing_lead=None, preserve_lead_status=False):
     lead = existing_lead or find_lead_by_website(site.get("final_url")) or find_lead_by_website(site.get("url"))
     email = (site.get("emails") or [""])[0]
     previous = lead.get("ai_analysis") if lead else None
@@ -424,7 +474,7 @@ def _save_analysis(site, result, business_info=None, user_notes="", existing_lea
         })
         return _lead(new_id)
 
-    if int(lead.get("email_sent") or 0) != 1 and lead_status:
+    if int(lead.get("email_sent") or 0) != 1 and lead_status and not preserve_lead_status:
         fields["lead_status"] = lead_status
     # Fill empty enrichment fields only; do not overwrite user-entered values.
     info = wrapper["research"].get("business_identity", {})
@@ -497,6 +547,8 @@ def _recommended_service_id(a):
 def create_website_draft(lead_id, recipient_email, service_id=None, tone="", instructions="",
                          sender_account_id=None, ai_factory=None):
     lead = _lead(lead_id)
+    if str(lead.get("business_lead_type") or "").strip().upper() == "CONTACT":
+        raise OutreachError("Contact Leads are not eligible for email drafting.")
     a = _analysis(lead)
     if not _stages_complete(a):
         detail = a.get("error") or "One or more research stages are incomplete."

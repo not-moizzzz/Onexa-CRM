@@ -11,13 +11,23 @@ logger = logging.getLogger(__name__)
 SUITABILITY = {"suitable", "not_suitable", "needs_review"}
 OPPORTUNITY_DECISIONS = {"pursue", "defer", "not_applicable"}
 EVIDENCE_TYPES = {"verified_fact", "reasonable_possibility", "unknown"}
+DIMENSION_WEIGHTS = {
+    "repetitive_workflows": 25,
+    "automation_potential": 25,
+    "manual_data_handling": 20,
+    "communication_lead_management": 15,
+    "ai_integration_opportunities": 15,
+}
+DIMENSION_EVIDENCE = {"verified", "potential", "unknown"}
+MIN_EVIDENCE_COVERAGE = 50
 
 
 def build_prompt(research, opportunities):
     service_options = [
-        {"id": item["id"], "name": item["category"], "summary": item["summary"],
-         "prospect_types": item["prospect_types"], "use_cases": item["use_cases"], "cautions": item["cautions"]}
-        for item in service_knowledge.services()
+        {"id": item["id"], "name": item["name"], "description": item["description"],
+         "opportunities": item["opportunities"], "use_cases": item["use_cases"],
+         "evidence_requirements": item["evidence_requirements"]}
+        for item in service_knowledge.intelligence_services()
     ]
     return f"""You are ONEXA Prompt 3. Make the final prospect suitability assessment, score the opportunities, and select the most relevant ONEXA service or combination of services.
 
@@ -36,7 +46,11 @@ Rules:
 - A reasonable possibility is a potential fit, not a confirmed business problem.
 - If research is limited or required evidence is missing, use needs_review. Limited information alone must not produce not_suitable.
 - Use not_suitable only when available evidence shows no relevant fit. Use suitable when at least one opportunity has a supportable service fit.
-- Score prospect suitability and each opportunity from 0 to 100 based on evidence quality, relevance, feasibility, and unknowns. Do not infer business size, revenue, demand, or urgency.
+- Assess all five scoring dimensions independently. Give each a relevance score from 0 to 100 and an evidence_status of verified, potential, or unknown. Verified requires direct factual evidence; potential requires a reasonable, explicitly supported possibility; unknown means the supplied information does not support an assessment. Do not give points merely because a workflow is common in this industry.
+- Dimension weights are repetitive_workflows=25, automation_potential=25, manual_data_handling=20, communication_lead_management=15, ai_integration_opportunities=15. The backend normalizes the weighted mean over assessed dimensions; unknown dimensions are excluded from the numerator and denominator, never treated as zero. Evidence coverage is the sum of assessed dimension weights, from 0 to 100.
+- Include supporting evidence for each assessed dimension, using only allowed sources and the evidence types defined below. Unknown dimensions must have score null and no fabricated evidence. Do not use zero as a substitute for unknown.
+- Do not calculate the weighted total; the backend calculates it from the dimension scores. Evidence coverage is also calculated by the backend.
+- Separate relevance from confidence. A potential opportunity can have a relevance score but is not a verified business problem. Do not infer business size, revenue, demand, or urgency.
 - Select one or more services only when each is supported by a named opportunity and the catalogue description. Do not invent IDs or recommend services not listed.
 - If needs_review or not_suitable, selected_services must be an empty array.
 - Do not write an email.
@@ -44,8 +58,14 @@ Rules:
 Return valid JSON only, exactly:
 {{
   "prospect_suitability": "suitable / not_suitable / needs_review",
-  "suitability_score": 0,
   "rationale": "",
+  "dimension_scores": {{
+    "repetitive_workflows": {{"score": null, "evidence_status": "unknown", "evidence": []}},
+    "automation_potential": {{"score": null, "evidence_status": "unknown", "evidence": []}},
+    "manual_data_handling": {{"score": null, "evidence_status": "unknown", "evidence": []}},
+    "communication_lead_management": {{"score": null, "evidence_status": "unknown", "evidence": []}},
+    "ai_integration_opportunities": {{"score": null, "evidence_status": "unknown", "evidence": []}}
+  }},
   "opportunity_assessments": [
     {{"opportunity": "", "score": 0, "decision": "pursue / defer / not_applicable", "evidence": [{{"finding": "", "source": "", "evidence_type": "verified_fact / reasonable_possibility / unknown"}}]}},
   ],
@@ -75,13 +95,10 @@ def verify(raw, research, opportunities, allowed_sources):
     status = str(raw.get("prospect_suitability") or "").strip().lower()
     if status not in SUITABILITY:
         raise ValueError("Prompt 3 returned an invalid prospect_suitability.")
-    score = raw.get("suitability_score")
-    if isinstance(score, bool) or not isinstance(score, (int, float)) or not 0 <= score <= 100:
-        raise ValueError("Prompt 3 returned an invalid suitability_score.")
     if not isinstance(raw.get("research_complete"), bool):
         raise ValueError("Prompt 3 must return research_complete as a boolean.")
 
-    known_services = {str(item["id"]): item for item in service_knowledge.services()}
+    known_services = {str(item["id"]): item for item in service_knowledge.intelligence_services()}
     selected = []
     for item in raw.get("selected_services") if isinstance(raw.get("selected_services"), list) else []:
         if not isinstance(item, dict):
@@ -122,6 +139,42 @@ def verify(raw, research, opportunities, allowed_sources):
     selected = [item for item in selected
                 if any(name in pursued_opportunities for name in item["supporting_opportunities"])]
 
+    dimensions = raw.get("dimension_scores")
+    if not isinstance(dimensions, dict):
+        raise ValueError("Prompt 3 must return all weighted dimension scores.")
+    clean_dimensions = {}
+    covered_weight = 0
+    weighted_sum = 0.0
+    for key, weight in DIMENSION_WEIGHTS.items():
+        item = dimensions.get(key)
+        if not isinstance(item, dict):
+            raise ValueError(f"Prompt 3 is missing dimension {key}.")
+        evidence_status = str(item.get("evidence_status") or "").strip().lower()
+        if evidence_status not in DIMENSION_EVIDENCE:
+            raise ValueError(f"Prompt 3 returned an invalid evidence status for {key}.")
+        evidence = _evidence(item.get("evidence"), allowed_sources)
+        dimension_score = item.get("score")
+        if evidence_status == "unknown":
+            if dimension_score is not None:
+                raise ValueError(f"Unknown dimension {key} must have a null score.")
+            # Unknown dimensions are excluded from both numerator and denominator.
+        else:
+            if (isinstance(dimension_score, bool) or not isinstance(dimension_score, (int, float))
+                    or not 0 <= dimension_score <= 100):
+                raise ValueError(f"Prompt 3 returned an invalid score for {key}.")
+            required_type = "verified_fact" if evidence_status == "verified" else "reasonable_possibility"
+            if not any(entry["evidence_type"] == required_type for entry in evidence):
+                raise ValueError(f"Prompt 3 lacks {required_type} evidence for {key}.")
+            covered_weight += weight
+            weighted_sum += float(dimension_score) * weight
+        clean_dimensions[key] = {"score": int(dimension_score) if dimension_score is not None else None,
+                                 "weight": weight, "evidence_status": evidence_status,
+                                 "evidence": evidence}
+    coverage = covered_weight
+    weighted_score = round(weighted_sum / covered_weight) if covered_weight else 0
+    if coverage < MIN_EVIDENCE_COVERAGE:
+        status = "needs_review"
+        selected = []
     source_evidence = _evidence(raw.get("decision_evidence"), allowed_sources)
     if status == "suitable" and not source_evidence:
         raise ValueError("Prompt 3 marked the business suitable without supporting evidence.")
@@ -130,7 +183,8 @@ def verify(raw, research, opportunities, allowed_sources):
     if not research.get("business_identity", {}).get("business_name") and status != "needs_review":
         raise ValueError("Prompt 3 must use needs_review when business identity is not established.")
     return {
-        "prospect_suitability": status, "suitability_score": int(score),
+        "prospect_suitability": status, "suitability_score": weighted_score,
+        "dimension_scores": clean_dimensions, "evidence_coverage": coverage,
         "rationale": str(raw.get("rationale") or "").strip()[:1200],
         "opportunity_assessments": clean_opportunities[:30], "selected_services": selected[:10],
         "unknowns": [str(x).strip()[:500] for x in raw.get("unknowns", []) if str(x).strip()][:30]

@@ -24,13 +24,16 @@ def build_prompt(kind, research, site):
         raise ValueError("Unknown Prompt 2 assessment type.")
     research_json = json.dumps(research, ensure_ascii=False)
     task = (
-        "Evaluate the official website and customer-facing digital experience. Look for observable website features,"
-        " their accessibility, inquiry, quote, appointment, portal, ordering, and support options. Identify potential"
-        " website or digital improvements only when supported by the supplied research and pages."
+        "Evaluate observable digital and technology capabilities, including the official website, customer-facing"
+        " workflows, portals, integrations, and software experiences. Identify specific possible improvements only"
+        " when supported by supplied research and pages. Do not recommend website development merely because a"
+        " business has or lacks a website. A missing visible capability does not establish an internal gap."
         if kind == "website_digital" else
-        "Evaluate possible operational and customer-facing automation opportunities, such as inquiry routing, CRM,"
-        " appointment handling, document processing, customer support, workflow automation, and integrations. Use"
-        " business-model evidence to describe reasonable possibilities, never claim a current problem without evidence."
+        "Evaluate specific opportunities involving repetitive operational workflows; manual data entry and information"
+        " transfer; customer inquiries and communication; lead capture, management and follow-ups; scheduling and"
+        " administration; reporting and business intelligence; information extraction and classification; application"
+        " integrations; AI agents and intelligent automation; and custom software where justified. Ground every"
+        " possibility in supplied business evidence. Do not assume a workflow or problem from the industry alone."
     )
     return f"""You are ONEXA Prompt 2. {task}
 
@@ -48,9 +51,10 @@ Rules:
 - Use verified facts, reasonable possibilities, and unknowns as separate evidence types.
 - Cite page URL sources from the provided pages. Verified facts must be short exact excerpts from their cited source.
 - Reasonable possibilities must identify their supporting basis and must not be worded as confirmed problems.
+- Mark unavailable information as unknown; do not treat absence of website evidence as proof of absent internal capability.
 - Do not invent business operations, users, volume, revenue, performance, or technical systems.
 - Do not recommend an ONEXA service or make a prospect suitability decision.
-- If information is thin or a supplied website is inaccessible, return assessment_status incomplete and list unknowns; do not turn uncertainty into a negative assessment. If Prompt 1 establishes that no website is available, the website/digital assessment may complete with website features marked unknown so Prompt 3 can still assess independently supported automation possibilities.
+- If information is thin or a supplied website is inaccessible, return assessment_status incomplete and list unknowns; do not turn uncertainty into a negative assessment. If Prompt 1 establishes that no website is available, the website/digital assessment may complete with website features marked unknown. If no URL was supplied and website status is unknown, you may complete the digital assessment when Prompt 1 research is sufficient, while explicitly keeping website presence unknown. Prompt 3 can still assess independently supported automation possibilities.
 
 Return JSON only, exactly:
 {{
@@ -107,11 +111,14 @@ def verify(raw, site, research=None):
         })
     unknowns = [str(x).strip()[:500] for x in raw.get("unknowns", []) if str(x).strip()] if isinstance(raw.get("unknowns"), list) else []
     no_website = (research or {}).get("business_identity", {}).get("website_status") == "unavailable"
-    if not site.get("reachable") and not no_website:
+    has_url = bool(site.get("final_url") or site.get("url"))
+    if has_url and not site.get("reachable") and not no_website:
         status = "incomplete"
         unknowns.append(str(site.get("error") or "Website content is inaccessible.")[:400])
     elif no_website:
-        unknowns.append("No official website was supplied for review.")
+        unknowns.append("Supplied evidence confirms no official website was identified.")
+    elif not has_url:
+        unknowns.append("No website URL was supplied; whether the business has a website is unknown.")
     result = {
         "assessment_status": status,
         "observable_features": [str(x).strip()[:300] for x in raw.get("observable_features", []) if str(x).strip()][:20]
@@ -131,9 +138,9 @@ def assess_one(client, kind, research, site, *, attempts=2):
         try:
             raw = parse_json_object(client.generate(build_prompt(kind, research, site)))
             result = verify(raw, site, research)
-            no_website = research.get("business_identity", {}).get("website_status") == "unavailable"
+            no_url = not bool(site.get("final_url") or site.get("url"))
             sufficient_research = bool(research.get("research_quality", {}).get("research_complete"))
-            if no_website and not sufficient_research:
+            if no_url and not sufficient_research:
                 result["assessment_status"] = "incomplete"
                 result["unknowns"].append("Prompt 1 did not establish enough business information for this assessment.")
             if result["assessment_status"] == "complete":

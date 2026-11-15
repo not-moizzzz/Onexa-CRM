@@ -6,7 +6,8 @@
     "dev": "next dev -p 3000",
     "build": "next build",
     "start": "next start -p 3000",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test:directory-intelligence": "node --test tests/directory-intelligence.test.cjs"
   },
   "dependencies": {
     "leaflet": "^1.9.4",

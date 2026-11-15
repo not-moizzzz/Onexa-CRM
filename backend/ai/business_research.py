@@ -1,6 +1,7 @@
 """Research-only business profiling from supplied business details and website pages."""
 
 import logging
+import re
 
 from ai.json_utils import parse_json_object
 from scraper.website_analyzer import corpus
@@ -27,6 +28,55 @@ def _strings(value, limit=20, item_limit=500):
     if not isinstance(value, list):
         return []
     return list(dict.fromkeys(_text(item, item_limit) for item in value if _text(item, item_limit)))[:limit]
+
+
+def has_confirmed_website_absence(business_info=None, user_notes=""):
+    """Recognize only direct statements of absence; a blank/missing URL is not proof."""
+    supplied = business_info or {}
+    text = " ".join(
+        _text(value, 1000) for key, value in supplied.items()
+        if key not in {"website_status_evidence", "website", "website_url"} and _text(value, 1000)
+    ) + " " + _text(user_notes, 2000)
+    text = text.casefold()
+    patterns = (
+        r"\b(?:does not have|doesn't have|do not have|don't have|has no|have no|without)\s+(?:an?\s+)?(?:official\s+)?website\b",
+        r"\bthere (?:is|are) no (?:official\s+)?website(?:\s+(?:at all|for (?:this )?business))?(?=[.!?,;:]|$)",
+        r"\bno\s+(?:official\s+)?website(?:\s+(?:exists|at all|for (?:this )?business))?(?=[.!?,;:]|$)",
+        r"\bwebsite\s*:\s*(?:none|not available because the business has none)\b",
+    )
+    return any(re.search(pattern, text) for pattern in patterns)
+
+
+def normalize_website_status(value, site, business_info=None, user_notes=""):
+    """Normalize clear enum variants without upgrading uncertainty to absence."""
+    url = _text(site.get("final_url") or site.get("url"), 2000)
+    explicit_absence = (
+        site.get("website_status") == "unavailable"
+        or has_confirmed_website_absence(business_info, user_notes)
+    )
+    if value is None:
+        return "unknown"
+    if not isinstance(value, str):
+        return value
+    status = " ".join(value.strip().casefold().replace("_", " ").replace("-", " ").split())
+    if status in STATUSES:
+        return status
+    if status in {"not known", "not specified", "not provided", "not determined", "undetermined",
+                  "missing", "no url", "no website url", "no website url supplied", "website url not supplied",
+                  "not applicable", "n/a", "none", "not found"}:
+        return "unknown"
+    if status in {"no website", "no official website", "website absent", "no website exists",
+                  "does not have a website", "doesn't have a website", "no official website exists"}:
+        return "unavailable" if explicit_absence else "unknown"
+    if status in {"working", "active", "reachable", "functional"}:
+        return "available" if url and site.get("reachable") else ("inaccessible" if url else "unknown")
+    if status == "not available":
+        if url:
+            return "inaccessible" if not site.get("reachable") else "available"
+        return "unavailable" if explicit_absence else "unknown"
+    if status in {"not accessible", "cannot access", "could not access", "failed to load"}:
+        return "inaccessible" if url else "unknown"
+    return value
 
 
 def _website_pages(site):
@@ -62,6 +112,7 @@ TEAM NOTES (user-supplied, not independently verified):
 WEBSITE ACCESS RESULT:
 URL: {site.get('url', '')}
 Reachable: {bool(site.get('reachable'))}
+Website absence evidence: {'explicitly confirmed' if site.get('website_status') == 'unavailable' or has_confirmed_website_absence(business_info, user_notes) else 'not confirmed; missing URL means unknown'}
 Fetch error: {site.get('error') or 'None'}
 
 WEBSITE PAGES AND THEIR SOURCE URLS:
@@ -74,7 +125,8 @@ RESEARCH RULES:
 - Research its industry, business model, services, customers, location, service area, website features, and customer-facing processes only when supported by the supplied information.
 - Look for contact forms, quote requests, appointments, portals, online ordering, live chat, and other visible interaction features.
 - Never infer a business problem from a feature not being visible. Describe observable limitations only as observations, and explain that other systems may exist.
-- A social profile or directory is not an official website. An inaccessible identified website is not unavailable. Missing URL is not proof no website exists.
+- A social profile or directory is not an official website. An inaccessible identified website is not unavailable. Missing URL is not proof no website exists. Set website_status to unavailable only when the supplied evidence explicitly confirms the business has no official website; use unknown when the URL is simply missing.
+- website_status must be exactly one of: available, unavailable, inaccessible, unknown. Use available only for a confirmed working website; unavailable only for evidence that the business has no official website; inaccessible only for an identified URL that could not be reached; and unknown when status cannot be established or no usable URL was supplied.
 - Separate verified facts, reasonable possibilities, and unknown information. Potential technology opportunities are possibilities, not claims that a problem exists.
 - Do not invent facts, website content, revenue, staff, customer counts, internal operations, or performance.
 - Do not write an email, promotional copy, or recommend a final ONEXA service.
@@ -126,9 +178,9 @@ def _empty(site, *, business_info=None, missing=None):
     info = business_info or {}
     reachable = bool(site.get("reachable"))
     url = _text(site.get("final_url") or site.get("url"), 2000)
-    status = "available" if reachable else "inaccessible" if url else "unknown"
+    status = ("available" if reachable else "inaccessible") if url else ("unavailable" if site.get("website_status") == "unavailable" else "unknown")
     missing = list(missing or [])
-    if not reachable:
+    if url and not reachable:
         missing.append(_text(site.get("error") or "Website content could not be accessed.", 300))
     return {
         "business_identity": {
@@ -160,11 +212,14 @@ def verify(raw, site, business_info=None, user_notes=""):
     quality = raw.get("research_quality") if isinstance(raw.get("research_quality"), dict) else {}
 
     status = _text(info.get("website_status"), 30).lower()
-    if not site.get("reachable"):
-        url = _text(site.get("final_url") or site.get("url"), 2000)
-        status = "inaccessible" if url else ("unavailable" if status == "unavailable" else "unknown")
-    elif status not in STATUSES or status == "inaccessible":
+    url = _text(site.get("final_url") or site.get("url"), 2000)
+    if url and not site.get("reachable"):
+        status = "inaccessible"
+    elif url:
         status = "available"
+    else:
+        # A missing URL is unknown unless an explicit source confirms absence.
+        status = "unavailable" if site.get("website_status") == "unavailable" or has_confirmed_website_absence(business_info, user_notes) else "unknown"
     base["business_identity"].update(
         business_name=_text(info.get("business_name") or base["business_identity"]["business_name"], 200),
         industry=_text(info.get("industry") or base["business_identity"]["industry"], 200),
@@ -263,7 +318,11 @@ def validate_output(output):
     identity = output.get("business_identity") if isinstance(output.get("business_identity"), dict) else {}
     quality = output.get("research_quality") if isinstance(output.get("research_quality"), dict) else {}
     if identity.get("website_status") not in STATUSES:
-        errors.append("business_identity.website_status is invalid.")
+        invalid_status = repr(identity.get("website_status"))[:120]
+        errors.append(
+            f"business_identity.website_status is invalid: {invalid_status}. "
+            f"Expected exactly one of: {', '.join(sorted(STATUSES))}."
+        )
     if quality.get("confidence") not in {"high", "medium", "low"}:
         errors.append("research_quality.confidence is invalid.")
     if not isinstance(quality.get("research_complete"), bool):
@@ -298,9 +357,16 @@ def run_stage(client, site, business_info=None, user_notes="", *, attempts=2):
         message = "AI research is unavailable because GEMINI_API_KEY is not configured."
         return {"result": _empty(site, business_info=business_info, missing=[message]), "status": "failed", "attempts": 0, "error": message}
     last_error = ""
+    base_prompt = build_prompt(site, business_info, user_notes)
+    prompt = base_prompt
     for attempt in range(1, max(1, attempts) + 1):
         try:
-            raw = parse_json_object(client.generate(build_prompt(site, business_info, user_notes)))
+            raw = parse_json_object(client.generate(prompt))
+            identity = raw.get("business_identity") if isinstance(raw.get("business_identity"), dict) else None
+            if identity is not None and "website_status" in identity:
+                identity["website_status"] = normalize_website_status(
+                    identity["website_status"], site, business_info, user_notes
+                )
             errors = validate_output(raw)
             if errors:
                 raise ValueError("; ".join(errors))
@@ -312,6 +378,15 @@ def run_stage(client, site, business_info=None, user_notes="", *, attempts=2):
         except Exception as exc:  # noqa: BLE001 - stage errors are explicit and retried
             last_error = str(exc)[:500]
             logger.warning("Prompt 1 attempt %s/%s failed: %s", attempt, attempts, last_error)
+            if attempt < max(1, attempts):
+                prompt = (
+                    base_prompt
+                    + "\n\nSCHEMA CORRECTION REQUIRED: Your previous response failed validation: "
+                    + last_error
+                    + " Return corrected JSON using exactly one website_status value from: "
+                    + ", ".join(sorted(STATUSES))
+                    + ". Do not infer unavailable from a missing URL or inaccessible website; use unknown or inaccessible as appropriate."
+                )
     return {"result": _empty(site, business_info=business_info, missing=[f"Prompt 1 failed: {last_error}"]),
             "status": "failed", "attempts": max(1, attempts), "error": last_error}
 

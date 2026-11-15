@@ -428,16 +428,15 @@ def _service_section(service_id, general_text):
 
 
 def _common_rules(identity, max_words):
-    company = identity.get("company") or "US Archit LLC"
+    company = identity.get("company") or "ONEXA"
     return f"""RULES:
 - Address the recipient using the exact greeting added by Python.
   Never greet or address the sender.
 - The sender is {identity.get('name', '')} of {company}. Never greet or address the sender.
 - Plain text, no markdown, no emojis. Short paragraphs. At most one short list using "-".
 - At most {max_words} words in the body.
-- End with one clear, low-pressure call to action, for example inviting them to send project details,
-  sketches, dimensions, PDFs or drawings so the team can review them and reply with an estimated cost
-  and turnaround.
+- End with one clear, low-pressure call to action inviting them to discuss whether the supported
+  technology opportunity could be relevant to their goals.
 - Do NOT write a closing line, sign-off or signature (no "Looking forward to...", no "Best regards", no name).
   They are added automatically.
 """
@@ -446,7 +445,7 @@ def _common_rules(identity, max_words):
 def build_website_prompt(analysis, lead, identity, service_id, history=None, tone="", instructions="",
                          alternative_of=None, max_words=170, part="all", current=None, seed=""):
     """Build an email from the staged research and opportunity evidence."""
-    company = identity.get("company") or "US Archit LLC"
+    company = identity.get("company") or "ONEXA"
     a = analysis or {}
     research = a.get("research") or a
     opportunities = a.get("opportunities") or {}
@@ -485,14 +484,14 @@ def build_website_prompt(analysis, lead, identity, service_id, history=None, ton
     ]
     opportunity_lines = []
     for item in relevant_opportunities:
-        opportunity_lines.append(f'- Potential opportunity: {item.get("opportunity", "")} — {item.get("basis", "")}')
+        opportunity_lines.append(f'- Supported opportunity: {item.get("opportunity", "")} — {item.get("basis", "")}')
         opportunity_lines.extend(
             f'  Evidence [{e.get("evidence_type", "unknown")}; {e.get("source", "source unknown")}]: {e.get("finding", "")}'
             for e in item.get("evidence", []) if isinstance(e, dict) and e.get("finding")
         )
     opportunity_text = "\n".join(opportunity_lines) or "- none identified"
 
-    prompt = f"""TASK: OUTREACH_EMAIL (website-based)
+    prompt = f"""TASK: OUTREACH_EMAIL (researched business)
 You write one short, personalised B2B outreach email on behalf of {company} ({identity.get('website', '')}).
 About {company}: {service_knowledge.company().get('summary', '')}
 
@@ -512,7 +511,7 @@ OPPORTUNITY EVIDENCE (possibilities must be framed as possibilities):
 WHY THE SELECTED SERVICE WAS CHOSEN: {selected.get('reason', '') or 'not stated'}
 
 SERVICE TO OFFER (focus on this one; do not switch to another service):
-{_service_section(service_id, "No specific service chosen: offer outsourced drafting and design support in general terms.")}
+{_service_section(service_id, "No specific service selected. Briefly introduce ONEXA's business technology and automation work without claiming this prospect needs it.")}
 
 CONTACT HISTORY:
 {history_text}
@@ -521,21 +520,15 @@ CONTACT HISTORY:
 PERSONALISATION:
 - Begin the email with exactly: Hi {recipient_name(lead)},
 - This greeting is mandatory in the final body, including when regenerating only the body.
-- Use the prospect's verified website information above to personalise
-  the proposal. Refer to their actual services, customers, or project
-  types when those details are available.
-- Explain which US Archit service is relevant to their business and
-  why it could be useful to their team.
-- Describe practical benefits such as additional drafting capacity,
-  support with permit drawings, structural documentation, CAD
-  conversion, 3D renderings, BIM/Revit, shop drawings, or cost
-  estimating, but only when relevant to the selected service.
+- Use the verified business information and supporting evidence above to
+  personalise the proposal. Refer to actual services or customers only
+  when those details are available.
+- Explain how the selected ONEXA service could potentially support the
+  identified opportunity, without stating that an unverified problem exists.
 - Make a specific proposal, not a generic list of every service.
-- If the prospect offers similar services, present US Archit as a
-  potential overflow, subcontracting, or white-label support partner.
 - Never invent a project, business need, owner name, or website detail.
 - If no verified owner/contact first name is present, address the company team (never "there").
-- If the website analysis contains insufficient information, keep
+- If the business research contains insufficient information, keep
   the proposal relevant but general.
 
 {_common_rules(identity, max_words)}"""
@@ -544,16 +537,16 @@ PERSONALISATION:
 
 
 MANUAL_PURPOSES = {
-    "introduction": "Introduce US Archit and its services.",
-    "outsourcing": "Offer outsourced drafting / design capacity for busy periods and upcoming projects.",
-    "upcoming_projects": "Ask whether they have upcoming projects that need drawings, renderings or estimates.",
+    "introduction": "Introduce ONEXA and its business technology services.",
+    "outsourcing": "Ask whether a supported workflow or technology opportunity may be relevant to their goals.",
+    "upcoming_projects": "Ask whether they have an upcoming business process or technology goal they would like to discuss.",
 }
 
 
 def build_manual_prompt(inputs, identity, service_id, tone="", purpose="introduction", instructions="",
                         alternative_of=None, max_words=150, part="all", current=None, seed=""):
     """General introduction when we only have an email address (and maybe a few details)."""
-    company = identity.get("company") or "US Archit LLC"
+    company = identity.get("company") or "ONEXA"
     i = inputs or {}
     known = [f"Email address: {i.get('email', '')}"]
     for key, label in (("name", "Name"), ("company", "Company"), ("industry", "Industry"),
@@ -578,7 +571,7 @@ IMPORTANT - THIS IS NOT A RESEARCHED OR QUALIFIED PROSPECT:
 PURPOSE: {MANUAL_PURPOSES.get(purpose, MANUAL_PURPOSES['introduction'])}
 
 SERVICE FOCUS:
-{_service_section(service_id, "No specific service chosen: briefly mention 2-3 of our main services (architectural drafting and permit drawings, structural drafting, 3D renderings, shop drawings, CAD conversion, cost estimating).")}
+{_service_section(service_id, "No specific service selected: briefly introduce ONEXA's AI, automation, CRM, integration, software, or business intelligence work without assuming the recipient needs it.")}
 
 {_common_rules(identity, max_words)}"""
     prompt += _style_block(tone, seed or i.get("email"))
@@ -589,8 +582,8 @@ def general_intro_email(name, identity, service_id=None):
     """No-AI fallback for the manual generator: a neutral introduction, nothing assumed."""
     c = service_knowledge.company()
     s = service_knowledge.get(service_id) if service_id else None
-    subject = f"{s['category']} support from {identity.get('company') or 'US Archit LLC'}" if s else \
-        f"Drafting and design support from {identity.get('company') or 'US Archit LLC'}"
+    subject = f"{s['category']} support from {identity.get('company') or 'ONEXA'}" if s else \
+        f"Business technology ideas from {identity.get('company') or 'ONEXA'}"
     body = (f"Hi {name},\n\n{c.get('summary', '')}\n\n"
             + (f"{s['summary']}\n\n" if s else "")
             + "If you have a project coming up, feel free to send over any sketches, dimensions, PDFs or drawings. "

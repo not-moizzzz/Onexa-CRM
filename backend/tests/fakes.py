@@ -361,7 +361,7 @@ def _business_research_answer(prompt):
         confidence, complete = "low", False
     status = "available" if urls else "unknown"
     if "page_content_reachable=False" in prompt or "Reachable: False" in prompt:
-        status = "inaccessible" if urls else "unavailable"
+        status = "inaccessible" if urls else ("unavailable" if "Website absence evidence: explicitly confirmed" in prompt else "unknown")
     return {
         "business_identity": {"business_name": name, "industry": industry, "business_model": "Service provider" if complete else "",
                               "location": area[0] if area else "", "website_status": status},
@@ -377,6 +377,7 @@ def _business_research_answer(prompt):
 
 def _business_opportunity_answer(prompt):
     no_website = "Prompt 1 website_status=unavailable" in prompt
+    missing_url = "url=not provided" in prompt
     inaccessible = "Prompt 1 website_status=inaccessible" in prompt
     kind = "website_digital" if "Evaluate the official website" in prompt else "automation"
     complete_research = '"research_complete": true' in prompt
@@ -393,7 +394,8 @@ def _business_opportunity_answer(prompt):
         opportunities = [{"opportunity": "Project inquiry workflow", "basis": "The public website provides a contact route; the intake process is unknown.",
                          "evidence": [{"finding": "The intake process is not described in the supplied pages.",
                                        "source": "Prompt 1 research", "evidence_type": "reasonable_possibility"}]}]
-    unknowns = ["No official website was supplied for review."] if no_website else []
+    unknowns = (["Evidence confirms no official website was identified."] if no_website else
+                ["No website URL was supplied; website presence is unknown."] if missing_url else [])
     if inaccessible:
         unknowns.append("The supplied website could not be reached.")
     return {"assessment_status": status, "observable_features": [], "opportunities": opportunities,
@@ -418,14 +420,23 @@ def _prospect_assessment_answer(prompt):
     elif p2_items:
         kind, item = p2_items[0]
         suitability = "suitable"
-        sid = "19" if research.get("business_identity", {}).get("industry") == "Architecture" else "9"
+        sid = "onexa.workflow_automation"
         evidence = [{"finding": item["basis"], "source": "Prompt 2 " + kind, "evidence_type": "reasonable_possibility"}]
         decisions = [{"opportunity": item["opportunity"], "score": 76, "decision": "pursue", "evidence": evidence}]
         selected = [{"service_id": sid, "reason": "Matches the supported project opportunity.",
                      "supporting_opportunities": [item["opportunity"]]}]
     else:
         suitability, selected, decisions, evidence = "not_suitable", [], [], []
-    return {"prospect_suitability": suitability, "suitability_score": 76 if suitability == "suitable" else 20,
+    dimension_evidence = evidence or [{"finding": "The available research provides limited support for assessing this area.",
+                                       "source": "Prompt 1 research", "evidence_type": "reasonable_possibility"}]
+    dimension_scores = {
+        "repetitive_workflows": {"score": 76 if suitability == "suitable" else 10, "evidence_status": "potential", "evidence": dimension_evidence},
+        "automation_potential": {"score": 76 if suitability == "suitable" else 10, "evidence_status": "potential", "evidence": dimension_evidence},
+        "manual_data_handling": {"score": 76 if suitability == "suitable" else 10, "evidence_status": "potential", "evidence": dimension_evidence},
+        "communication_lead_management": {"score": 76 if suitability == "suitable" else 10, "evidence_status": "potential", "evidence": dimension_evidence},
+        "ai_integration_opportunities": {"score": 76 if suitability == "suitable" else 10, "evidence_status": "potential", "evidence": dimension_evidence},
+    }
+    return {"prospect_suitability": suitability, "dimension_scores": dimension_scores,
             "rationale": "Assessment based on the supplied research and opportunity evidence.",
             "opportunity_assessments": decisions, "selected_services": selected, "unknowns": [],
             "decision_evidence": evidence, "research_complete": True}

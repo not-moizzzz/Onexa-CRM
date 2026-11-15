@@ -137,9 +137,9 @@ class Settings:
 
     # --- Sender identity / signature (new; defaults = previous hardcoded signature) ---
     sender_title: str = os.getenv("SENDER_TITLE", "Project Lead")
-    sender_company: str = os.getenv("SENDER_COMPANY", "US Archit LLC")
-    sender_website: str = os.getenv("SENDER_WEBSITE", "www.usarchit.com/")
-    sender_email: str = os.getenv("SENDER_EMAIL", "contact@usarchit.com")
+    sender_company: str = os.getenv("SENDER_COMPANY", "ONEXA")
+    sender_website: str = os.getenv("SENDER_WEBSITE", "")
+    sender_email: str = os.getenv("SENDER_EMAIL", "")
 
     # --- Paths (new; defaults = original relative locations, made absolute) ---
     database_path: Path = _path("DATABASE_PATH", BACKEND_DIR / "data" / "leads.db")

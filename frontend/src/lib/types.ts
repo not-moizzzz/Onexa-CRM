@@ -814,8 +814,10 @@ export interface WebsiteIntelligence {
   prospect_assessment?: {
     prospect_suitability: "suitable" | "not_suitable" | "needs_review";
     suitability_score: number;
+    evidence_coverage?: number;
     rationale: string;
-    opportunity_assessments: Array<{ opportunity_type: string; score: number; rationale: string; evidence: unknown[] }>;
+    dimension_scores?: Record<string, { score: number | null; weight: number; evidence_status: "verified" | "potential" | "unknown"; evidence: Array<{ finding: string; source: string; evidence_type: string }> }>;
+    opportunity_assessments: Array<{ opportunity: string; score: number; decision: "pursue" | "defer" | "not_applicable"; evidence: Array<{ finding: string; source: string; evidence_type: string }> }>;
     selected_services: Array<{ service_id: string; reason: string; supporting_opportunities: string[] }>;
     unknowns: string[];
     decision_evidence: Array<{ finding: string; source: string; evidence_type: string }>;

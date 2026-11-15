@@ -42,6 +42,10 @@ class AnalyzeIn(BaseModel):
     notes: str = Field("", max_length=2000)
 
 
+class AnalyzeLeadIn(BaseModel):
+    notes: str = Field("", max_length=2000)
+
+
 class AnalyzeManyIn(BaseModel):
     urls: list[str] = Field(..., min_length=1, max_length=50)
     source: str = "manual"
@@ -76,6 +80,11 @@ class BulkWebsiteDraftIn(BaseModel):
 @router.post("/api/website-outreach/analyze")
 def website_analyze(req: AnalyzeIn):
     return _call(wf.analyze_website, req.url, req.notes)
+
+
+@router.post("/api/website-outreach/leads/{lead_id}/analyze")
+def directory_lead_analyze(lead_id: int, req: AnalyzeLeadIn):
+    return _call(wf.analyze_directory_lead, lead_id, req.notes)
 
 
 @router.post("/api/website-outreach/analyze-batch")

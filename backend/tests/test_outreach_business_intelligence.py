@@ -43,7 +43,7 @@ class OutreachBusinessIntelligenceGateTests(unittest.TestCase):
         check_email.assert_not_called()
 
     def test_email_prompt_receives_selected_opportunity_and_evidence_types(self):
-        service_id = str(service_knowledge.services()[0]["id"])
+        service_id = "onexa.workflow_automation"
         snapshot = {
             "research": {
                 "business_identity": {"business_name": "Northwind", "industry": "Architecture"},
@@ -64,6 +64,10 @@ class OutreachBusinessIntelligenceGateTests(unittest.TestCase):
         self.assertIn("reasonable_possibility", prompt)
         self.assertIn("Quote request flow", prompt)
         self.assertIn("Matches the quote workflow opportunity", prompt)
+        self.assertIn("ONEXA", prompt)
+        self.assertIn("Business Workflow Automation", prompt)
+        self.assertNotIn("US Archit", prompt)
+        self.assertIn("low-pressure call to action", prompt)
         self.assertIn("a team member made the final suitability decision", prompt)
 
     def test_reanalysis_keeps_manual_override_and_historical_analysis(self):

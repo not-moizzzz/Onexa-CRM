@@ -1,5 +1,5 @@
 """
-US Archit service knowledge, in one place, for every AI prompt.
+Legacy proposal knowledge and ONEXA intelligence service knowledge.
 
 Three files are combined (none of them is duplicated):
 * proposals/proposals.json          what each service is (category, subject, body)
@@ -20,6 +20,7 @@ from pathlib import Path
 from proposal_engine import load_proposals
 
 _DIR = Path(__file__).resolve().parent.parent / "proposals"
+_ONEXA_FILE = "onexa_services.json"
 
 
 def _read(name):
@@ -35,11 +36,19 @@ def _knowledge():
 
 
 def company():
-    return _knowledge().get("company", {})
+    return _read(_ONEXA_FILE).get("company", {"name": "ONEXA", "summary": "ONEXA provides business technology and automation services."})
 
 
 def email_rules():
-    return list(_knowledge().get("email_rules", []))
+    return list(company().get("email_rules", []))
+
+
+@lru_cache(maxsize=1)
+def intelligence_services():
+    """ONEXA services for the staged business intelligence workflow only."""
+    data = _read(_ONEXA_FILE)
+    services = data.get("services", [])
+    return [dict(item) for item in services if isinstance(item, dict)]
 
 
 def _split_body(body):
@@ -80,7 +89,15 @@ def services():
 
 def get(service_id):
     sid = str(service_id or "").strip()
-    return next((s for s in services() if s["id"] == sid), None)
+    legacy = next((s for s in services() if s["id"] == sid), None)
+    if legacy:
+        return legacy
+    item = next((s for s in intelligence_services() if s["id"] == sid), None)
+    if not item:
+        return None
+    return {**item, "category": item["name"], "summary": item["description"],
+            "prospect_types": item["opportunities"], "use_cases": item["use_cases"],
+            "cautions": item.get("evidence_requirements", []), "deliverables": []}
 
 
 def catalogue_text():
@@ -90,6 +107,16 @@ def catalogue_text():
         suits = ", ".join(s["prospect_types"][:4]) or ", ".join(s["keywords"][:4])
         lines.append(f"{s['id']}: {s['category']} (suits: {suits})")
     return "\n".join(lines)
+
+
+def intelligence_catalogue_text():
+    """Compact ONEXA service list for Prompt 3."""
+    return "\n".join(
+        f"{s['id']}: {s['name']} — {s['description']} Opportunities: "
+        f"{'; '.join(s['opportunities'])}. Evidence requirements: "
+        f"{'; '.join(s['evidence_requirements'])}"
+        for s in intelligence_services()
+    )
 
 
 def service_block(service_id):
@@ -109,6 +136,9 @@ def service_block(service_id):
 
 
 def public_list():
-    """For the UI dropdowns."""
-    return [{"id": s["id"], "category": s["category"], "summary": s["summary"],
-             "prospect_types": s["prospect_types"]} for s in services()]
+    """Services for intelligence UI plus legacy entries for saved-record compatibility."""
+    onexa = [{"id": s["id"], "category": s["name"], "summary": s["description"],
+              "prospect_types": s["opportunities"]} for s in intelligence_services()]
+    legacy = [{"id": s["id"], "category": s["category"], "summary": s["summary"],
+               "prospect_types": s["prospect_types"]} for s in services()]
+    return onexa + legacy

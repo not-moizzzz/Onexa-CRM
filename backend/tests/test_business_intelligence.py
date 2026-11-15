@@ -50,7 +50,7 @@ class BusinessIntelligencePipelineTests(unittest.TestCase):
         self.assertEqual(result["status"], "complete")
 
     def test_no_website_directory_profile_can_complete_all_stages(self):
-        service_id = str(service_knowledge.services()[0]["id"])
+        service_id = "onexa.workflow_automation"
         research = {
             "business_identity": {"business_name": "Maple Cabinet Works", "industry": "Custom cabinetry",
                                   "business_model": "Fabricator", "location": "Columbus", "website_status": "unavailable"},
@@ -68,6 +68,12 @@ class BusinessIntelligencePipelineTests(unittest.TestCase):
             "evidence": [{"finding": "Custom cabinet fabrication", "source": "Prompt 1 research", "evidence_type": "reasonable_possibility"}],
         }], "limitations": [], "unknowns": []}
         p3 = {"prospect_suitability": "suitable", "suitability_score": 72,
+              "dimension_scores": {
+                  key: {"score": 72, "evidence_status": "potential",
+                        "evidence": [{"finding": "Project-based custom fabrication", "source": "Prompt 2 automation", "evidence_type": "reasonable_possibility"}]}
+                  for key in ("repetitive_workflows", "automation_potential", "manual_data_handling",
+                              "communication_lead_management", "ai_integration_opportunities")
+              },
               "rationale": "Directory details support a project intake opportunity.",
               "opportunity_assessments": [{"opportunity": "Job intake workflow", "score": 72, "decision": "pursue",
                   "evidence": [{"finding": "Project-based custom fabrication", "source": "Prompt 2 automation", "evidence_type": "reasonable_possibility"}]}],
@@ -92,7 +98,7 @@ class BusinessIntelligencePipelineTests(unittest.TestCase):
                      "business_description": "Custom cabinet fabrication", "location": "Columbus"}
         result = business_intelligence.run(client, site, directory)
         self.assertEqual(result["status"], "complete")
-        self.assertEqual(result["research"]["business_identity"]["website_status"], "unavailable")
+        self.assertEqual(result["research"]["business_identity"]["website_status"], "unknown")
         self.assertFalse(result["opportunities"]["website_digital"]["opportunities"])
         self.assertEqual(result["prospect_assessment"]["prospect_suitability"], "suitable")
         self.assertEqual(result["prospect_assessment"]["selected_services"][0]["supporting_opportunities"], ["Job intake workflow"])

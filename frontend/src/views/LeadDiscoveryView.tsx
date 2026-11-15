@@ -5,6 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { api, ApiError } from "@/lib/api";
 import { websiteHref } from "@/lib/format";
+import { canAnalyzeDirectoryLead } from "@/lib/directoryIntelligence";
 import type { Lead } from "@/lib/types";
 import { Alert, Button, Card, Field, inputCls, PageHeader } from "@/components/ui";
 import CampaignSetupView from "./CampaignSetupView";
@@ -16,6 +17,15 @@ const SECTIONS = [
   { id: "DISCARDED_NO_WEBSITE_EMAIL", label: "Discarded", desc: "No valid website URL and no email." },
 ] as const;
 const PENDING_CAMPAIGN_KEY = "onexa.pending-discovery-campaign";
+
+function businessIntelligence(lead: Lead): Record<string, unknown> | null {
+  const raw = lead.ai_analysis;
+  if (raw && typeof raw === "object") return raw as Record<string, unknown>;
+  if (typeof raw === "string") {
+    try { return JSON.parse(raw) as Record<string, unknown>; } catch { return null; }
+  }
+  return null;
+}
 
 export default function LeadDiscoveryView() {
   const router = useRouter();
@@ -31,6 +41,7 @@ export default function LeadDiscoveryView() {
   const [draftChannel, setDraftChannel] = useState<"WEBSITE" | "EMAIL">("EMAIL");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [analyzingLeadId, setAnalyzingLeadId] = useState<number | null>(null);
   const [clearingWebsiteOnly, setClearingWebsiteOnly] = useState(false);
   const [message, setMessage] = useState("");
   const [campaignStep, setCampaignStep] = useState(false);
@@ -100,6 +111,20 @@ export default function LeadDiscoveryView() {
   const toggleAll = () => setSelected((current) => allSelected
     ? current.filter((id) => !selectableLeads.some((lead) => Number(lead.id) === id))
     : [...new Set([...current, ...selectableLeads.map((lead) => Number(lead.id))])]);
+
+  const analyzeDirectoryLead = async (lead: Lead) => {
+    const leadId = Number(lead.id);
+    setError(""); setMessage(""); setAnalyzingLeadId(leadId);
+    try {
+      const result = await api.analyzeDirectoryLead(leadId);
+      setLeads((current) => current.map((item) => Number(item.id) === leadId ? result.lead : item));
+      setMessage(result.intelligence.status === "complete"
+        ? `${lead.business_name || "Business"} research is complete.`
+        : `${lead.business_name || "Business"} needs research review. No final recommendation was created.`);
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : String(e));
+    } finally { setAnalyzingLeadId(null); }
+  };
 
   const generateSelected = async () => {
     setError(""); setMessage("");
@@ -205,7 +230,7 @@ export default function LeadDiscoveryView() {
           <thead><tr className="border-b text-xs uppercase text-slate-500">
             <th className="p-2"><input type="checkbox" checked={allSelected} onChange={toggleAll} aria-label="Select all eligible businesses" /></th>
             <th className="p-2">Business & details</th><th className="p-2">Email</th><th className="p-2">Phone</th>
-            <th className="p-2">Location</th><th className="p-2">Website</th><th className="p-2">Source & outreach status</th><th className="p-2">Draft</th>
+            <th className="p-2">Location</th><th className="p-2">Website</th><th className="p-2">Source & outreach status</th><th className="p-2">Draft</th><th className="p-2">Business intelligence</th>
           </tr></thead>
           <tbody>{leads.map((lead) => {
             const draft = draftsByLead.get(Number(lead.id));
@@ -233,11 +258,19 @@ export default function LeadDiscoveryView() {
               <td className="p-2">
                 {lead.has_website && website
                   ? <><a className="break-all text-brand-700 underline hover:text-brand-900" href={websiteHref(website)} target="_blank" rel="noreferrer">{website}</a>{lead.website_status && <div className="mt-1 text-xs text-slate-500">{lead.website_status}</div>}</>
-                  : <><span className="font-medium text-slate-600">No website</span>{website && <div className="mt-1 break-all text-xs text-amber-700">Invalid saved URL: {website}</div>}</>}
+                  : <><span className="font-medium text-slate-600">No valid website URL saved</span>{website && <div className="mt-1 break-all text-xs text-amber-700">Invalid saved URL: {website}</div>}</>}
               </td>
               <td className="p-2">{sources.length ? sources.join(", ") : "—"}<div className="mt-1 text-xs text-slate-500">{SECTIONS.find((item) => item.id === lead.website_email_section)?.label || "Unclassified"}</div></td>
               <td className="p-2">{draft ? <Link className="text-brand-700 underline" href={`/drafts/${draft.id}`}>{draft.status}</Link> : "—"}</td>
-            </tr>;
+              <td className="p-2">
+                {canAnalyzeDirectoryLead(lead) && (
+                  <Button variant="secondary" onClick={() => void analyzeDirectoryLead(lead)} loading={analyzingLeadId === Number(lead.id)} disabled={analyzingLeadId !== null}>Analyze business</Button>
+                )}
+                {businessIntelligence(lead)?.workflow === "business_research_intelligence" && (
+                  <div className="mt-1"><Link className="text-brand-700 underline" href={`/website-outreach?leadId=${lead.id}`}>View analysis ({String(businessIntelligence(lead)?.status || "saved")})</Link></div>
+                )}
+              </td>
+            </tr>
           })}</tbody>
         </table>
         {!leads.length && <p className="p-8 text-center text-slate-500">No matching businesses in this section.</p>}

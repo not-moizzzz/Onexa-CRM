@@ -198,6 +198,18 @@ export default function WebsiteOutreachView() {
     if (!url) setUrl(r.site.url);
   };
 
+  useEffect(() => {
+    const rawLeadId = new URLSearchParams(window.location.search).get("leadId");
+    const leadId = Number(rawLeadId);
+    if (!rawLeadId || !Number.isInteger(leadId) || leadId <= 0) return;
+    let active = true;
+    setAnalyzing(true);
+    api.websiteLead(leadId).then((saved) => { if (active) show(saved); })
+      .catch((e) => { if (active) setError(errMsg(e)); })
+      .finally(() => { if (active) setAnalyzing(false); });
+    return () => { active = false; };
+  }, []);
+
   const analyze = async (withNotes: boolean) => {
     setAnalyzing(true);
     setError(null);
@@ -666,7 +678,7 @@ export default function WebsiteOutreachView() {
                 </div>
                 <section className="rounded-lg border border-slate-200 p-3">
                   <h3 className="font-semibold text-brand-900">Prompt 3 · Final prospect assessment</h3>
-                  {assessment ? <><Alert tone={effective ? DECISION_TEXT[effective].tone : "warning"} title={`Suitability: ${effective ? DECISION_TEXT[effective].title : "Pending"}`}><p>{assessment.rationale}</p><p className="mt-1 text-xs">Score: {assessment.suitability_score}/100</p>{overrideValue && <p className="mt-1 font-medium">Manual override saved; AI assessment remains {assessment.prospect_suitability}.</p>}</Alert><p className="mt-2"><strong>Selected services:</strong> {assessment.selected_services.map((s) => `${s.service_id}: ${s.reason}`).join(" · ") || "None selected"}</p><p className="mt-1"><strong>Unknowns:</strong> {assessment.unknowns.join(" · ") || "None reported"}</p></> : <p>Waiting for both Prompt 2 assessments to succeed.</p>}
+                  {assessment ? <><Alert tone={effective ? DECISION_TEXT[effective].tone : "warning"} title={`Suitability: ${effective ? DECISION_TEXT[effective].title : "Pending"}`}><p>{assessment.rationale}</p><p className="mt-1 text-xs">Weighted relevance: {assessment.suitability_score}/100 · Evidence coverage: {assessment.evidence_coverage == null ? "not available" : `${assessment.evidence_coverage}%`}</p>{overrideValue && <p className="mt-1 font-medium">Manual override saved; AI assessment remains {assessment.prospect_suitability}.</p>}</Alert>{assessment.dimension_scores && <div className="mt-2"><strong>Scoring dimensions:</strong><ul className="mt-1 list-disc pl-5 text-sm">{Object.entries(assessment.dimension_scores).map(([key, item]) => <li key={key}>{key.replaceAll("_", " ")}: {item.score === null ? "Unknown" : `${item.score}/100`} ({item.evidence_status}; weight {item.weight})</li>)}</ul></div>}<p className="mt-2"><strong>Selected services:</strong> {assessment.selected_services.map((s) => `${services.find((service) => String(service.id) === s.service_id)?.category || s.service_id}: ${s.reason}`).join(" · ") || "None selected"}</p><p className="mt-1"><strong>Unknowns:</strong> {assessment.unknowns.join(" · ") || "None reported"}</p></> : <p>Waiting for both Prompt 2 assessments to succeed.</p>}
                 </section>
 
                 <details className="text-xs text-slate-500">

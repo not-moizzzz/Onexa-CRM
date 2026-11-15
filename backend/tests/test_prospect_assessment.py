@@ -23,9 +23,19 @@ class ProspectAssessmentTests(unittest.TestCase):
         self.opportunities = {"website_digital": {"assessment_status": "complete", "opportunities": [{"opportunity": "Quote request flow"}]},
                               "automation": {"assessment_status": "complete", "opportunities": []}}
         self.sources = {"https://northwind.example/contact", "Prompt 1 research", "Prompt 2 website_digital", "Prompt 2 automation"}
-        self.sid = str(service_knowledge.services()[0]["id"])
+        self.sid = "onexa.workflow_automation"
+        evidence = [{"finding": "A quote workflow is not visible on the supplied page.",
+                     "source": "Prompt 2 website_digital", "evidence_type": "reasonable_possibility"}]
+        self.dimensions = {
+            "repetitive_workflows": {"score": 80, "evidence_status": "potential", "evidence": evidence},
+            "automation_potential": {"score": 70, "evidence_status": "potential", "evidence": evidence},
+            "manual_data_handling": {"score": None, "evidence_status": "unknown", "evidence": []},
+            "communication_lead_management": {"score": 75, "evidence_status": "potential", "evidence": evidence},
+            "ai_integration_opportunities": {"score": None, "evidence_status": "unknown", "evidence": []},
+        }
         self.suitable = {
-            "prospect_suitability": "suitable", "suitability_score": 78, "rationale": "A supported opportunity matches a listed service.",
+            "prospect_suitability": "suitable", "rationale": "A supported opportunity matches an ONEXA service.",
+            "dimension_scores": self.dimensions,
             "opportunity_assessments": [{"opportunity": "Quote request flow", "score": 78, "decision": "pursue",
                 "evidence": [{"finding": "A quote workflow is not visible on the supplied page.", "source": "Prompt 2 website_digital", "evidence_type": "reasonable_possibility"}]}],
             "selected_services": [{"service_id": self.sid, "reason": "Matches the supported opportunity.", "supporting_opportunities": ["Quote request flow"]}],
@@ -40,11 +50,43 @@ class ProspectAssessmentTests(unittest.TestCase):
         self.assertIn('"website_digital"', prompt)
         self.assertIn('"automation"', prompt)
         self.assertIn("Limited information alone must not produce not_suitable", prompt)
+        self.assertIn("unknown dimensions are excluded", prompt)
 
     def test_valid_service_and_opportunity_evidence_are_retained(self):
         result = prospect_assessment.verify(self.suitable, self.research, self.opportunities, self.sources)
         self.assertEqual(result["selected_services"][0]["service_id"], self.sid)
         self.assertEqual(result["prospect_suitability"], "suitable")
+        self.assertEqual(result["evidence_coverage"], 65)
+        self.assertEqual(result["suitability_score"], 75)
+
+    def test_unknown_dimensions_are_excluded_and_reported_separately(self):
+        raw = {**self.suitable, "dimension_scores": {
+            **self.dimensions,
+            "communication_lead_management": {"score": None, "evidence_status": "unknown", "evidence": []},
+            "ai_integration_opportunities": {"score": None, "evidence_status": "unknown", "evidence": []},
+        }}
+        result = prospect_assessment.verify(raw, self.research, self.opportunities, self.sources)
+        self.assertEqual(result["evidence_coverage"], 50)
+        self.assertEqual(result["suitability_score"], 75)
+        self.assertIsNone(result["dimension_scores"]["manual_data_handling"]["score"])
+
+    def test_insufficient_dimension_coverage_forces_needs_review(self):
+        raw = {**self.suitable, "dimension_scores": {
+            key: {"score": None, "evidence_status": "unknown", "evidence": []} for key in self.dimensions
+        }}
+        result = prospect_assessment.verify(raw, self.research, self.opportunities, self.sources)
+        self.assertEqual(result["evidence_coverage"], 0)
+        self.assertEqual(result["suitability_score"], 0)
+        self.assertEqual(result["prospect_suitability"], "needs_review")
+        self.assertEqual(result["selected_services"], [])
+
+    def test_unknown_dimension_cannot_be_encoded_as_zero(self):
+        raw = {**self.suitable, "dimension_scores": {
+            **self.dimensions,
+            "manual_data_handling": {"score": 0, "evidence_status": "unknown", "evidence": []},
+        }}
+        with self.assertRaisesRegex(ValueError, "must have a null score"):
+            prospect_assessment.verify(raw, self.research, self.opportunities, self.sources)
 
     def test_unknown_service_cannot_be_selected(self):
         raw = {**self.suitable, "selected_services": [{"service_id": "not-a-service", "reason": "bad", "supporting_opportunities": []}]}

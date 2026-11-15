@@ -391,6 +391,7 @@ export const api = {
     setTimeout(() => URL.revokeObjectURL(href), 10_000);
   },
   analyzeWebsite: (url: string, notes = "") => post<WebsiteResult>("/api/website-outreach/analyze", { url, notes }),
+  analyzeDirectoryLead: (leadId: number, notes = "") => post<WebsiteResult>(`/api/website-outreach/leads/${leadId}/analyze`, { notes }),
   analyzeWebsites: (urls: string[], source = "manual", sourceLeadIds: Array<number | null> = [], originalSources: string[] = [], sourceCampaignIds: string[] = [], sourceStatuses: string[] = []) =>
     post<WebsiteBatchResult>("/api/website-outreach/analyze-batch", { urls, source, source_lead_ids: sourceLeadIds, original_sources: originalSources, source_campaign_ids: sourceCampaignIds, source_statuses: sourceStatuses }),
   websiteBatches: () => get<{ items: Array<{ id: string; source: string; created_at: string; status: string; total: number; processed: number; emails_found: number; no_email: number; failed: number }> }>("/api/website-outreach/batches"),

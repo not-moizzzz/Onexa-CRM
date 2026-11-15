@@ -46,10 +46,21 @@ class BusinessResearchTests(unittest.TestCase):
 
     def test_prompt_is_research_only_and_has_no_sales_decision_fields(self):
         prompt = business_research.build_prompt(self.site)
+        self.assertIn("website_status must be exactly one of: available, unavailable, inaccessible, unknown", prompt)
         self.assertIn("research engine, not a sales agent", prompt)
         self.assertIn('"potential_technology_opportunities"', prompt)
         self.assertNotIn('"recommended_service_id"', prompt)
         self.assertNotIn('"prospect_suitability"', prompt)
+
+    def test_working_website_alias_normalizes_to_available(self):
+        class Client:
+            def generate(inner, prompt):
+                response = {**self.raw, "business_identity": {**self.raw["business_identity"], "website_status": "WORKING"}}
+                return json.dumps(response)
+
+        result = business_research.run_stage(Client(), self.site, attempts=1)
+        self.assertEqual(result["status"], "succeeded")
+        self.assertEqual(result["result"]["business_identity"]["website_status"], "available")
 
     def test_verified_evidence_must_match_its_cited_source(self):
         result = business_research.verify(self.raw, self.site)
@@ -87,6 +98,44 @@ class BusinessResearchTests(unittest.TestCase):
         stage = business_research.run_stage(client, self.site, attempts=2)
         self.assertEqual(stage["status"], "succeeded")
         self.assertEqual(stage["attempts"], 2)
+
+    def test_prompt1_normalizes_status_aliases_without_claiming_website_absence(self):
+        class Client:
+            def __init__(inner, value):
+                inner.value = value
+
+            def generate(inner, prompt):
+                response = {**self.raw, "business_identity": {**self.raw["business_identity"], "website_status": inner.value}}
+                return json.dumps(response)
+
+        missing_site = {"url": "", "final_url": "", "reachable": False, "pages": []}
+        missing_context = {"business_name": "Directory business", "business_description": "Local service provider"}
+        result = business_research.run_stage(Client("No website URL supplied"), missing_site, missing_context, attempts=1)
+        self.assertEqual(result["status"], "succeeded")
+        self.assertEqual(result["result"]["business_identity"]["website_status"], "unknown")
+
+        explicit_context = {**missing_context, "business_description": "This business does not have an official website."}
+        result = business_research.run_stage(Client("No official website"), missing_site, explicit_context, attempts=1)
+        self.assertEqual(result["status"], "succeeded")
+        self.assertEqual(result["result"]["business_identity"]["website_status"], "unavailable")
+
+    def test_invalid_website_status_reports_raw_value_and_retries_with_schema_feedback(self):
+        class Client:
+            def __init__(inner):
+                inner.prompts = []
+
+            def generate(inner, prompt):
+                inner.prompts.append(prompt)
+                response = {**self.raw, "business_identity": {**self.raw["business_identity"], "website_status": "maybe"}}
+                return json.dumps(response)
+
+        client = Client()
+        stage = business_research.run_stage(client, self.site, attempts=2)
+        self.assertEqual(stage["status"], "failed")
+        self.assertEqual(stage["attempts"], 2)
+        self.assertIn("invalid: 'maybe'", stage["error"])
+        self.assertIn("SCHEMA CORRECTION REQUIRED", client.prompts[1])
+        self.assertIn("available, inaccessible, unavailable, unknown", client.prompts[1])
 
     def test_prompt1_failure_has_no_research_recommendation(self):
         class Broken:
