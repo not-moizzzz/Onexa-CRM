@@ -47,6 +47,7 @@ from config import app_settings
 from config.settings import settings
 from database import outreach_db as odb
 from database.db import campaign_exists, get_by_ids, log_email, update_lead_fields
+from leads.discovery import classify_lead, information_confidence, usable_email, website_accessible
 from mailer import accounts
 from mailer.smtp_sender import SMTPMailer, is_permanent_recipient_error, is_safe_temporary_rejection
 from mailer.templates import load_template
@@ -55,6 +56,9 @@ from utils.helpers import campaign_id, now_iso
 
 PLACEHOLDER_DOMAINS = {"example.com", "example.org", "example.net", "domain.com", "email.com",
                        "yourdomain.com", "test.com", "sentry.io", "wixpress.com"}
+
+# These helpers are used by generation, API validation, and UI details.
+_GENERATION_HELPERS = (classify_lead, information_confidence, usable_email, website_accessible)
 
 # Basic RFC-ish syntax check; not a deliverability proof (see the
 # email_status / verification distinction in the docs).
@@ -285,19 +289,19 @@ def generate_drafts(lead_ids, sender_account_id=None, recipient_type=None,
                 reason = f"Already has an open draft (#{existing['id']}, {existing['status']})."
         lead_channel = channel
         if channel == "DISCOVERY":
-            site_state = None
-            if lead.get("website"):
-                from leads.discovery import website_accessible
-                site_state = website_accessible(lead.get("website"))
             email_status = str(lead.get("email_status") or "").upper()
-            lead_channel = classify_lead(lead, website_accessible=site_state, email_verified=email_status in {"VALID", "VERIFIED"})["business_lead_type"]
-        if not reason and lead_channel in {"WEBSITE", "EMAIL"}:
-            site_state = None
-            if lead.get("website"):
-                from leads.discovery import website_accessible
-                site_state = website_accessible(lead.get("website"))
+            # Campaign membership is governed by verified, usable email. Route
+            # a lead with an unavailable website as EMAIL rather than dropping it.
+            lead_channel = classify_lead(lead, website_accessible=None, email_verified=email_status in {"VALID", "VERIFIED"})["business_lead_type"]
+            if lead_channel == "DISCARDED" and usable_email(
+                email,
+                status=email_status,
+                verified=email_status in {"VALID", "VERIFIED"},
+            ):
+                lead_channel = "WEBSITE" if lead.get("website") else "EMAIL"
+        if not reason and channel != "DISCOVERY" and lead_channel in {"WEBSITE", "EMAIL"}:
             email_status = str(lead.get("email_status") or "").upper()
-            route = classify_lead(lead, website_accessible=site_state, email_verified=email_status in {"VALID", "VERIFIED"})
+            route = classify_lead(lead, website_accessible=None, email_verified=email_status in {"VALID", "VERIFIED"})
             expected = lead_channel
             if expected != route["business_lead_type"]:
                 reason = f"Lead now routes to {route['business_lead_type']}, not {expected}."

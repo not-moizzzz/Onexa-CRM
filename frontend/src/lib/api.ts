@@ -211,7 +211,7 @@ export type AccountInput = Partial<
   >
 > & { password?: string };
 
-export type DraftPatch = Partial<Pick<Draft, "subject" | "body" | "recipient_type" | "proposal_id" | "sender_account_id">> & {
+export type DraftPatch = Partial<Pick<Draft, "subject" | "body" | "recipient_email" | "recipient_type" | "proposal_id" | "sender_account_id">> & {
   allow_repeat?: boolean;
 };
 

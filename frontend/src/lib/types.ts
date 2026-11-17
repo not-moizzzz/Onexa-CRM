@@ -43,8 +43,6 @@ export interface Lead {
   verified_facts?: string[];
   inferred_opportunities?: string[];
   unknowns?: string[];
-  sources?: string[];
-  provider_ids?: string[];
   /** Which FIND BUSINESSES run produced this lead (search_runs.id). */
   search_batch?: string;
   lead_score: number;
@@ -175,7 +173,7 @@ export type JobStatus = "queued" | "running" | "succeeded" | "failed";
 
 export interface Job<R = unknown> {
   id: string;
-  type: "search" | "qualify" | "find_qualify" | "send" | "drafts";
+  type: "search" | "qualify" | "find_qualify" | "send" | "drafts" | "discovery_review";
   /** Intermediate results published while the job runs (business discovery). */
   partial?: DiscoveryPartial | null;
   params: Record<string, unknown>;
@@ -573,10 +571,18 @@ export interface DraftContext {
   industry?: string;
   city?: string;
   state?: string;
+  business_lead_type?: "WEBSITE" | "EMAIL" | "CONTACT" | "DISCARDED";
+  discovery_channel?: "WEBSITE" | "EMAIL";
+  low_information_warning?: string;
   contact_name?: string;
   job_title?: string;
   contact_history?: ContactHistory;
   ai_notes?: Record<string, unknown>;
+  information_confidence?: "HIGH" | "MEDIUM" | "LOW";
+  verified_facts?: string[];
+  unknowns?: string[];
+  website_status?: string;
+  contact_history_informational?: ContactHistory;
 }
 
 export interface Draft {

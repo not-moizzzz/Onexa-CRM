@@ -136,21 +136,29 @@ export default function LeadDiscoveryView() {
   const emailSection = section === "WITH_WEBSITE_EMAIL" || section === "WITHOUT_WEBSITE_EMAIL";
 
   const startCampaign = async () => {
+    if (busy) return;
     setError(""); setMessage("");
     if (!selected.length) return setError("Select at least one email-eligible business.");
     if (selected.length > 100) return setError("Select at most 100 businesses for one campaign.");
+    setBusy(true);
     try {
       const selection = await api.validateDiscoveryCampaignSelection(selected);
       if (selection.rejected.length) {
-        return setError(selection.rejected.map((item) => `${item.business_name}: ${item.reason}`).join(" "));
+        setError(selection.rejected.map((item) => `${item.business_name}: ${item.reason}`).join(" "));
+        return;
       }
-      if (!selection.leads.length) return;
+      if (!selection.leads.length) {
+        setError("No email-eligible businesses were returned. Please refresh the leads and try again.");
+        return;
+      }
       setCampaignLeads(selection.leads);
       setCampaignLeadIds(selection.leads.map((lead) => Number(lead.id)));
       setCampaignSearchCriteria(selection.search_criteria || null);
       setCampaignStep(true);
     } catch (e) {
       setError(e instanceof ApiError ? e.message : String(e));
+    } finally {
+      setBusy(false);
     }
   };
 
@@ -190,15 +198,16 @@ export default function LeadDiscoveryView() {
     </Card> : <Card title={label} description="Every matching saved business stays visible regardless of qualification, contact, campaign, or CRM history.">
       <div className="mb-4 flex flex-wrap items-end gap-3">
         <Field label="Search businesses" htmlFor="discovery-query"><input id="discovery-query" className={inputCls} value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Name, details, email, phone, or location" /></Field>
-        <Button variant="secondary" onClick={() => void load()}>Refresh</Button>
+        <Button variant="secondary" onClick={() => void load()} disabled={busy}>Refresh</Button>
       </div>
+      {busy && <div className="mb-4"><Alert tone="info" title="Validating campaign selection">Please wait while the selected businesses are checked.</Alert></div>}
       {emailSection && <div className="mb-4 flex flex-wrap items-end gap-3 rounded-lg bg-slate-50 p-3">
         <Field label="Draft type" htmlFor="discovery-draft-type"><select id="discovery-draft-type" className={inputCls} value={draftChannel} onChange={(event) => setDraftChannel(event.target.value as "WEBSITE" | "EMAIL")}><option value="WEBSITE">Website outreach</option><option value="EMAIL">Email outreach</option></select></Field>
         <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={allSelected} onChange={toggleAll} /> Select all eligible businesses</label>
         <span className="text-sm text-slate-600">{selected.length} selected · {selectableLeads.length} eligible for {draftChannel === "WEBSITE" ? "website" : "email"} outreach</span>
         <Field label="Sending account (required)" htmlFor="discovery-account"><select id="discovery-account" className={inputCls} value={accountId} onChange={(event) => setAccountId(event.target.value)}><option value="">Choose account</option>{accounts.map((account: any) => <option key={account.id} value={account.id}>{account.label} — {account.from_name} &lt;{account.from_email}&gt;</option>)}</select></Field>
-        <Button variant="secondary" onClick={() => void generateSelected()} loading={busy} disabled={!selected.length || !accountId}>Generate drafts for review</Button>
-        <Button onClick={() => void startCampaign()} disabled={!selected.length || busy}>Set up campaign</Button>
+        <Button variant="secondary" onClick={() => void generateSelected()} loading={busy} disabled={busy || !selected.length || !accountId}>Generate drafts for review</Button>
+        <Button onClick={() => void startCampaign()} loading={busy} disabled={!selected.length || busy}>Set up campaign</Button>
       </div>}
       <div className="overflow-x-auto">
         <table className="w-full min-w-[1320px] text-left text-sm">

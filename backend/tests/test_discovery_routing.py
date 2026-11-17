@@ -2,12 +2,53 @@ import unittest
 import os
 import sys
 import tempfile
+import inspect
+import unittest.mock
 from pathlib import Path
 
 from leads.discovery import classify_lead, information_confidence, usable_email, usable_website
 
 
 class DiscoveryRoutingTests(unittest.TestCase):
+    def test_outreach_module_has_verified_email_validator_for_campaign_generation(self):
+        import outreach
+
+        self.assertTrue(outreach.usable_email("hello@business.test", status="VALID", verified=True))
+        self.assertFalse(outreach.usable_email("hello@business.test", status="UNKNOWN", verified=False))
+        self.assertEqual(
+            outreach.classify_lead(
+                {"email": "hello@business.test", "email_status": "VALID"},
+                email_verified=True,
+            )["business_lead_type"],
+            "EMAIL",
+        )
+        self.assertEqual(outreach.information_confidence({"business_name": "Example"}), "LOW")
+
+    def test_campaign_generation_runtime_helpers_are_imported(self):
+        import outreach
+
+        required = ("classify_lead", "information_confidence", "usable_email", "website_accessible")
+        for name in required:
+            with self.subTest(helper=name):
+                self.assertTrue(callable(getattr(outreach, name, None)))
+        self.assertIn("information_confidence(lead, facts)", inspect.getsource(outreach.generate_drafts))
+
+    def test_campaign_generation_keeps_website_category_for_provisional_probe(self):
+        import outreach
+
+        lead = {
+            "website": "https://offline.test",
+            "email": "hello@offline.test",
+            "email_status": "VERIFIED",
+        }
+        with unittest.mock.patch.object(outreach, "website_accessible", return_value=False):
+            routed = outreach.classify_lead(
+                lead,
+                website_accessible=False,
+                email_verified=True,
+            )["business_lead_type"]
+        self.assertEqual(routed, "EMAIL")
+
     def route(self, website, email, phone, status="VALID", accessible=None):
         return classify_lead({"website": website, "email": email, "phone": phone, "email_status": status}, website_accessible=accessible)["business_lead_type"]
 
@@ -94,6 +135,41 @@ class DiscoveryRoutingTests(unittest.TestCase):
             object.__setattr__(config_settings.settings, "database_path", original)
             object.__setattr__(config_settings.settings, "auth_enabled", original_auth)
 
+    def test_campaign_selection_does_not_block_on_website_probe_for_verified_email(self):
+        os.environ["DATABASE_PATH"] = str(Path(tempfile.mkdtemp()) / "leads.sqlite")
+        os.environ["AUTH_ENABLED"] = "false"
+        import config.settings as config_settings
+        from fastapi.testclient import TestClient
+        from api.main import app
+        import database.db as db
+        from models.lead import normalize
+        from unittest.mock import patch
+
+        original = config_settings.settings.database_path
+        original_auth = config_settings.settings.auth_enabled
+        object.__setattr__(config_settings.settings, "database_path", Path(os.environ["DATABASE_PATH"]))
+        object.__setattr__(config_settings.settings, "auth_enabled", False)
+        try:
+            db.init_db()
+            db.upsert_leads([
+                normalize({
+                    "business_name": "Verified Email Business",
+                    "website": "https://slow-or-offline.test",
+                    "email": "hello@business.test",
+                    "email_status": "VALID",
+                }, "test")
+            ])
+            lead_id = db.get_all()[0]["id"]
+            with TestClient(app) as client, patch("leads.discovery.website_accessible", side_effect=AssertionError("unexpected website probe")) as website_probe:
+                result = client.post("/api/discovery/campaign-selection", json={"lead_ids": [lead_id]})
+
+            self.assertEqual(result.status_code, 200, result.text)
+            self.assertEqual(result.json()["rejected"], [])
+            self.assertEqual(result.json()["leads"][0]["id"], lead_id)
+            website_probe.assert_not_called()
+        finally:
+            object.__setattr__(config_settings.settings, "database_path", original)
+            object.__setattr__(config_settings.settings, "auth_enabled", original_auth)
 
 if __name__ == "__main__":
     unittest.main()

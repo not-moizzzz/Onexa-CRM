@@ -215,7 +215,9 @@ export default function LeadGenView() {
   const [loadErr, setLoadErr] = useState<string | null>(null);
   const [warning, setWarning] = useState<string | null>(null);
   const [startError, setStartError] = useState<string | null>(null);
+  const [campaignError, setCampaignError] = useState<string | null>(null);
   const [starting, setStarting] = useState(false);
+  const [startingCampaign, setStartingCampaign] = useState(false);
   const [detail, setDetail] = useState<Lead | null>(null);
   const [selectedOutreach, setSelectedOutreach] = useState<number[]>([]);
   const [resultSection, setResultSection] = useState("ALL");
@@ -327,13 +329,21 @@ export default function LeadGenView() {
   const failed = job?.status === "failed";
 
   const startDiscoveryCampaign = async () => {
-    setStartError(null);
+    if (startingCampaign) return;
+    setCampaignError(null);
     const ids = selectedOutreach.filter(Number.isFinite);
-    if (!ids.length) return setStartError("Select at least one Website Lead or Email Lead.");
+    if (!ids.length) return setCampaignError("Select at least one Website Lead or Email Lead.");
+    setStartingCampaign(true);
     try {
       const selection = await api.validateDiscoveryCampaignSelection(ids);
-      if (selection.rejected.length) setStartError(selection.rejected.map((item) => `${item.business_name}: ${item.reason}`).join(" "));
-      if (!selection.leads.length) return;
+      if (selection.rejected.length) {
+        setCampaignError(selection.rejected.map((item) => `${item.business_name}: ${item.reason}`).join(" "));
+        return;
+      }
+      if (!selection.leads.length) {
+        setCampaignError("No email-eligible businesses were returned by the server. Refresh the leads and try again.");
+        return;
+      }
       const campaignCriteria = selection.search_criteria || {
         keyword: criteria.keyword, state: criteria.state, county: criteria.county,
       };
@@ -343,7 +353,9 @@ export default function LeadGenView() {
       }));
       router.push("/discovery?campaignSetup=1");
     } catch (error) {
-      setStartError(error instanceof ApiError ? error.message : String(error));
+      setCampaignError(error instanceof ApiError ? error.message : String(error));
+    } finally {
+      setStartingCampaign(false);
     }
   };
 
@@ -483,6 +495,7 @@ export default function LeadGenView() {
 
                   {warning && <div className="lead-form-alert"><Alert tone="warning">{warning}</Alert></div>}
                   {startError && <div className="lead-form-alert"><Alert tone="error">{startError}</Alert></div>}
+                  {campaignError && <div className="lead-form-alert"><Alert tone="error" title="Campaign setup unavailable">{campaignError}</Alert></div>}
 
                   <Button type="submit" className="w-full" loading={busy} data-testid="find-businesses-button">
                     {busy
@@ -605,10 +618,10 @@ export default function LeadGenView() {
                   <p className="mt-0.5 text-sm text-slate-600">
                     Select businesses with an email address to create a campaign. Website-only and discarded businesses are not eligible.
                   </p>
-                  <label className="mt-3 flex items-center gap-2 text-sm"><input type="checkbox" checked={emailEligible.length > 0 && emailEligible.every((lead) => selectedOutreach.includes(Number(lead.id)))} onChange={(event) => setSelectedOutreach(event.target.checked ? emailEligible.map((lead) => Number(lead.id)) : [])} />Select all email-eligible businesses</label>
-                  <div className="mt-2 max-h-40 overflow-auto space-y-1">{emailEligible.map((lead) => <label key={lead.id} className="flex items-center gap-2 text-xs"><input type="checkbox" checked={selectedOutreach.includes(Number(lead.id))} onChange={(event) => setSelectedOutreach((current) => event.target.checked ? [...new Set([...current, Number(lead.id)])] : current.filter((id) => id !== Number(lead.id)))} />{lead.business_name} · {LEAD_SECTIONS.find(([key]) => key === lead.website_email_section)?.[1]} · {lead.email}</label>)}</div>
+                  <label className="mt-3 flex items-center gap-2 text-sm"><input type="checkbox" checked={emailEligible.length > 0 && emailEligible.every((lead) => selectedOutreach.includes(Number(lead.id)))} onChange={(event) => { setCampaignError(null); setSelectedOutreach(event.target.checked ? emailEligible.map((lead) => Number(lead.id)) : []); }} />Select all email-eligible businesses</label>
+                  <div className="mt-2 max-h-40 overflow-auto space-y-1">{emailEligible.map((lead) => <label key={lead.id} className="flex items-center gap-2 text-xs"><input type="checkbox" checked={selectedOutreach.includes(Number(lead.id))} onChange={(event) => { setCampaignError(null); setSelectedOutreach((current) => event.target.checked ? [...new Set([...current, Number(lead.id)])] : current.filter((id) => id !== Number(lead.id))); }} />{lead.business_name} · {LEAD_SECTIONS.find(([key]) => key === lead.website_email_section)?.[1]} · {lead.email}</label>)}</div>
                 </div>
-                <Button onClick={startDiscoveryCampaign} disabled={busy || !selectedEmailLeads.length} data-testid="prepare-outreach">
+                <Button onClick={startDiscoveryCampaign} loading={startingCampaign} disabled={busy || startingCampaign || !selectedEmailLeads.length} data-testid="prepare-outreach">
                   {`Set Up Campaign (${selectedEmailLeads.length})`}
                 </Button>
               </div>

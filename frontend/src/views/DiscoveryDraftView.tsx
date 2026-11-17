@@ -38,7 +38,7 @@ export default function DiscoveryDraftView({ draftId }: { draftId: number }) {
       await api.updateDraft(draftId, { recipient_email: to, subject, body });
       await api.approveDraft(draftId);
       const result = await api.sendDrafts({ draft_ids: [draftId], dry_run: !liveConfirmed, confirm_live_send: liveConfirmed });
-      setMessage(`${liveConfirmed ? "Approved and sent for live delivery" : "Approved and queued in dry-run mode"}. ${result.message}`);
+      setMessage(`${liveConfirmed ? "Approved and queued for live delivery" : "Approved and queued in dry-run mode"}. Job ${result.id} started.`);
       await load();
     } catch (e) { setError(e instanceof ApiError ? e.message : String(e)); }
     finally { setBusy(false); }
