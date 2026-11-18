@@ -199,7 +199,13 @@ def _site_metadata(site):
         "reachable": bool(site.get("reachable")), "fetch_error": site.get("error", ""),
         "pages": [{"url": page.get("url", ""), "title": page.get("title", "")} for page in site.get("pages", [])],
         "failed_pages": site.get("failed_pages", []), "text_chars": site.get("text_chars", 0),
-        "contacts": {"emails": site.get("emails", []), "phones": site.get("phones", [])},
+        "contacts": {
+            "emails": site.get("emails", []),
+            "email_candidates": site.get("email_candidates", []),
+            "phones": site.get("phones", []),
+        },
+        "javascript_rendered": bool(site.get("javascript_rendered")),
+        "rendering_error": site.get("rendering_error", ""),
     }
 
 
@@ -217,13 +223,10 @@ def _website_absence_confirmed(lead):
 
 
 def analyze_directory_lead(lead_id, notes="", ai_factory=None):
-    """Run the shared BI pipeline on a saved Email or Contact directory lead."""
+    """Run the shared BI pipeline on a saved directory lead without a website."""
     from leads.discovery import usable_website
 
     lead = _lead(lead_id)
-    category = str(lead.get("business_lead_type") or "").strip().upper()
-    if category not in {"EMAIL", "CONTACT"}:
-        raise OutreachError("Only saved Email Leads and Contact Leads can use directory-based analysis.")
     if usable_website(lead.get("website")):
         raise OutreachError("This business has a saved website URL. Use website analysis for this lead.")
     confirmed_absence = _website_absence_confirmed(lead) or business_intelligence.business_research.has_confirmed_website_absence(_business_context(lead), notes)
@@ -366,6 +369,7 @@ def process_website_batch(urls, *, source="manual", source_lead_ids=None, origin
                 status = "REVIEW"
             row = {"url": normalized_urls[index], "status": status, "lead": lead,
                    "analysis": intelligence["research"], "intelligence": intelligence,
+                   "site": _site_metadata(site),
                    "open_draft": _open_draft(lead["id"])}
             odb.update_website_batch_item(batch_id, index, status=status, lead_id=lead["id"], email=lead.get("email", ""))
         with result_lock:
@@ -547,8 +551,6 @@ def _recommended_service_id(a):
 def create_website_draft(lead_id, recipient_email, service_id=None, tone="", instructions="",
                          sender_account_id=None, ai_factory=None):
     lead = _lead(lead_id)
-    if str(lead.get("business_lead_type") or "").strip().upper() == "CONTACT":
-        raise OutreachError("Contact Leads are not eligible for email drafting.")
     a = _analysis(lead)
     if not _stages_complete(a):
         detail = a.get("error") or "One or more research stages are incomplete."
@@ -556,6 +558,9 @@ def create_website_draft(lead_id, recipient_email, service_id=None, tone="", ins
     effective = _effective_suitability(a)
     if effective != "suitable":
         raise OutreachError("Prompt 3 did not mark this business suitable. Review the evidence or save a manual suitability decision before drafting.")
+    # Website Outreach lets a reviewer choose an address found on the site (or
+    # enter one manually). It need not already be copied into the lead record;
+    # _check_email still validates syntax, placeholder domains, and suppression.
     email = _check_email(recipient_email)
     sid, category = _check_service(service_id or _recommended_service_id(a))
     tone = _check_tone(tone)
@@ -565,15 +570,23 @@ def create_website_draft(lead_id, recipient_email, service_id=None, tone="", ins
     if existing:
         return {"draft": outreach.get_draft(existing["id"]), "existing": True}
 
-    if not str(lead.get("email") or "").strip():
-        update_lead_fields(lead["id"], {"email": email, "email_status": validate(email)})
-        lead = _lead(lead["id"])
-
     instructions = str(instructions or "").strip()[:1000]
     history = odb.contact_history([email]).get(email)
+    saved_candidates = (((a.get("site") or {}).get("contacts") or {}).get("email_candidates") or [])
+    email_finding = next((item for item in saved_candidates
+                          if str(item.get("email") or "").strip().lower() == email), None)
+    recipient_discovery = {
+        "email": email,
+        "source_url": (email_finding or {}).get("source_url", ""),
+        "source_urls": (email_finding or {}).get("source_urls", []),
+        "category": (email_finding or {}).get("category", "manual"),
+        "syntax_valid": bool((email_finding or {}).get("syntax_valid", True)),
+        "verification_status": (email_finding or {}).get("verification_status", "not_independently_verified"),
+    }
     ctx = {
         "kind": "website",
         "website": _snapshot(a),
+        "recipient_email_discovery": recipient_discovery,
         "tone": tone,
         "instructions": instructions,
         "prospect_suitability": effective,

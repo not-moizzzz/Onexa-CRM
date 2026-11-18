@@ -28,8 +28,9 @@ const INTRO_BOOT = `(function(){try{var s=sessionStorage.getItem('onexa.intro.se
 
 export default function RootLayout({ children }: { children: ReactNode }) {
   return (
-    <html lang="en">
-      <body cz-shortcut-listen="true">
+    // INTRO_BOOT and browser extensions can add root attributes before hydration.
+    <html lang="en" suppressHydrationWarning>
+      <body cz-shortcut-listen="true" suppressHydrationWarning>
         <Script id="intro-boot" strategy="beforeInteractive" dangerouslySetInnerHTML={{ __html: INTRO_BOOT }} />
         <Providers>{children}</Providers>
       </body>

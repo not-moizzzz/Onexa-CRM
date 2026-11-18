@@ -13,7 +13,6 @@ function markerColor(category: string | null | undefined) {
   const value = String(category || "DISCARDED_NO_WEBSITE_EMAIL").toUpperCase();
   if (value === "WITH_WEBSITE_EMAIL") return "#059669";
   if (value === "WITHOUT_WEBSITE_EMAIL") return "#0284c7";
-  if (value === "WEBSITE_ONLY") return "#f59e0b";
   return "#64748b";
 }
 

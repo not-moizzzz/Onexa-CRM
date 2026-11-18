@@ -340,27 +340,6 @@ def get_all():
     )
 
 
-def clear_website_only_leads():
-    """Permanently remove saved leads with a valid website and no email."""
-    from leads.discovery import usable_website
-
-    init_db()
-    with con() as c:
-        c.execute("BEGIN IMMEDIATE")
-        rows = c.execute("SELECT id, website, email FROM leads").fetchall()
-        ids = [
-            int(row[0]) for row in rows
-            if usable_website(row[1]) and not str(row[2] or "").strip()
-        ]
-        if not ids:
-            return 0
-        placeholders = ",".join("?" for _ in ids)
-        deleted = c.execute(
-            f"DELETE FROM leads WHERE id IN ({placeholders}) AND trim(COALESCE(email, '')) = ''",
-            ids,
-        )
-        return int(deleted.rowcount)
-
 def get_sendable(limit=100):
     """
     Return leads that are eligible for email sending.

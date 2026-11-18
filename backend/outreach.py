@@ -284,7 +284,7 @@ def generate_drafts(lead_ids, sender_account_id=None, recipient_type=None,
             if existing:
                 reason = f"Already has an open draft (#{existing['id']}, {existing['status']})."
         lead_channel = channel
-        if channel == "DISCOVERY":
+        if channel in {"DISCOVERY", "AUTO"}:
             site_state = None
             if lead.get("website"):
                 from leads.discovery import website_accessible

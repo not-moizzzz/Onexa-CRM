@@ -766,7 +766,7 @@ def queue_campaign(cid, dry_run=False, draft_ids=None, allow_paused=False):
             )
             c.execute("""UPDATE campaign_queue_jobs SET status='PENDING',dry_run=?,available_at=?,
                        attempts=0,accepted_at=NULL,updated_at=?,error=NULL
-                       WHERE campaign_id=? AND draft_id=? AND status IN ('DRY_RUN','FAILED')""",
+                       WHERE campaign_id=? AND draft_id=? AND status IN ('DRY_RUN','FAILED','CANCELLED')""",
                       (int(bool(dry_run)), now, now, cid, int(draft["id"])))
         count = c.execute(
             "SELECT COUNT(*) FROM campaign_queue_jobs WHERE campaign_id = ?", (cid,)
@@ -774,13 +774,12 @@ def queue_campaign(cid, dry_run=False, draft_ids=None, allow_paused=False):
         if not count:
             raise ValueError("This campaign has no approved drafts to queue.")
         active = c.execute("SELECT COUNT(*) FROM campaign_queue_jobs WHERE campaign_id=? AND status NOT IN ('ACCEPTED','DRY_RUN','FAILED','CANCELLED')", (cid,)).fetchone()[0]
-        if not active:
-            raise ValueError("This campaign has no pending recipients to start.")
-        c.execute(
-            """UPDATE campaigns SET status = CASE WHEN paused = 1 THEN 'PAUSED' ELSE 'QUEUED' END,
-               started_at = COALESCE(started_at, ?), completed_at = NULL WHERE id = ?""",
-            (now, cid),
-        )
+        if active:
+            c.execute(
+                """UPDATE campaigns SET status = CASE WHEN paused = 1 THEN 'PAUSED' ELSE 'QUEUED' END,
+                   started_at = COALESCE(started_at, ?), completed_at = NULL WHERE id = ?""",
+                (now, cid),
+            )
         c.commit()
     return campaign_queue_detail(cid)
 
@@ -793,7 +792,6 @@ def queue_selected_drafts(draft_ids, dry_run=False):
     drafts = [get_draft(i) for i in ids]
     groups = {}
     skipped = []
-    queued_ids = []
     for d in drafts:
         if not d:
             raise LookupError("A selected draft no longer exists.")
@@ -808,10 +806,28 @@ def queue_selected_drafts(draft_ids, dry_run=False):
             cid = c["id"]
             update_draft(d["id"], {"campaign_id": cid})
         groups.setdefault(str(cid), []).append(int(d["id"]))
-        queued_ids.append(int(d["id"]))
+    queued_ids = []
     results = []
     for cid, group in groups.items():
-        results.append(queue_campaign(cid, dry_run=dry_run, draft_ids=group, allow_paused=True))
+        placeholders = ",".join("?" for _ in group)
+        prior_jobs = _rows(
+            f"SELECT draft_id,status FROM campaign_queue_jobs WHERE campaign_id=? AND draft_id IN ({placeholders})",
+            [cid, *group],
+        )
+        prior_status = {int(job["draft_id"]): str(job["status"] or "").upper() for job in prior_jobs}
+        detail = queue_campaign(cid, dry_run=dry_run, draft_ids=group, allow_paused=True)
+        results.append(detail)
+        jobs_by_draft = {int(job["draft_id"]): job for job in detail.get("jobs", []) if job.get("draft_id") is not None}
+        for draft_id in group:
+            job = jobs_by_draft.get(draft_id)
+            was_already_accepted = prior_status.get(draft_id) == "ACCEPTED"
+            if job and not was_already_accepted:
+                # Count the submission even if the queue worker finished it
+                # between queue_campaign() committing and this status read.
+                queued_ids.append(draft_id)
+            else:
+                skipped.append({"draft_id": draft_id, "business": "", "email": "",
+                                "reason": "This recipient was already accepted for sending or is duplicated in this campaign."})
     return {"campaigns": results, "queued_draft_ids": queued_ids, "skipped": skipped}
 
 

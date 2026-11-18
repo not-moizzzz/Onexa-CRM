@@ -18,10 +18,10 @@ function loadTypeScript(relativePath) {
   return loaded.exports;
 }
 
-test("directory analysis is offered only to no-URL Email and Contact leads", () => {
+test("directory analysis is offered only to no-URL businesses with usable email", () => {
   const { canAnalyzeDirectoryLead } = loadTypeScript("src/lib/directoryIntelligence.ts");
   assert.equal(canAnalyzeDirectoryLead({ has_website: false, business_lead_type: "EMAIL" }), true);
-  assert.equal(canAnalyzeDirectoryLead({ has_website: false, business_lead_type: "CONTACT" }), true);
+  assert.equal(canAnalyzeDirectoryLead({ has_website: false, business_lead_type: "EMAIL", draft_eligible: false }), false);
   assert.equal(canAnalyzeDirectoryLead({ has_website: true, business_lead_type: "EMAIL" }), false);
   assert.equal(canAnalyzeDirectoryLead({ has_website: false, business_lead_type: "WEBSITE" }), false);
   assert.equal(canAnalyzeDirectoryLead({ has_website: false, business_lead_type: "DISCARDED" }), false);

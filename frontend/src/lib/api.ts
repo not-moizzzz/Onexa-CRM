@@ -255,16 +255,16 @@ export const api = {
   lead: (id: number) => get<Lead>(`/api/leads/${id}`),
   recentQualified: (limit = 50) =>
     get<{ leads: Lead[] }>(`/api/leads/recent-qualified?limit=${limit}`),
-  discoveryLeads: (category?: string, q = "", limit?: number) => {
+  discoveryLeads: (category?: string, q = "", limit?: number, offset = 0) => {
     const params = new URLSearchParams();
     if (category) params.set("category", category);
     if (q) params.set("q", q);
     if (limit) params.set("limit", String(limit));
+    if (offset) params.set("offset", String(offset));
     const encoded = params.toString();
     const suffix = encoded ? `?${encoded}` : "";
-    return get<{ leads: Lead[]; counts: Record<string, number> }>(`/api/discovery/leads${suffix}`);
+    return get<{ leads: Lead[]; counts: Record<string, number>; total: number; offset: number; limit: number | null }>(`/api/discovery/leads${suffix}`);
   },
-  clearWebsiteOnlyLeads: () => del<{ deleted: number }>("/api/discovery/leads/website-only"),
   validateDiscoveryCampaignSelection: (lead_ids: number[]) =>
     post<{ leads: Lead[]; rejected: Array<{ lead_id: number; business_name: string; category: string; reason: string }>; search_criteria?: { keyword?: string; state?: string; county?: string } | null }>("/api/discovery/campaign-selection", { lead_ids }),
   discoveryDrafts: (channel: string, status?: string) =>
@@ -275,9 +275,6 @@ export const api = {
     get<{ session_id: string; sender_account: SenderAccount; drafts: Draft[]; total: number; counts: Record<string, number>; all_approved: boolean }>(`/api/discovery/review-sessions/${encodeURIComponent(sessionId)}`),
   sendDiscoveryReviewSession: (sessionId: string, body: { draft_ids: number[]; dry_run: boolean; confirm_live_send: boolean }) =>
     post<Job<DraftSendResult>>(`/api/discovery/review-sessions/${encodeURIComponent(sessionId)}/send`, body),
-  createWhatsAppDraft: (body: { lead_id: number; body: string }) =>
-    post<{ draft: { id: number; lead_id: number; phone: string; body: string; status: string; context: Record<string, unknown> } }>("/api/discovery/whatsapp-drafts", body),
-  whatsappDrafts: () => get<{ drafts: Array<{ id: number; lead_id: number; phone: string; body: string; status: string; context: Record<string, unknown> }> }>("/api/discovery/whatsapp-drafts"),
   discardedLeads: (limit = 200) =>
     get<{ leads: Lead[] }>(`/api/leads/discarded?limit=${limit}`),
   discardLead: (id: number, body: { reason?: string; note?: string }) =>
@@ -316,7 +313,7 @@ export const api = {
     proposal_id?: string;
     campaign_name?: string;
     tone?: string;
-    channel?: "WEBSITE" | "EMAIL";
+    channel?: "WEBSITE" | "EMAIL" | "AUTO";
     discovery?: boolean;
     search_criteria?: { keyword?: string; state?: string; county?: string };
   }) => post<Job<GenerateResult>>("/api/drafts/generate", req),

@@ -49,15 +49,16 @@ def usable_website(value):
 
 
 def website_email_section(lead):
-    """Bucket a saved business by URL and email presence, independent of outreach eligibility."""
+    """Bucket businesses by valid website presence and usable email availability."""
     has_website = usable_website(lead.get("website"))
-    has_email = bool(str(lead.get("email") or "").strip())
+    status = str(lead.get("email_status") or "").upper()
+    # Presence sections show scraped addresses even before verification; email
+    # drafting remains separately gated by classify_lead/draft_eligible.
+    has_email = usable_email(lead.get("email"), status=status if status not in {"", "UNKNOWN", "UNVERIFIED", "PENDING"} else "VALID")
     if has_website and has_email:
         section = "WITH_WEBSITE_EMAIL"
     elif not has_website and has_email:
         section = "WITHOUT_WEBSITE_EMAIL"
-    elif has_website:
-        section = "WEBSITE_ONLY"
     else:
         section = "DISCARDED_NO_WEBSITE_EMAIL"
     return section, has_website, has_email
@@ -96,21 +97,16 @@ def classify_lead(lead, *, website_accessible=None, email_verified=None):
     email_ok = usable_email(lead.get("email"), status=email_status, verified=email_verified)
     website_present = usable_website(lead.get("website"))
     website_ok = website_present and website_accessible is True
-    phone_ok = bool(re.sub(r"\D", "", str(lead.get("phone") or "")))
-
     if website_ok and email_ok:
         category = "WEBSITE"
     elif not website_ok and email_ok:
         category = "EMAIL"
-    elif not email_ok and phone_ok:
-        category = "CONTACT"
     else:
         category = "DISCARDED"
     return {
         "business_lead_type": category,
-        "website_status": "accessible" if website_accessible is True else "unavailable" if website_accessible is False and website_present else "unknown" if website_present else "missing",
+        "website_status": "accessible" if website_accessible is True else "inaccessible" if website_accessible is False and website_present else "unknown" if website_present else "missing",
         "usable_email": bool(email_ok),
-        "usable_phone": phone_ok,
     }
 
 

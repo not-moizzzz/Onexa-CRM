@@ -25,7 +25,7 @@ os.environ.update({
 
 from fastapi import HTTPException
 from api import workflow_routes
-from api.workflow_routes import AnalyzeLeadIn, WebsiteDraftIn
+from api.workflow_routes import AnalyzeLeadIn
 from database import outreach_db as odb
 import database.db as db
 import outreach_workflows
@@ -55,20 +55,17 @@ class DirectoryAnalysisApiTests(unittest.TestCase):
         values.update(fields)
         return db.insert_lead(values)
 
-    def test_email_and_contact_directory_leads_use_shared_pipeline_without_changing_classification(self):
+    def test_email_directory_lead_uses_shared_pipeline_without_changing_classification(self):
         email_id = self.make_lead(email="directory@dayton.test", email_status="VALID")
-        contact_id = self.make_lead(category="CONTACT")
         email_result = self.analyze(email_id)
-        contact_result = self.analyze(contact_id)
-        for expected, result, lead_id in (("EMAIL", email_result, email_id), ("CONTACT", contact_result, contact_id)):
-            self.assertEqual(result["lead"]["id"], lead_id)
-            self.assertEqual(result["intelligence"]["status"], "complete")
-            self.assertEqual(result["analysis"]["business_identity"]["website_status"], "unknown")
-            self.assertEqual(result["lead"]["business_lead_type"], expected)
-            self.assertEqual(result["lead"]["lead_status"], "NEW")
-            self.assertEqual(result["site"]["url"], "")
+        self.assertEqual(email_result["lead"]["id"], email_id)
+        self.assertEqual(email_result["intelligence"]["status"], "complete")
+        self.assertEqual(email_result["analysis"]["business_identity"]["website_status"], "unknown")
+        self.assertEqual(email_result["lead"]["business_lead_type"], "EMAIL")
+        self.assertEqual(email_result["lead"]["lead_status"], "NEW")
+        self.assertEqual(email_result["site"]["url"], "")
         prompts = fakes.FakeGemini.calls
-        self.assertEqual(len(prompts), 8)
+        self.assertEqual(len(prompts), 4)
         prompt1 = next(p for p in prompts if p.startswith("You are ONEXA's Business Research"))
         prompt2 = next(p for p in prompts if "PROMPT 1 VERIFIED BUSINESS RESEARCH" in p)
         prompt3 = next(p for p in prompts if "PROMPT 2 INDEPENDENT OPPORTUNITY ASSESSMENTS" in p)
@@ -81,22 +78,21 @@ class DirectoryAnalysisApiTests(unittest.TestCase):
         self.assertIn('"website_digital"', prompt3)
         self.assertIn('"automation"', prompt3)
 
-    def test_contact_lead_cannot_become_email_draft_eligible_from_analysis(self):
-        lead_id = self.make_lead(category="CONTACT")
-        self.analyze(lead_id)
+    def test_business_without_usable_email_cannot_enter_analysis_or_email_drafting(self):
+        lead_id = self.make_lead(category="DISCARDED")
         with self.assertRaises(HTTPException) as error:
-            workflow_routes.website_draft(lead_id, WebsiteDraftIn(recipient_email="contact@dayton.test"))
+            self.analyze(lead_id)
         self.assertEqual(error.exception.status_code, 400)
-        self.assertIn("Contact Leads are not eligible", error.exception.detail)
+        self.assertIn("usable email", error.exception.detail)
 
     def test_confirmed_website_absence_and_historical_override_are_preserved(self):
         previous = {"workflow": "business_research_intelligence", "version": 1, "status": "incomplete",
                     "manual_override": {"decision": "not_relevant", "note": "Team review"},
                     "historical_analyses": [{"analyzed_at": "2025-01-01", "status": "complete"}]}
-        lead_id = self.make_lead(category="CONTACT", website_status="confirmed_absent", lead_status="REVIEW", ai_analysis=previous)
+        lead_id = self.make_lead(category="EMAIL", email="directory@dayton.test", email_status="VALID", website_status="confirmed_absent", lead_status="REVIEW", ai_analysis=previous)
         result = self.analyze(lead_id)
         self.assertEqual(result["analysis"]["business_identity"]["website_status"], "unavailable")
-        self.assertEqual(result["lead"]["business_lead_type"], "CONTACT")
+        self.assertEqual(result["lead"]["business_lead_type"], "EMAIL")
         self.assertEqual(result["lead"]["lead_status"], "REVIEW")
         self.assertEqual(result["intelligence"]["manual_override"]["decision"], "not_relevant")
         saved = result["lead"]["ai_analysis"]
@@ -121,8 +117,7 @@ class DirectoryAnalysisApiTests(unittest.TestCase):
 
     def test_rejects_other_categories_and_leads_with_a_saved_website(self):
         website_id = self.make_lead(category="WEBSITE", website="https://dayton.example")
-        discarded_id = self.make_lead(category="DISCARDED")
-        for lead_id in (website_id, discarded_id):
+        for lead_id in (website_id,):
             with self.assertRaises(HTTPException) as error:
                 self.analyze(lead_id)
             self.assertEqual(error.exception.status_code, 400)

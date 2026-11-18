@@ -31,12 +31,12 @@ export interface Lead {
   zip_code: string;
   linkedin_url: string;
   source: string;
-  business_lead_type?: "WEBSITE" | "EMAIL" | "CONTACT" | "DISCARDED";
+  business_lead_type?: "WEBSITE" | "EMAIL" | "DISCARDED";
   website_status?: string;
   has_website?: boolean;
   has_email?: boolean;
   website_presence?: "WITH_WEBSITE" | "WITHOUT_WEBSITE";
-  website_email_section?: "WITH_WEBSITE_EMAIL" | "WITHOUT_WEBSITE_EMAIL" | "WEBSITE_ONLY" | "DISCARDED_NO_WEBSITE_EMAIL";
+  website_email_section?: "WITH_WEBSITE_EMAIL" | "WITHOUT_WEBSITE_EMAIL" | "DISCARDED_NO_WEBSITE_EMAIL";
   draft_eligible?: boolean;
   information_confidence?: "HIGH" | "MEDIUM" | "LOW";
   information_confidence_reason?: string;
@@ -802,7 +802,22 @@ export interface WebsiteSite {
     pages: { url: string; title: string }[];
     failed_pages: { url: string; error: string }[];
     text_chars: number;
-    contacts: { emails: string[]; phones: string[] };
+    contacts: {
+      emails: string[];
+      email_candidates?: WebsiteEmailCandidate[];
+      phones: string[];
+    };
+    javascript_rendered?: boolean;
+    rendering_error?: string;
+}
+
+export interface WebsiteEmailCandidate {
+  email: string;
+  source_url?: string;
+  source_urls?: string[];
+  category?: "sales" | "general" | "support" | "management" | "named_contact" | "manual" | string;
+  syntax_valid?: boolean;
+  verification_status?: "not_independently_verified" | string;
 }
 
 export interface WebsiteIntelligence {

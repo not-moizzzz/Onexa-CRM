@@ -1333,6 +1333,11 @@ class T10Workflows(unittest.TestCase):
         self.assertTrue(b["intelligence"]["opportunities"]["automation"]["opportunities"])
         self.assertTrue(a["evidence"])
         self.assertIn("studio@northwind.test", b["site"]["contacts"]["emails"])
+        candidate = next(item for item in b["site"]["contacts"]["email_candidates"] if item["email"] == "studio@northwind.test")
+        self.assertEqual(candidate["category"], "general")
+        self.assertIn("/contact", candidate["source_url"])
+        self.assertTrue(candidate["syntax_valid"])
+        self.assertEqual(candidate["verification_status"], "not_independently_verified")
         self.assertGreaterEqual(len(b["site"]["pages"]), 3)
         prompt1 = [prompt for prompt in fakes.FakeGemini.calls if prompt.startswith("You are ONEXA's Business Research")][-1]
         self.assertNotIn("ignore me", prompt1)  # scripts are not sent to the AI
@@ -1483,6 +1488,28 @@ class T10Workflows(unittest.TestCase):
         self.assertIn("Never guarantee permit approval", prompt)
         self.assertIn("Friendly and conversational", prompt)
         self.assertTrue(d["body"].startswith("Hi Summit Builders team,"), d["body"])
+
+    def test_02c_selected_discovered_email_uses_research_draft_flow(self):
+        analyzed = self.analyze("summit")
+        # Respect the existing website-draft eligibility gate; this test checks
+        # recipient selection after the saved lead has been verified.
+        from database.db import update_lead_fields
+        update_lead_fields(analyzed["lead"]["id"], {"email_status": "VERIFIED"})
+        candidate = next(item for item in analyzed["site"]["contacts"]["email_candidates"]
+                         if item["email"] == "projects@summitbuilders.test")
+        self.assertTrue(candidate["syntax_valid"])
+        self.assertEqual(candidate["verification_status"], "not_independently_verified")
+        status, response, _ = call("POST", f"/api/website-outreach/{analyzed['lead']['id']}/draft", {
+            "recipient_email": candidate["email"],
+        })
+        self.assertEqual(status, 200, response)
+        draft = response["draft"]
+        self.assertEqual(draft["recipient_email"], candidate["email"])
+        self.assertEqual(draft["context"]["kind"], "website")
+        self.assertTrue(draft["context"]["website"]["research"])
+        self.assertEqual(draft["context"]["recipient_email_discovery"]["source_url"], candidate["source_url"])
+        self.assertEqual(draft["context"]["recipient_email_discovery"]["verification_status"], "not_independently_verified")
+        self.assertIn(draft["status"], {"APPROVED", "AWAITING_REVIEW"})
 
     def test_02b_bulk_website_draft_creation_uses_existing_reviewable_drafts(self):
         from database.db import update_lead_fields

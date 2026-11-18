@@ -20,7 +20,7 @@ from api import jobs
 from config import app_settings
 from config.settings import settings
 from database import outreach_db as odb
-from database.db import clear_website_only_leads, get_by_ids, latest_search_run, update_lead_fields
+from database.db import get_by_ids, latest_search_run, update_lead_fields
 from database.db import get_all
 from leads.discovery import classify_lead, information_confidence, usable_email, website_email_section
 from mailer import accounts
@@ -31,41 +31,53 @@ router = APIRouter()
 
 
 @router.get("/api/discovery/leads")
-def discovery_leads(category: Optional[str] = None, q: str = "", limit: Optional[int] = Query(None, ge=1, le=100000)):
+def discovery_leads(category: Optional[str] = None, q: str = "", limit: Optional[int] = Query(None, ge=1, le=100000), offset: int = Query(0, ge=0)):
     """List all scraped leads, with website-presence and outreach filters."""
     wanted = str(category or "").upper()
-    presence_categories = {"WITH_WEBSITE_EMAIL", "WITHOUT_WEBSITE_EMAIL", "WEBSITE_ONLY", "DISCARDED_NO_WEBSITE_EMAIL"}
-    outreach_categories = {"WEBSITE", "EMAIL", "CONTACT", "DISCARDED"}
+    presence_categories = {"WITH_WEBSITE_EMAIL", "WITHOUT_WEBSITE_EMAIL", "DISCARDED_NO_WEBSITE_EMAIL"}
+    outreach_categories = {"WEBSITE", "EMAIL", "DISCARDED"}
     if wanted and wanted not in presence_categories | outreach_categories:
         raise HTTPException(422, "Unknown discovery section.")
     leads = get_all()
     rows = []
+    total = 0
     counts = {name: 0 for name in presence_categories | outreach_categories}
     for lead in leads:
+        # Explicitly discarded leads remain available from the Discarded view
+        # and can be restored there; keep them out of active discovery actions.
+        if str(lead.get("lead_status") or "").upper() == "DISCARDED":
+            continue
         search_text = " ".join(str(lead.get(key) or "") for key in (
             "business_name", "industry", "description", "email", "phone", "address",
             "city", "county", "state", "country", "website", "source",
         ))
-        if q and q.casefold() not in search_text.casefold():
-            continue
-
         presence, has_website, has_email = website_email_section(lead)
         counts[presence] += 1
         status = str(lead.get("email_status") or "").upper()
         email_verified = usable_email(lead.get("email"), status=status, verified=status in {"VALID", "VERIFIED"})
         saved_site_state = lead.get("website_status")
-        site_state = True if saved_site_state == "accessible" else False if not has_website or saved_site_state == "unavailable" else None
-        if has_website and wanted not in presence_categories:
+        site_state = (
+            True if saved_site_state in {"accessible", "available"}
+            else False if not has_website or saved_site_state in {"unavailable", "inaccessible"}
+            else None
+        )
+        routing = classify_lead(lead, website_accessible=site_state, email_verified=email_verified)
+        counts[routing["business_lead_type"]] += 1
+
+        # Section totals describe the full saved dataset, independent of the
+        # active text search. Only the returned rows are search-filtered.
+        if q and q.casefold() not in search_text.casefold():
+            continue
+
+        # An explicit outreach-route query may probe the matching website, but
+        # the normal section list must never perform a network request per row.
+        if has_website and wanted in outreach_categories:
             try:
                 from leads.discovery import website_accessible
                 site_state = website_accessible(lead.get("website"))
             except Exception:
                 site_state = False
-        routing = classify_lead(lead, website_accessible=site_state, email_verified=email_verified)
-        saved_category = str(lead.get("business_lead_type") or "").upper()
-        if wanted in presence_categories and saved_category in outreach_categories:
-            routing["business_lead_type"] = saved_category
-        counts[routing["business_lead_type"]] += 1
+            routing = classify_lead(lead, website_accessible=site_state, email_verified=email_verified)
 
         if wanted in presence_categories and presence != wanted:
             continue
@@ -78,15 +90,10 @@ def discovery_leads(category: Optional[str] = None, q: str = "", limit: Optional
         lead["verified_facts"] = lead.get("verified_facts") or facts
         lead["inferred_opportunities"] = lead.get("inferred_opportunities") or []
         lead["unknowns"] = [key for key in ("website", "email", "phone", "industry", "description") if not lead.get(key)]
-        if limit is None or len(rows) < limit:
+        if total >= offset and (limit is None or len(rows) < limit):
             rows.append(lead)
-    return {"leads": rows, "counts": counts}
-
-
-@router.delete("/api/discovery/leads/website-only")
-def clear_discovery_website_only_leads():
-    """Clear records from the Website Only section when explicitly requested."""
-    return {"deleted": clear_website_only_leads()}
+        total += 1
+    return {"leads": rows, "counts": counts, "total": total, "offset": offset, "limit": limit}
 
 
 class CampaignLeadSelection(BaseModel):
@@ -133,55 +140,6 @@ def discovery_campaign_selection(req: CampaignLeadSelection):
         except (TypeError, ValueError, sqlite3.Error):
             search_criteria = None
     return {"leads": allowed, "rejected": rejected, "search_criteria": search_criteria}
-
-
-@router.get("/api/discovery/whatsapp-drafts")
-def whatsapp_drafts_list():
-    return {"drafts": odb.whatsapp_drafts()}
-
-
-class WhatsAppDraftIn(BaseModel):
-    lead_id: int
-    body: str = Field(..., min_length=1, max_length=4000)
-
-
-@router.post("/api/discovery/whatsapp-drafts", status_code=201)
-def whatsapp_draft_create(req: WhatsAppDraftIn):
-    lead_rows = get_by_ids([req.lead_id])
-    if not lead_rows:
-        raise HTTPException(404, "Business not found.")
-    lead = lead_rows[0]
-    route = classify_lead(lead)
-    phone = str(lead.get("phone") or "").strip()
-    if route["business_lead_type"] != "CONTACT" or not phone:
-        raise HTTPException(422, "This business is not currently classified as a Contact Lead.")
-    # Draft only. Phone availability is not evidence the number is WhatsApp-enabled.
-    context = {"registered_status": "unknown", "information_confidence": information_confidence(lead),
-               "verified_facts": [lead.get(k) for k in ("business_name", "industry", "address") if lead.get(k)],
-               "unknowns": [k for k in ("website", "email", "whatsapp_registration") if not lead.get(k)]}
-    return {"draft": odb.create_whatsapp_draft({"lead_id": req.lead_id, "phone": phone, "body": req.body, "context": context})}
-
-
-@router.patch("/api/discovery/whatsapp-drafts/{draft_id}")
-def whatsapp_draft_update(draft_id: int, patch: dict):
-    if set(patch) - {"body", "status"}:
-        raise HTTPException(422, "Only body and review status may be edited.")
-    allowed = {"AWAITING_REVIEW", "APPROVED", "SKIPPED"}
-    status = str(patch.get("status", "AWAITING_REVIEW")).upper()
-    if status not in allowed:
-        raise HTTPException(422, "Invalid WhatsApp draft review status.")
-    body = str(patch.get("body", "")).strip()
-    if "body" in patch and (not body or len(body) > 4000):
-        raise HTTPException(422, "Message must be 1-4000 characters.")
-    from database.db import con
-    with con() as connection:
-        connection.execute("UPDATE whatsapp_drafts SET body=COALESCE(?,body),status=?,updated_at=? WHERE id=?",
-                           (body if "body" in patch else None, status, now_iso(), draft_id))
-        connection.commit()
-    draft = next((item for item in odb.whatsapp_drafts() if item["id"] == draft_id), None)
-    if not draft:
-        raise HTTPException(404, "WhatsApp draft not found.")
-    return {"draft": draft, "send_enabled": False}
 
 
 def _call(fn, *args, **kwargs):
@@ -755,8 +713,6 @@ def discovery_drafts_generate(req: GenerateIn):
         account = _call(accounts.get_account, req.sender_account_id, False)
         if not account.get("is_active"):
             raise HTTPException(422, "Selected sending account is disabled.")
-    if req.channel == "CONTACT":
-        raise HTTPException(422, "Contact Leads are reserved for a future contact workflow and cannot receive email drafts.")
     return drafts_generate(req)
 
 

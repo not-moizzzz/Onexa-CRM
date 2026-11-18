@@ -57,6 +57,7 @@ from database import outreach_db
 from database.outreach_db import (campaign_overview, drafts_for_leads, init_outreach,
                                   recover_campaign_executions, recover_queue_jobs)  # noqa: E402
 from mailer import accounts  # noqa: E402
+from leads.discovery import classify_lead  # noqa: E402
 import auth  # noqa: E402
 from api.auth_routes import router as auth_router, admin_router  # noqa: E402
 from api.auth_routes import require_active_admin  # noqa: E402
@@ -303,13 +304,20 @@ STATUS_GROUPS = {
 }
 
 
+def _current_lead_category(lead):
+    """Expose current email eligibility without rewriting historical records."""
+    saved_site_status = str(lead.get("website_status") or "").lower()
+    site_state = True if saved_site_status == "accessible" else False if saved_site_status in {"unavailable", "missing"} else None
+    return {**lead, **classify_lead(lead, website_accessible=site_state)}
+
+
 @app.get("/api/leads")
 def list_leads(status: Optional[str] = None):
     """All leads (ordered by score, like the original 'Qualified Leads' table),
     optionally filtered by lead_status (comma separated)."""
     if status:
-        return {"leads": get_by_status([s.strip() for s in status.split(",") if s.strip()])}
-    return {"leads": get_all()}
+        return {"leads": [_current_lead_category(lead) for lead in get_by_status([s.strip() for s in status.split(",") if s.strip()])]}
+    return {"leads": [_current_lead_category(lead) for lead in get_all()]}
 
 
 @app.get("/api/leads/qualified")
@@ -595,7 +603,7 @@ def get_lead(lead_id: int):
     r = get_by_ids([lead_id])
     if not r:
         raise HTTPException(404, "Lead not found")
-    return r[0]
+    return _current_lead_category(r[0])
 
 
 # ============================================================

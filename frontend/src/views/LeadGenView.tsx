@@ -22,7 +22,6 @@ const SOURCE_ORDER = ["Foursquare", "OpenStreetMap", "Overture Maps"];
 const LEAD_SECTIONS = [
   ["WITH_WEBSITE_EMAIL", "Businesses With Websites"],
   ["WITHOUT_WEBSITE_EMAIL", "Businesses Without Websites"],
-  ["WEBSITE_ONLY", "Website Only"],
   ["DISCARDED_NO_WEBSITE_EMAIL", "Discarded"],
 ] as const;
 const PENDING_CAMPAIGN_KEY = "onexa.pending-discovery-campaign";
@@ -309,14 +308,13 @@ export default function LeadGenView() {
   const leads = useMemo(() => result?.leads || partial?.leads || [], [result, partial]);
   const categorizedLeads = useMemo(() => leads.map((lead) => ({
     ...lead,
-    website_email_section: lead.website_email_section || (lead.has_website
-      ? (lead.has_email ? "WITH_WEBSITE_EMAIL" : "WEBSITE_ONLY")
-      : (lead.has_email ? "WITHOUT_WEBSITE_EMAIL" : "DISCARDED_NO_WEBSITE_EMAIL")),
+    website_email_section: lead.website_email_section || (lead.has_email
+      ? (lead.has_website ? "WITH_WEBSITE_EMAIL" : "WITHOUT_WEBSITE_EMAIL")
+      : "DISCARDED_NO_WEBSITE_EMAIL"),
   })), [leads]);
   const categoryCounts = useMemo(() => ({
     WITH_WEBSITE_EMAIL: categorizedLeads.filter((lead) => lead.website_email_section === "WITH_WEBSITE_EMAIL").length,
     WITHOUT_WEBSITE_EMAIL: categorizedLeads.filter((lead) => lead.website_email_section === "WITHOUT_WEBSITE_EMAIL").length,
-    WEBSITE_ONLY: categorizedLeads.filter((lead) => lead.website_email_section === "WEBSITE_ONLY").length,
     DISCARDED_NO_WEBSITE_EMAIL: categorizedLeads.filter((lead) => lead.website_email_section === "DISCARDED_NO_WEBSITE_EMAIL").length,
   }), [categorizedLeads]);
   const visibleLeads = useMemo(() => resultSection === "ALL" ? categorizedLeads : categorizedLeads.filter((lead) => lead.website_email_section === resultSection), [categorizedLeads, resultSection]);

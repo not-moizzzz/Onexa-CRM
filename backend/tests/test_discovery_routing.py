@@ -14,15 +14,15 @@ class DiscoveryRoutingTests(unittest.TestCase):
     def test_exact_routing_matrix(self):
         self.assertEqual(self.route("https://site.test", "a@b.test", "1", accessible=True), "WEBSITE")
         self.assertEqual(self.route("https://site.test", "a@b.test", "", accessible=True), "WEBSITE")
-        self.assertEqual(self.route("https://site.test", "", "1", accessible=True), "CONTACT")
+        self.assertEqual(self.route("https://site.test", "", "1", accessible=True), "DISCARDED")
         self.assertEqual(self.route("https://site.test", "", "", accessible=True), "DISCARDED")
         self.assertEqual(self.route("", "a@b.test", "1"), "EMAIL")
         self.assertEqual(self.route("", "a@b.test", ""), "EMAIL")
-        self.assertEqual(self.route("", "", "1"), "CONTACT")
+        self.assertEqual(self.route("", "", "1"), "DISCARDED")
         self.assertEqual(self.route("", "", ""), "DISCARDED")
 
     def test_invalid_email_and_failed_website_are_unavailable(self):
-        self.assertEqual(self.route("https://site.test", "bad", "1"), "CONTACT")
+        self.assertEqual(self.route("https://site.test", "bad", "1"), "DISCARDED")
         self.assertEqual(self.route("https://site.test", "a@b.test", "1", accessible=False), "EMAIL")
         self.assertEqual(self.route("https://site.test", "a@b.test", "1"), "EMAIL")
         self.assertFalse(usable_email("a@example.com"))
@@ -37,9 +37,9 @@ class DiscoveryRoutingTests(unittest.TestCase):
         cases = [
             ({"website": "https://site.test", "email": "x@y.test", "email_status": "VALID"}, True, "WEBSITE"),
             ({"website": "", "email": "x@y.test", "email_status": "VERIFIED"}, None, "EMAIL"),
-            ({"website": "https://site.test", "email": "bad", "phone": "123", "email_status": "INVALID"}, True, "CONTACT"),
+            ({"website": "https://site.test", "email": "bad", "phone": "123", "email_status": "INVALID"}, True, "DISCARDED"),
             ({"email": "", "phone": ""}, None, "DISCARDED"),
-            ({"email": "x@y.test", "email_status": "UNKNOWN", "phone": "123"}, None, "CONTACT"),
+            ({"email": "x@y.test", "email_status": "UNKNOWN", "phone": "123"}, None, "DISCARDED"),
         ]
         for lead, accessible, expected in cases:
             result = classify_lead(lead, website_accessible=accessible)
@@ -87,9 +87,9 @@ class DiscoveryRoutingTests(unittest.TestCase):
                 by_name = {row["business_name"]: row for row in all_rows.json()["leads"]}
                 for name in ("Web Co", "Email Co", "Phone Co", "No Contact Co"):
                     self.assertIn(name, by_name)
-                self.assertEqual(by_name["Phone Co"]["business_lead_type"], "CONTACT")
-                self.assertEqual({row["business_lead_type"] for row in by_name.values()}, {"WEBSITE", "EMAIL", "CONTACT", "DISCARDED"})
-                self.assertEqual(sum(1 for row in by_name.values() if row["business_lead_type"] in {"WEBSITE", "EMAIL", "CONTACT", "DISCARDED"}), len(by_name))
+                self.assertEqual(by_name["Phone Co"]["business_lead_type"], "DISCARDED")
+                self.assertEqual({row["business_lead_type"] for row in by_name.values()}, {"WEBSITE", "EMAIL", "DISCARDED"})
+                self.assertEqual(sum(1 for row in by_name.values() if row["business_lead_type"] in {"WEBSITE", "EMAIL", "DISCARDED"}), len(by_name))
         finally:
             object.__setattr__(config_settings.settings, "database_path", original)
             object.__setattr__(config_settings.settings, "auth_enabled", original_auth)

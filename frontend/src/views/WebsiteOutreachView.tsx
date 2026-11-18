@@ -10,7 +10,7 @@ import { useAppState } from "@/lib/app-state";
 import { api, ApiError } from "@/lib/api";
 import { formatDate, websiteHref } from "@/lib/format";
 import { useJob } from "@/lib/app-state";
-import type { WebsiteBatchRow, WebsiteRecent, WebsiteResult, Job, WebsiteBatchResult, WebsiteDraftBatchResult, Draft } from "@/lib/types";
+import type { WebsiteBatchRow, WebsiteRecent, WebsiteResult, WebsiteEmailCandidate, Job, WebsiteBatchResult, WebsiteDraftBatchResult, Draft } from "@/lib/types";
 
 const errMsg = (e: unknown) => (e instanceof ApiError ? e.message : String(e));
 
@@ -30,6 +30,8 @@ export default function WebsiteOutreachView() {
   const [analyzing, setAnalyzing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<WebsiteResult | null>(null);
+  const [emailCandidates, setEmailCandidates] = useState<WebsiteEmailCandidate[]>([]);
+  const [emailAddInput, setEmailAddInput] = useState("");
   const [bulkUrls, setBulkUrls] = useState("");
   const [bulkRows, setBulkRows] = useState<WebsiteBatchRow[]>([]);
   const [bulkBusy, setBulkBusy] = useState(false);
@@ -50,6 +52,7 @@ export default function WebsiteOutreachView() {
   const [bulkWriteMessage, setBulkWriteMessage] = useState("");
   const [bulkDrafts, setBulkDrafts] = useState<Draft[]>([]);
   const [draftResults, setDraftResults] = useState<WebsiteDraftBatchResult["results"]>([]);
+  const [batchEmailChoice, setBatchEmailChoice] = useState<Record<number, string>>({});
   const [bulkCreateBusy, setBulkCreateBusy] = useState(false);
   const [sendConfirmOpen, setSendConfirmOpen] = useState(false);
 
@@ -190,12 +193,41 @@ export default function WebsiteOutreachView() {
     setResult(r);
     setError(null);
     setWriteMsg(null);
+    const found = r.site.contacts.email_candidates || (r.site.contacts.emails || []).map((email) => ({
+      email, source_url: "", source_urls: [], category: "general", syntax_valid: true,
+      verification_status: "not_independently_verified",
+    }));
+    setEmailCandidates(found);
+    setEmailAddInput("");
     const a = r.analysis;
     setRecipient(r.lead.email || r.site.contacts.emails[0] || "");
     setServiceId(r.intelligence.prospect_assessment?.selected_services?.[0]?.service_id || "");
     setOvDecision(r.intelligence.prospect_assessment?.prospect_suitability === "suitable" ? "not_relevant" : "relevant");
     setOvNote("");
     if (!url) setUrl(r.site.url);
+  };
+
+  const addEmailCandidate = () => {
+    const email = emailAddInput.trim();
+    if (!email) return;
+    const normalized = email.toLowerCase();
+    const syntaxValid = /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(normalized);
+    const candidate: WebsiteEmailCandidate = {
+      email: normalized,
+      source_url: "Added manually",
+      source_urls: [],
+      category: "manual",
+      syntax_valid: syntaxValid,
+      verification_status: "not_independently_verified",
+    };
+    setEmailCandidates((current) => current.some((item) => item.email.toLowerCase() === normalized) ? current : [...current, candidate]);
+    setRecipient(normalized);
+    setEmailAddInput("");
+  };
+
+  const removeEmailCandidate = (email: string) => {
+    setEmailCandidates((current) => current.filter((item) => item.email.toLowerCase() !== email.toLowerCase()));
+    if (recipient.toLowerCase() === email.toLowerCase()) setRecipient("");
   };
 
   useEffect(() => {
@@ -245,7 +277,7 @@ export default function WebsiteOutreachView() {
     if (urls.length > 50) return setError("Check at most 50 websites per batch.");
     setBulkBusy(true); setBatchProgress({ current: 0, total: urls.length, message: "Starting checks…" });
     setBatchJobProgress({ current: 0, total: urls.length, message: "Starting checks…" });
-    setBulkRows([]); setBulkWriteMessage(""); setError(null);
+    setBulkRows([]); setBatchEmailChoice({}); setBulkWriteMessage(""); setError(null);
     try {
       const imported = directoryImport.current ? "directory-import" : null;
       const source = directoryImport.current ? "directory-leads" : "manual";
@@ -305,7 +337,7 @@ export default function WebsiteOutreachView() {
   };
 
   const relevantRows = bulkRows.filter((row) => row.status === "QUALIFIED" && row.lead && row.analysis);
-  const eligibleRows = relevantRows.filter((row) => !!String(row.lead?.email || "").trim());
+  const eligibleRows = relevantRows.filter((row) => row.lead?.id != null && !!batchEmailChoice[row.lead.id]);
   const approvedDraftCount = bulkDrafts.filter((draft) => draft.status === "APPROVED").length;
   const visibleBatchRows = useMemo(() => bulkRows.filter((row) => {
     const draft = row.lead ? bulkDrafts.find((item) => item.lead_id === row.lead!.id) : null;
@@ -324,18 +356,32 @@ export default function WebsiteOutreachView() {
     if (!targets.length) return;
     setBulkCreateBusy(true); setBulkWriteMessage(""); setError(null);
     try {
-      const result = await api.createWebsiteDraftsBatch({
-        lead_ids: targets.map((row) => row.lead!.id as number), tone, instructions,
-        service_id: serviceId || undefined,
-        sender_account_id: account === "" ? null : account,
-      });
-      setDraftResults(result.results);
+      const results: WebsiteDraftBatchResult["results"] = [];
+      for (const row of targets) {
+        const leadId = row.lead!.id as number;
+        try {
+          const result = await api.websiteDraft(leadId, {
+            recipient_email: batchEmailChoice[leadId],
+            tone,
+            instructions,
+            service_id: serviceId || undefined,
+            sender_account_id: account === "" ? null : account,
+          });
+          results.push({ lead_id: leadId, status: result.existing ? "existing" : "created", draft: result.draft });
+        } catch (e) {
+          results.push({ lead_id: leadId, status: "skipped", reason: errMsg(e) });
+        }
+      }
+      const created = results.filter((item) => item.status === "created").length;
+      const existing = results.filter((item) => item.status === "existing").length;
+      const skipped = results.filter((item) => item.status === "skipped").length;
+      setDraftResults(results);
       const saved = await api.drafts(undefined, "WEBSITE-OUTREACH");
       const targetIds = new Set(targets.map((row) => row.lead!.id));
       const drafts = saved.drafts.filter((d) => targetIds.has(d.lead_id));
       setBulkDrafts(drafts.filter((d) => d.status !== "SENT" && d.status !== "CANCELLED"));
-      setBulkWriteMessage(`${result.created} new · ${result.existing} existing · ${result.skipped} skipped. Skipped rows show the reason. Review drafts below; only approved drafts can be sent.`);
-      if (result.created + result.existing > 0) setReviewOpen(true);
+      setBulkWriteMessage(`${created} new · ${existing} existing · ${skipped} skipped. Skipped rows show the reason. Review drafts below; only approved drafts can be sent.`);
+      if (created + existing > 0) setReviewOpen(true);
       loadRecent();
     } catch (e) { setError(errMsg(e)); }
     finally { setBulkCreateBusy(false); }
@@ -386,7 +432,7 @@ export default function WebsiteOutreachView() {
   const effective = overrideValue?.decision === "relevant" ? "suitable" : overrideValue?.decision === "not_relevant" ? "not_suitable" : assessment?.prospect_suitability;
   const stagesComplete = intelligence?.status === "complete" && Object.values(intelligence.stages || {}).filter((s) => s.status === "succeeded").length >= 4;
   const selectedService = assessment?.selected_services?.find((s) => s.service_id === serviceId) || assessment?.selected_services?.[0];
-  const websiteEmails = result?.site.contacts.emails || [];
+  const websiteEmails = emailCandidates.map((item) => item.email);
   const services = refs.options?.services || [];
 
   return (
@@ -534,13 +580,39 @@ export default function WebsiteOutreachView() {
             </Alert>
           )}
 
+          {result && <Card title={`Email discovery · ${emailCandidates.length} address${emailCandidates.length === 1 ? "" : "es"}`} description="Review public website findings before using an address. Finding an address or passing syntax checks does not confirm that its inbox exists or can receive mail.">
+            {result.site.javascript_rendered && <p className="mb-3 text-xs text-slate-500">JavaScript rendering was used to inspect this site.</p>}
+            {result.site.rendering_error && <p className="mb-3 text-xs text-amber-700">JavaScript fallback note: {result.site.rendering_error}</p>}
+            {emailCandidates.length ? <div className="divide-y divide-slate-100 rounded-lg border border-slate-200">
+              {emailCandidates.map((candidate) => {
+                const candidateEmail = candidate.email;
+                const sources = candidate.source_urls?.length ? candidate.source_urls : candidate.source_url ? [candidate.source_url] : [];
+                const selected = recipient.toLowerCase() === candidateEmail.toLowerCase();
+                return <div key={candidateEmail.toLowerCase()} className="flex flex-wrap items-start gap-3 p-3 text-sm">
+                  <div className="min-w-0 flex-1">
+                    <p className="break-all font-medium text-slate-900">{candidateEmail}</p>
+                    <p className="mt-1 text-xs text-slate-600">Category: {candidate.category || "general"} · Syntax: {candidate.syntax_valid === false ? "invalid" : "valid"} · Inbox: not independently verified</p>
+                    <p className="mt-1 text-xs text-slate-500">{candidate.category === "manual" ? "Added manually" : "Found on:"} {sources.length ? sources.map((source) => <a key={source} className="mr-2 break-all text-brand-700 underline" href={websiteHref(source)} target="_blank" rel="noreferrer">{source}</a>) : candidate.category === "manual" ? "" : "Source page not recorded"}</p>
+                  </div>
+                  <Button type="button" variant={selected ? "success" : "secondary"} className="px-3 py-1.5 text-xs" onClick={() => setRecipient(selected ? "" : candidateEmail)}>{selected ? "Selected · clear" : "Use address"}</Button>
+                  <Button type="button" variant="ghost" className="px-2 py-1.5 text-xs" onClick={() => removeEmailCandidate(candidateEmail)}>Remove</Button>
+                </div>;
+              })}
+            </div> : <p className="text-sm text-slate-600">No public email address was found in the pages that could be accessed.</p>}
+            <div className="mt-3 flex flex-wrap gap-2">
+              <input aria-label="Add an email address manually" className={`${inputCls} min-w-[16rem] flex-1`} value={emailAddInput} onChange={(e) => setEmailAddInput(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); addEmailCandidate(); } }} placeholder="Add another email address" />
+              <Button type="button" variant="secondary" onClick={addEmailCandidate} disabled={!emailAddInput.trim()}>Add address</Button>
+            </div>
+            <p className="mt-2 text-xs text-slate-500">Selecting, adding, or removing addresses changes this review only. Stored research history remains intact.</p>
+          </Card>}
+
           {bulkRows.length > 0 && <Card title={`2. Review website results${batchId ? ` · ${batchId.slice(0, 8)}` : ""}`} description={`${bulkRows.filter((r) => r.status === "QUALIFIED").length} relevant · ${bulkRows.filter((r) => r.status === "REJECTED").length} not relevant · ${bulkRows.filter((r) => r.status === "REVIEW").length} need review · ${bulkRows.filter((r) => r.status === "NO_EMAIL").length} no email · ${bulkRows.filter((r) => r.status === "FAILED").length} failed`} actions={<>
             <select aria-label="Filter website results" className="rounded-lg border border-slate-300 px-3 py-2 text-sm" value={batchFilter} onChange={(e) => setBatchFilter(e.target.value)}>
               <option value="qualified">Relevant</option><option value="rejected">Not relevant</option><option value="review">Insufficient information</option><option value="draft-ready">Draft ready</option><option value="sent">Sent</option><option value="sending-failed">Sending failed</option><option value="no-email">No email found</option><option value="failed">Failed website checks</option><option value="all">All batch results</option>
             </select>
             <Button variant="secondary" onClick={() => setReviewOpen(true)} disabled={!bulkDrafts.length}>Review / edit ({bulkDrafts.length})</Button>
             <Button variant="danger" onClick={() => { setSendConfirmOpen(true); setReviewOpen(false); }} disabled={!approvedDraftCount || sender.starting || sender.job.running}>Send approved ({approvedDraftCount})</Button>
-            <Button onClick={writeBulk} loading={bulkCreateBusy} disabled={!eligibleRows.length}>Generate drafts ({eligibleRows.length})</Button>
+            <Button onClick={writeBulk} loading={bulkCreateBusy} disabled={!eligibleRows.length}>Generate selected drafts ({eligibleRows.length})</Button>
           </>}>
             {bulkWriteMessage && <Alert tone="info">{bulkWriteMessage}</Alert>}
             <Field label="Service to offer for drafts" htmlFor="w-bulk-service" hint="Choose one service for this batch; an individual website recommendation is used when available if left blank.">
@@ -553,6 +625,15 @@ export default function WebsiteOutreachView() {
               {visibleBatchRows.map((row, i) => {
                 const id = row.lead?.id as number | undefined;
                 const draft = row.lead ? bulkDrafts.find((item) => item.lead_id === id) : null;
+                const candidates: WebsiteEmailCandidate[] = row.site?.contacts.email_candidates?.length
+                  ? row.site.contacts.email_candidates
+                  : row.site?.contacts.emails?.length
+                    ? row.site.contacts.emails.map((email) => ({ email, category: "general", syntax_valid: true, verification_status: "not_independently_verified" }))
+                    : row.lead?.email
+                      ? [{ email: row.lead.email, category: "saved record", syntax_valid: true, verification_status: "not_independently_verified" }]
+                      : [];
+                const chosenEmail = id == null ? "" : batchEmailChoice[id] || "";
+                const chosenCandidate = candidates.find((candidate) => candidate.email.toLowerCase() === chosenEmail.toLowerCase());
                 const statusLabel = row.status === "QUALIFIED" ? "RELEVANT" : row.status === "REJECTED" ? "NOT RELEVANT" : row.status === "REVIEW" ? "INSUFFICIENT INFORMATION" : row.status === "NO_EMAIL" ? "NO EMAIL FOUND" : row.status === "FAILED" ? "FAILED - RETRY" : row.status;
                 return <div key={`${row.url}-${i}`} className="flex flex-wrap items-center gap-3 px-3 py-2.5 text-sm">
                   <div className="min-w-0 flex-1">
@@ -561,6 +642,17 @@ export default function WebsiteOutreachView() {
                     {row.lead?.email && <p className="text-xs text-slate-600">{row.lead.email}</p>}
                     {row.error && <p className="text-xs text-rose-700">{row.error}</p>}
                     {draftResults.find((item) => item.lead_id === id && item.status === "skipped")?.reason && <p className="text-xs text-amber-700">Draft skipped: {draftResults.find((item) => item.lead_id === id && item.status === "skipped")?.reason}</p>}
+                    {row.status === "QUALIFIED" && id != null && <div className="mt-2 grid gap-1 sm:max-w-xl">
+                      <label className="text-xs font-medium text-slate-700" htmlFor={`batch-recipient-${id}`}>Review and choose an email address</label>
+                      <select id={`batch-recipient-${id}`} className={`${inputCls} py-2`} value={chosenEmail} onChange={(event) => setBatchEmailChoice((current) => ({ ...current, [id]: event.target.value }))}>
+                        <option value="">Choose an address before generating a draft</option>
+                        {candidates.map((candidate) => <option key={candidate.email.toLowerCase()} value={candidate.email}>{candidate.email} · {candidate.category || "general"} · {candidate.syntax_valid === false ? "invalid syntax" : "syntax valid"}</option>)}
+                      </select>
+                      {chosenCandidate && <p className="text-xs text-slate-500">Source: {chosenCandidate.source_url ? <a className="break-all text-brand-700 underline" href={websiteHref(chosenCandidate.source_url)} target="_blank" rel="noreferrer">{chosenCandidate.source_url}</a> : "not recorded"} · Not independently verified.
+                        {chosenCandidate.source_urls?.length ? <> Also found on {chosenCandidate.source_urls.filter((source) => source !== chosenCandidate.source_url).map((source) => <a key={source} className="ml-1 break-all text-brand-700 underline" href={websiteHref(source)} target="_blank" rel="noreferrer">{source}</a>)}</> : null}
+                      </p>}
+                      <a className="w-fit text-xs text-brand-700 underline" href={`/website-outreach?leadId=${id}`}>Review all findings / add an address</a>
+                    </div>}
                   </div>
                   <Badge value={statusLabel} />
                   <Badge value={draft?.status || (row.status === "QUALIFIED" ? "NO DRAFT" : "—")} />

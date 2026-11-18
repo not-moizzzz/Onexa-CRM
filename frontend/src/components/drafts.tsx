@@ -749,6 +749,10 @@ export function useDraftSender(onDone?: () => void) {
       if (r) {
         const s = r.summary;
         if (s.queued != null) {
+          if (s.queued === 0) {
+            toast.warning(`No emails were added to the queue. ${s.skipped} draft(s) were skipped; see the send result for details.`, "Nothing queued");
+            return;
+          }
           toast.info(`${s.queued} email job${s.queued === 1 ? "" : "s"} added to the campaign queue.`, "Added to queue");
           return;
         }
