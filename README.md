@@ -119,7 +119,7 @@ and redeploying the frontend.
    is a relevant prospect (with quotes checked against the website) and writes
    a context-based email only for relevant companies.
 5. **Manual Email.** Only have an email address? Write a general
-   introduction to US Archit; nothing is assumed about the recipient.
+   introduction to ONEXA; nothing is assumed about the recipient.
 6. **Campaign History.** Every campaign with its ready / sent / failed counts
    and every email sent or dry-run.
 7. **Settings.** Sending accounts, email & AI settings (including whether

@@ -621,7 +621,7 @@ export default function LeadGenView() {
                   <label className="mt-3 flex items-center gap-2 text-sm"><input type="checkbox" checked={emailEligible.length > 0 && emailEligible.every((lead) => selectedOutreach.includes(Number(lead.id)))} onChange={(event) => { setCampaignError(null); setSelectedOutreach(event.target.checked ? emailEligible.map((lead) => Number(lead.id)) : []); }} />Select all email-eligible businesses</label>
                   <div className="mt-2 max-h-40 overflow-auto space-y-1">{emailEligible.map((lead) => <label key={lead.id} className="flex items-center gap-2 text-xs"><input type="checkbox" checked={selectedOutreach.includes(Number(lead.id))} onChange={(event) => { setCampaignError(null); setSelectedOutreach((current) => event.target.checked ? [...new Set([...current, Number(lead.id)])] : current.filter((id) => id !== Number(lead.id))); }} />{lead.business_name} · {LEAD_SECTIONS.find(([key]) => key === lead.website_email_section)?.[1]} · {lead.email}</label>)}</div>
                 </div>
-                <Button onClick={startDiscoveryCampaign} loading={startingCampaign} disabled={busy || startingCampaign || !selectedEmailLeads.length} data-testid="prepare-outreach">
+              <Button onClick={startDiscoveryCampaign} loading={startingCampaign} disabled={busy || startingCampaign || !selectedEmailLeads.length} data-testid="prepare-outreach">
                   {`Set Up Campaign (${selectedEmailLeads.length})`}
                 </Button>
               </div>

@@ -131,7 +131,7 @@ def _check_service(service_id, required=False):
     sid = str(service_id or "").strip()
     if not sid:
         if required:
-            raise OutreachError("Choose the US Archit service to offer.")
+            raise OutreachError("Choose the ONEXA service to offer.")
         return "", ""
     s = service_knowledge.get(sid)
     if not s:
@@ -491,7 +491,10 @@ def _effective_suitability(a):
 
 def _recommended_service_id(a):
     selected = (a.get("prospect_assessment") or {}).get("selected_services") or []
-    return str(selected[0].get("service_id")) if selected and selected[0].get("service_id") else ""
+    if not selected or not selected[0].get("service_id"):
+        return ""
+    sid = str(selected[0]["service_id"])
+    return sid if service_knowledge.get(sid) else ""
 
 
 def create_website_draft(lead_id, recipient_email, service_id=None, tone="", instructions="",

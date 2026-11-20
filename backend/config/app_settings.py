@@ -151,12 +151,25 @@ def update(patch):
 def identity():
     """Sender identity for prompts and signatures."""
     s = get_all()
+    configured_company = str(s["sender_company"] or settings.sender_company or "").strip()
+    if configured_company.casefold() in {"us archit llc", "fine estimating llc", "fine estimating llc / us archit llc"}:
+        configured_company = "ONEXA"
+    configured_name = str(s["sender_name"] or settings.sender_name or "").strip()
+    if not configured_name:
+        configured_name = "ONEXA Team"
+    configured_title = str(s["sender_title"] or settings.sender_title or "").strip()
+    sender_website = str(s["sender_website"] or settings.sender_website or "").strip()
+    if any(token in sender_website.casefold() for token in ("usarchit", "fineestimating")):
+        sender_website = ""
+    sender_email = str(s["sender_email"] or settings.sender_email or "").strip()
+    if any(token in sender_email.casefold() for token in ("usarchit", "fineestimating")):
+        sender_email = ""
     return {
-        "name": s["sender_name"] or settings.sender_name,
-        "title": s["sender_title"] or settings.sender_title,
-        "company": s["sender_company"] or settings.sender_company,
-        "website": s["sender_website"] or settings.sender_website,
-        "email": s["sender_email"] or settings.sender_email,
+        "name": configured_name,
+        "title": configured_title,
+        "company": configured_company or "ONEXA",
+        "website": sender_website,
+        "email": sender_email,
     }
 
 

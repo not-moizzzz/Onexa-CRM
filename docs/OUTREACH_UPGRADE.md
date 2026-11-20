@@ -77,7 +77,7 @@ before this change have no campaign and are grouped per send run, as before.
 
 ## 3. The two manual workflows
 
-**Website-Based Smart Outreach** — *"Analyze a company's website, assess its relevance to US Archit, and
+**Website-Based Smart Outreach** – *"Analyze a company's website, assess its relevance to ONEXA, and
 generate a context-based email."*
 1. URL is validated (http/https only; private/loopback addresses refused).
 2. Up to 6 pages are read. Unreachable site → **Insufficient information** (no AI call; explanation says
@@ -91,7 +91,7 @@ generate a context-based email."*
    what you know and analyse again.
 5. Override: "Relevant / Not relevant" + required reason, shown next to the AI's decision; removable.
 
-**Manual Email Generator** — *"Create a general introduction to US Archit's services using the
+**Manual Email Generator** – *"Create a general introduction to ONEXA's services using the
 recipient's email address and any additional details you provide."* Email required; name, company,
 industry, notes, service focus, purpose, tone optional. The prompt lists only what was typed and forbids
 claiming knowledge of the recipient. If the text still says "I noticed / your website / your recent
@@ -267,4 +267,3 @@ search starts a clean pipeline stage instead of re-processing the whole table.
 **Tests:** `T02Search.test_c`/`test_d` assert the batch is stamped and reported; `T03Qualify` asserts the
 run is scoped to the latest batch; `T06Send.test_f` asserts a seeded lead from an earlier batch is not
 re-qualified. Full suite: **71 tests, all pass**.
-

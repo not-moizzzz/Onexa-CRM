@@ -47,6 +47,7 @@ from config import app_settings
 from config.settings import settings
 from database import outreach_db as odb
 from database.db import campaign_exists, get_by_ids, log_email, update_lead_fields
+from ai import service_knowledge
 from leads.discovery import classify_lead, information_confidence, usable_email, website_accessible
 from mailer import accounts
 from mailer.smtp_sender import SMTPMailer, is_permanent_recipient_error, is_safe_temporary_rejection
@@ -124,6 +125,9 @@ def build_content(lead, recipient_type, proposal_id, account_id, ai=None,
     s = app_settings.get_all()
     ctx = ctx or {}
     proposal = _proposals_by_id().get(str(proposal_id or ""))
+    if proposal and not service_knowledge.get(proposal.get("id")):
+        proposal = None
+        proposal_id = None
     ident = _identity_for(account_id)
     email = str(recipient_email or lead.get("email") or "").strip().lower()
     history = odb.contact_history([email]).get(email)
@@ -137,17 +141,17 @@ def build_content(lead, recipient_type, proposal_id, account_id, ai=None,
 
     def fallback():
         if kind == "manual":
-            return general_intro_email(recipient_name(lead), ident, proposal_id)
+            return general_intro_email(recipient_name(lead), ident, proposal_id if service_knowledge.get(proposal_id) else None)
         if ctx.get("discovery_channel") in {"WEBSITE", "EMAIL"}:
             name = str(lead.get("contact_name") or "there").strip()
             business = str(lead.get("business_name") or "your business").strip()
             facts = ctx.get("verified_facts") or []
             observation = str(facts[0])[:160] if facts else f"I came across your business listing in {lead.get('city') or lead.get('state') or lead.get('country') or 'your area'}"
             subject = f"A quick idea for {business}"
-            body = (f"Hi {name},\n\n{observation}. I’m reaching out from {ident.get('company') or 'ONEXA'} "
-                    "to introduce our work helping businesses explore practical ways to grow, work more intelligently, "
-                    "and simplify repetitive tasks with tailored software, AI, and automation. If useful, would you be "
-                    "open to a brief conversation about opportunities that may fit your business?\n\n"
+            body = (f"Hi {name},\n\n{observation}. I’m reaching out from {ident.get('company') or 'ONEXA'}. "
+                    "We do not yet have enough verified context to recommend a specific service. If your team is "
+                    "exploring a software, web, AI, or automation goal, would you be open to sharing a little more "
+                    "about it so we can assess whether there is a fit?\n\n"
                     f"{ident.get('name') or 'ONEXA Team'}\n{ident.get('company') or 'ONEXA'}")
             return subject, body
         return template_email(lead, load_template(), ident, proposal)
@@ -173,7 +177,7 @@ def build_content(lead, recipient_type, proposal_id, account_id, ai=None,
                 subject = f"Introduction for {lead.get('business_name') or 'your business'}"
                 body = finish(ai, prompt, recipient_name(lead), ident, part, current)[1]
             else:
-                lines = _json_list(lead.get("proposal_lines")) if str(lead.get("proposal_id") or "") == str(proposal_id or "") else []
+                lines = _json_list(lead.get("proposal_lines")) if proposal and str(lead.get("proposal_id") or "") == str(proposal_id or "") else []
                 subject, body = generate_email(
                     ai, lead, identity=ident, recipient_type=recipient_type,
                     proposal=proposal, proposal_lines=lines,
@@ -193,6 +197,9 @@ def build_content(lead, recipient_type, proposal_id, account_id, ai=None,
 
 def _context(lead, rtype, rsource, evidence, proposal_id, history):
     proposal = _proposals_by_id().get(str(proposal_id or ""))
+    if proposal and not service_knowledge.get(proposal.get("id")):
+        proposal = None
+        proposal_id = ""
     return {
         "recipient_type_label": recipient_strategy.label(rtype),
         "recipient_type_source": rsource,
@@ -200,7 +207,7 @@ def _context(lead, rtype, rsource, evidence, proposal_id, history):
         "prospect_fit": lead.get("prospect_fit") or "uncertain",
         "fit_reason": lead.get("fit_reason") or "",
         "proposal_category": proposal.get("category", "") if proposal else "",
-        "proposal_lines": _json_list(lead.get("proposal_lines")),
+        "proposal_lines": _json_list(lead.get("proposal_lines")) if proposal else [],
         "lead_score": lead.get("lead_score"),
         "lead_status": lead.get("lead_status"),
         "industry": lead.get("industry") or "",
@@ -221,6 +228,10 @@ def _ai_notes(lead):
         except ValueError:
             ai = {}
     if not isinstance(ai, dict) or ai.get("error"):
+        return {}
+    active_names = {item["category"].casefold() for item in service_knowledge.services()}
+    service_name = " ".join(str(ai.get(k) or "") for k in ("recommended_proposal", "proposal_category", "services")).casefold()
+    if not active_names or (service_name and not any(name in service_name for name in active_names)):
         return {}
     return {k: ai.get(k) for k in ("relevant", "personalization", "possible_pain_point", "reason") if ai.get(k) is not None}
 
@@ -263,6 +274,7 @@ def generate_drafts(lead_ids, sender_account_id=None, recipient_type=None,
 
     created = []
     for i, lead in enumerate(leads, start=1):
+        lead["ai_analysis"] = _ai_notes(lead)
         name, email = lead.get("business_name", ""), str(lead.get("email") or "").strip()
         progress(i - 1, len(leads), f"Drafting {i}/{len(leads)}: {name}")
 
@@ -337,8 +349,17 @@ def generate_drafts(lead_ids, sender_account_id=None, recipient_type=None,
                                                 "recipient_type_evidence": evidence})
             lead["recipient_type"] = rtype
 
-            pid = str(proposal_id) if forced_proposal else str(lead.get("proposal_id") or "")
-            category = forced_proposal.get("category", "") if forced_proposal else (lead.get("proposal_category") or "")
+            active_services = service_knowledge.services()
+            active_ids = {str(item["id"]) for item in active_services}
+            candidate_id = str(proposal_id) if forced_proposal else str(lead.get("proposal_id") or "")
+            if candidate_id and candidate_id not in active_ids:
+                log(f"Ignoring legacy service ID {candidate_id} for {name}; selecting only from the active ONEXA catalog.")
+                candidate_id = ""
+            pid = candidate_id or ""
+            category = (
+                forced_proposal.get("category", "") if forced_proposal and pid
+                else next((item["category"] for item in active_services if str(item["id"]) == pid), "")
+            )
             ctx = _context(lead, rtype, rsource, evidence, pid, h)
             ctx.update(kind="bulk", tone=tone or "")
             if lead_channel in {"WEBSITE", "EMAIL"}:
@@ -626,6 +647,12 @@ def check(d):
 # Claims the company can't make, and (for the manual generator) phrases that
 # pretend we researched the recipient.
 _GUARANTEE = re.compile(r"\bguarantee[ds]?\b|\bwill (definitely |surely )?be approved\b|\bapproval is assured\b", re.I)
+_LEGACY_BUSINESS = re.compile(
+    r"\b(us archit|fine estimating|architectural drafting|architectural plans|structural engineering|"
+    r"structural drafting|cad conversion|permit drawings|building design|shop drawings|bim/revit|"
+    r"alan adam|customer success specialist|structural engineering consultant|mason caldwell|buildaxis)\b",
+    re.I,
+)
 _ASSUMED = re.compile(r"\b(i|we)('ve| have)? (noticed|saw|seen|came across|come across|was impressed|were impressed|"
                       r"reviewed|looked at)\b|\byour (website|recent projects?|portfolio|work on)\b", re.I)
 
@@ -633,8 +660,9 @@ _ASSUMED = re.compile(r"\b(i|we)('ve| have)? (noticed|saw|seen|came across|come 
 def content_warnings(text, kind="bulk"):
     out = []
     if _GUARANTEE.search(text or ""):
-        out.append("The email mentions a guarantee or assured approval. US Archit can't guarantee approvals, "
-                   "prices or dates; please reword it.")
+        out.append("The email mentions a guarantee or assured outcome. ONEXA cannot guarantee business, savings, or performance outcomes; please reword it.")
+    if _LEGACY_BUSINESS.search(text or ""):
+        out.append("The email contains a legacy service or company reference that is not part of ONEXA's current offering. Please regenerate or reword it.")
     if kind == "manual" and _ASSUMED.search(text or ""):
         out.append("The email suggests we know the recipient's website or projects, but this is a general "
                    "introduction. Please reword that sentence.")

@@ -6,12 +6,9 @@ def state_matches(l,state):
  return want in ' '.join(str(l.get(k,'')) for k in ['state','city','country']).lower() or lead_state==STATE_CODES.get(want,want) or STATE_CODES.get(lead_state,lead_state)==STATE_CODES.get(want,want)
 QUALIFY_THRESHOLD=40
 
-# Broad business-type aliases for the requested professional-services lead
-# pool. These let related architecture firms qualify even when the user's
-# search phrase differs from the category text returned by the provider.
-SEARCH_RELEVANCE_GROUPS = (
-    ("architect", "architects", "architectural", "architecture"),
-)
+# Keep broad category matching disabled: active qualification requires a match
+# to the search term rather than inheriting the retired architecture lead pool.
+SEARCH_RELEVANCE_GROUPS = ()
 
 
 def _search_matches(text, keyword):
@@ -20,7 +17,10 @@ def _search_matches(text, keyword):
     if phrase and phrase in text:
         return True
     tokens = [token for token in phrase.split() if len(token) > 2]
-    if tokens and any(token in text for token in tokens):
+    # Ignore generic tokens that create unrelated matches such as "AI" or
+    # "web"; use the whole phrase or sufficiently specific tokens only.
+    specific = [token for token in tokens if len(token) >= 4 and token not in {"with", "from", "into", "business", "company", "service", "services"}]
+    if specific and all(token in text for token in specific):
         return True
     return any(any(alias in text for alias in group) and any(alias in phrase for alias in group)
                for group in SEARCH_RELEVANCE_GROUPS)

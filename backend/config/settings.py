@@ -132,14 +132,14 @@ class Settings:
     # --- Sending (original) ---
     max_emails_per_run: int = min(max(1, _int("MAX_EMAILS_PER_RUN", 100)), 100)
     dry_run: bool = b(os.getenv("DRY_RUN", "true"), True)
-    sender_name: str = os.getenv("SENDER_NAME", "Your Name")
+    sender_name: str = os.getenv("SENDER_NAME", "ONEXA Team")
     user_agent: str = os.getenv("USER_AGENT", "B2BLeadAutomationWeek1/0.1")
 
-    # --- Sender identity / signature (new; defaults = previous hardcoded signature) ---
-    sender_title: str = os.getenv("SENDER_TITLE", "Project Lead")
-    sender_company: str = os.getenv("SENDER_COMPANY", "US Archit LLC")
-    sender_website: str = os.getenv("SENDER_WEBSITE", "www.usarchit.com/")
-    sender_email: str = os.getenv("SENDER_EMAIL", "contact@usarchit.com")
+    # --- ONEXA sender identity / signature defaults ---
+    sender_title: str = os.getenv("SENDER_TITLE", "")
+    sender_company: str = os.getenv("SENDER_COMPANY", "ONEXA")
+    sender_website: str = os.getenv("SENDER_WEBSITE", "")
+    sender_email: str = os.getenv("SENDER_EMAIL", "")
 
     # --- Paths (new; defaults = original relative locations, made absolute) ---
     database_path: Path = _path("DATABASE_PATH", BACKEND_DIR / "data" / "leads.db")

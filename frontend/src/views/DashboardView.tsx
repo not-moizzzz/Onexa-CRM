@@ -33,7 +33,7 @@ const WORKFLOW = [
   {
     href: "/manual-email",
     title: "Manual Email",
-    text: "Write a general introduction to US Archit's services for a recipient you already know.",
+    text: "Write a careful introduction to ONEXA for a recipient you already know.",
     color: "bg-amber-400",
     icon: "✎",
   },

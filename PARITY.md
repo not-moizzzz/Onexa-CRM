@@ -116,7 +116,7 @@ Status: ✅ fully working · ⚠️ working, behaviour intentionally changed (se
 4. **Re-qualifying emailed leads** made a duplicate row (upsert only deletes
    unsent rows) and overwrote the SENT status on it. Leads with
    `email_sent = 1` are now skipped during qualification.
-5. **Email generation:** the hardcoded "Mason Caldwell / US Archit LLC"
+5. **Email generation:** the hardcoded sender identity now uses configured ONEXA values
    signature now comes from `SENDER_*` (same defaults, so the text is
    identical). `SENDER_NAME` is now passed to `generate_email()`; the original
    didn't pass it, so the prompt said "BuildAxis Team". The template fallback

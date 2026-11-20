@@ -43,7 +43,7 @@ from proposal_engine import analyze_lead
 # ============================================================
 
 st.set_page_config(
-    page_title="CUBIX CRM",
+    page_title="ONEXA CRM",
     page_icon="📧",
     layout="wide",
 )
@@ -127,74 +127,20 @@ def get_counties(state_name):
 # ============================================================
 
 OFFICIAL_SERVICES = [
-    "Architectural Plans",
-    "Structural Services",
-    "House Plans",
-    "New Home Construction",
-    "Basement Design",
-    "Garage Design",
-    "Deck Design",
-    "Dock Design",
-    "Swimming Pool Design",
-    "Landscape Design",
-    "Interior Design",
-    "Exterior Design",
-    "Wood / Timber Design",
-    "Shop Drawings",
-    "Cabinet & Millwork Design",
-    "General Contractor Support",
-    "Renovation & Remodeling",
-    "Commercial Design & Construction",
-    "Roofing Design",
-    "Patio, Porch & Pergola Design",
+    "AI Agents & Intelligent Automation",
+    "Business Process Automation",
+    "Custom Software Development",
+    "Web Development & Full-Stack Development",
+    "AI-Powered Business Solutions",
 ]
 
 
 SERVICE_KNOWLEDGE = {
-    "Architectural Plans": [
-        "architectural",
-        "architecture",
-        "architect",
-        "floor plans",
-        "floor plan",
-        "room layouts",
-        "site plans",
-        "elevations",
-        "building sections",
-        "permit drawings",
-        "construction drawings",
-        "drawing sets",
-        "architectural details",
-        "as built",
-        "as-built",
-        "bim",
-        "3d",
-        "design drawings",
-    ],
-
-    "Structural Services": [
-        "structural",
-        "structure",
-        "struct",
-        "foundation",
-        "footing",
-        "beam",
-        "beams",
-        "column",
-        "columns",
-        "framing",
-        "steel",
-        "concrete",
-        "wood structure",
-        "load calculations",
-        "load analysis",
-        "seismic",
-        "retrofit",
-        "reinforcement",
-        "connections",
-        "structural drawings",
-        "structural engineering",
-    ],
+    "AI Agents & Intelligent Automation": ["AI agent", "AI assistant", "customer inquiry", "LLM application", "AI integration"],
+    "Business Process Automation": ["workflow automation", "repetitive task", "CRM automation", "email automation", "API integration", "data processing"],
+    "Custom Software Development": ["business application", "REST API", "backend development", "internal tool", "database application", "software integration"],
+    "Web Development & Full-Stack Development": ["business website", "web application", "website redesign", "frontend", "backend", "responsive website"],
+    "AI-Powered Business Solutions": ["AI-powered CRM", "document processing", "RAG application", "data-driven AI", "intelligent business tool", "AI integration"],
 
     "House Plans": [
         "house",
@@ -998,7 +944,7 @@ def search_foursquare(
 # ============================================================
 
 st.title(
-    "🤖 CUBIX CRM"
+    "🤖 ONEXA CRM"
 )
 
 st.caption(
@@ -1038,7 +984,7 @@ with st.sidebar:
         if matching_services:
 
             st.caption(
-                "Related official services:"
+                "Related ONEXA services:"
             )
 
             for index, service in enumerate(

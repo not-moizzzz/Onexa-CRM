@@ -1,1 +1,4 @@
-{"subject":"Quick question for {{business_name}}","body":"Hi {{first_name}},\n\nI came across {{business_name}} in {{city}} and wanted to reach out about your services.\n\nIf this is relevant to your team, I’d be happy to share a few details.\n\nBest,\n{{sender_name}}\n"}
+{
+  "subject": "A brief introduction from ONEXA",
+  "body": "Hi {{first_name}},\n\nONEXA is an AI & Automation and Software Development company. If you are exploring a specific business or software goal, would you be open to sharing a little more context?\n"
+}

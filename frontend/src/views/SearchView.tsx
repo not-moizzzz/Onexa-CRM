@@ -119,7 +119,7 @@ export default function SearchView() {
               <input
                 id="keyword"
                 className={inputCls}
-                placeholder="Type a service, e.g. deck, structural, kitchen..."
+                placeholder="Type a business, workflow, software need, or ONEXA service..."
                 value={criteria.keyword}
                 onChange={(e) => setCriteria({ keyword: e.target.value })}
                 autoComplete="off"
@@ -128,7 +128,7 @@ export default function SearchView() {
                 <div className="mt-2">
                   {suggestions.length > 0 ? (
                     <>
-                      <p className="mb-1 text-xs text-slate-500">Related official services:</p>
+                      <p className="mb-1 text-xs text-slate-500">Related ONEXA service categories:</p>
                       <div className="flex flex-wrap gap-1.5" data-testid="suggestions">
                         {suggestions.map((s) => (
                           <button
