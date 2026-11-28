@@ -111,6 +111,10 @@ app.add_middleware(
 async def require_login(request: Request, call_next):
     """Require active accounts on CRM APIs, leaving health/config/signup public."""
     public = {"/api/health", "/api/config", "/api/auth/register", "/api/auth/login", "/openapi.json", "/docs", "/redoc"}
+    path_parts = request.url.path.strip("/").split("/")
+    # Unsubscribe tokens are bearer credentials in the URL and must work for
+    # recipients who do not have an ONEXA account (RFC 8058 one-click POST).
+    public_unsubscribe = len(path_parts) == 3 and path_parts[:2] == ["api", "unsubscribe"] and bool(path_parts[2])
     if settings.auth_enabled and request.method == "OPTIONS":
         return await call_next(request)
     if settings.auth_enabled and request.url.path.startswith("/api/admin/"):
@@ -118,7 +122,7 @@ async def require_login(request: Request, call_next):
             require_active_admin(request)
         except HTTPException as exc:
             return JSONResponse(status_code=exc.status_code, content={"detail": exc.detail})
-    if settings.auth_enabled and request.url.path.startswith("/api/") and request.url.path not in public:
+    if settings.auth_enabled and request.url.path.startswith("/api/") and request.url.path not in public and not public_unsubscribe:
         try:
             auth.current_user(request)
         except HTTPException as exc:

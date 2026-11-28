@@ -3,7 +3,6 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { StatsRow } from "@/components/shell";
-import { TriBar } from "@/components/brand";
 import { Alert, Badge, Card, Tabs } from "@/components/ui";
 import { Reveal } from "@/components/motion";
 import { ExportControls } from "@/components/ExportControls";
@@ -56,7 +55,7 @@ const STATUS_BAR: Record<string, string> = {
 };
 
 export default function DashboardView() {
-  const { refreshStats, config, dataVersion } = useAppState();
+  const { config, dataVersion } = useAppState();
   const { user } = useAuth();
   const { pending, openPanel } = useNotifications();
   const [leads, setLeads] = useState<Lead[] | null>(null);
@@ -94,7 +93,6 @@ export default function DashboardView() {
     !!latestRequest && dismissedRequest !== latestRequest.id;
 
   useEffect(() => {
-    refreshStats();
     Promise.all([api.leads(), api.history(), api.crmActive()])
       .then(([l, h, a]) => {
         setLeads(l.leads);
@@ -103,7 +101,7 @@ export default function DashboardView() {
         setError(null);
       })
       .catch((e) => setError(e instanceof ApiError ? e.message : String(e)));
-  }, [refreshStats, dataVersion]);
+  }, [dataVersion]);
 
   const counts: Record<string, number> = {};
   (leads || []).forEach((l) => {
@@ -167,46 +165,16 @@ export default function DashboardView() {
         </div>
       )}
 
-      <section className="relative mb-6 overflow-hidden rounded-2xl border border-slate-200/80 bg-white shadow-card">
-        <TriBar className="rounded-none" />
-        <div className="flex flex-col gap-6 p-6 sm:flex-row sm:items-center sm:p-8">
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img
-            src="/onexa-logo.png"
-            alt="ONEXA"
-            className="h-28 w-56 shrink-0 object-contain object-left sm:h-32 sm:w-64"
-          />
-          <div className="min-w-0 flex-1">
-            <p className="text-xs font-semibold uppercase tracking-[0.18em] text-emerald-800">
-              ONEXA Insight
-            </p>
-            <h1 className="mt-1 text-2xl font-semibold tracking-tight text-brand-900 sm:text-[28px]">
-              AI-Powered Business Automation Intelligence
-            </h1>
-            <div className="mt-4 flex flex-wrap gap-2">
-              <Link
-                href="/leads"
-                className="inline-flex items-center rounded-lg bg-brand-700 px-4 py-2 text-sm font-semibold text-white shadow-sm transition hover:bg-brand-800"
-              >
-                Find &amp; Qualify Leads
-              </Link>
-              <Link
-                href="/history"
-                className="inline-flex items-center rounded-lg bg-white px-4 py-2 text-sm font-semibold text-brand-800 ring-1 ring-inset ring-slate-300 transition hover:bg-brand-50"
-              >
-                Campaign History
-              </Link>
-            </div>
-          </div>
+      <section className="command-intro mb-6">
+        <div>
+          <p className="page-kicker">ONEXA INSIGHT <span aria-hidden="true">/</span> OVERVIEW</p>
+          <h1>Pipeline overview</h1>
+          <p>Monitor your prospecting pipeline and move the next opportunity forward.</p>
         </div>
-        <div
-          className="pointer-events-none absolute -right-16 -top-16 h-56 w-56 rounded-full bg-amber-400/10"
-          aria-hidden="true"
-        />
-        <div
-          className="pointer-events-none absolute -bottom-20 right-24 h-48 w-48 rounded-full bg-emerald-600/10"
-          aria-hidden="true"
-        />
+        <div className="command-actions">
+          <Link href="/leads" className="command-primary">Find businesses <span aria-hidden="true">↗</span></Link>
+          <Link href="/campaign-queue" className="command-secondary">Open campaign queue</Link>
+        </div>
       </section>
 
       <StatsRow />

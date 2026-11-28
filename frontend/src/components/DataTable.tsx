@@ -118,11 +118,11 @@ export function DataTable<T>({
   };
 
   return (
-    <div data-testid={testId}>
+    <div className="workspace-data-table" data-testid={testId}>
       <div className="mb-3 flex flex-wrap items-center gap-2">
         {searchable && (
           <input
-            className={cx(inputCls, "max-w-xs")}
+            className={cx(inputCls, "workspace-table-search max-w-xs")}
             placeholder={searchPlaceholder}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
@@ -186,7 +186,7 @@ export function DataTable<T>({
         </div>
       )}
 
-      <div className="overflow-x-auto rounded-xl border border-slate-200/80">
+      <div className="workspace-table-frame overflow-x-auto rounded-xl border border-slate-200/80">
         <table className="min-w-full divide-y divide-slate-200 text-sm">
           <thead className="bg-brand-50/70">
             <tr>

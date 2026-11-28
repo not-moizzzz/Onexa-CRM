@@ -2533,6 +2533,13 @@ class T14RegistrationApproval(unittest.TestCase):
         self.assertEqual(self.client.get("/api/leads").status_code, 401)
         self.assertEqual(self.client.get("/api/admin/registration-requests").status_code, 401)
 
+    def test_unsubscribe_token_route_is_public_while_auth_is_enabled(self):
+        # The Next.js branded unsubscribe page calls this endpoint without a
+        # user session. An unknown token must reach token validation (404),
+        # rather than being rejected by the account-auth middleware (401).
+        self.assertEqual(self.client.get("/api/unsubscribe/unknown-token").status_code, 404)
+        self.assertEqual(self.client.post("/api/unsubscribe/unknown-token").status_code, 404)
+
     def test_03_admin_lists_pending_newest_first_without_secrets(self):
         username = self._name("list")
         self._register(username, full_name="Ayesha Khan")

@@ -168,7 +168,19 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return (await res.json()) as T;
 }
 
-const get = <T>(path: string) => request<T>(path);
+// Coalesce concurrent identical reads (for example, a view and a shared
+// workspace widget asking for the same resource at the same time). No stale
+// result is kept: every later read still reflects the backend response.
+const inFlightGets = new Map<string, Promise<unknown>>();
+const get = <T>(path: string): Promise<T> => {
+  const auth = authHeaders().Authorization || "anonymous";
+  const key = `${auth}:${path}`;
+  const current = inFlightGets.get(key);
+  if (current) return current as Promise<T>;
+  const pending = request<T>(path).finally(() => inFlightGets.delete(key));
+  inFlightGets.set(key, pending);
+  return pending;
+};
 const post = <T>(path: string, body: unknown) =>
   request<T>(path, { method: "POST", body: JSON.stringify(body) });
 const put = <T>(path: string, body: unknown) =>

@@ -111,6 +111,9 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     refreshStats();
+  }, [refreshStats, dataVersion]);
+
+  useEffect(() => {
     api
       .config()
       .then((c) => {
@@ -126,7 +129,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
         }
       })
       .catch((e) => setConfigError(e instanceof ApiError ? e.message : String(e)));
-  }, [refreshStats]);
+  }, []);
 
   // Pick up a job that is still running on the backend (e.g. after reload).
   useEffect(() => {
