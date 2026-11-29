@@ -322,7 +322,15 @@ export default function LeadGenView() {
     DISCARDED_NO_WEBSITE_EMAIL: categorizedLeads.filter((lead) => lead.website_email_section === "DISCARDED_NO_WEBSITE_EMAIL").length,
   }), [categorizedLeads]);
   const visibleLeads = useMemo(() => resultSection === "ALL" ? categorizedLeads : categorizedLeads.filter((lead) => lead.website_email_section === resultSection), [categorizedLeads, resultSection]);
-  const emailEligible = useMemo(() => categorizedLeads.filter((lead) => ["WITH_WEBSITE_EMAIL", "WITHOUT_WEBSITE_EMAIL"].includes(String(lead.website_email_section)) && lead.id != null), [categorizedLeads]);
+  const emailEligible = useMemo(() => categorizedLeads.filter((lead) => {
+    const email = String(lead.email || "").trim();
+    const status = String(lead.email_status || "").toUpperCase();
+    return ["WITH_WEBSITE_EMAIL", "WITHOUT_WEBSITE_EMAIL"].includes(String(lead.website_email_section))
+      && lead.id != null
+      && /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)
+      && !["example.com", "example.org", "example.net", "domain.com", "email.com"].includes(email.split("@").pop()?.toLowerCase() || "")
+      && ["VALID", "VERIFIED"].includes(status);
+  }), [categorizedLeads]);
   const selectedEmailLeads = emailEligible.filter((lead) => lead.id != null && selectedOutreach.includes(Number(lead.id)));
   const busy = starting || running;
   const stage = job?.progress?.message || "";
@@ -610,19 +618,20 @@ export default function LeadGenView() {
             </Card>
           )}
 
-          {result && emailEligible.length > 0 && (
+          {result && (
             <Card>
               <div className="flex flex-wrap items-center justify-between gap-4" data-testid="outreach-card">
-                <div className="min-w-0">
-                  <p className="text-sm font-semibold text-brand-900">Create an ONEXA outreach campaign</p>
+                <div className="min-w-0 flex-1">
+                  <p className="text-sm font-semibold text-brand-900">Create a campaign from these businesses</p>
                   <p className="mt-0.5 text-sm text-slate-600">
-                    Select businesses with an email address to create a campaign. Website-only and discarded businesses are not eligible.
+                    {emailEligible.length} of {categorizedLeads.length} businesses have verified, usable email addresses. Select recipients, write personalized emails, then review each one before sending.
                   </p>
+                  {campaignError && <div className="mt-3"><Alert tone="error" title="Could not start campaign">{campaignError}</Alert></div>}
                   <label className="mt-3 flex items-center gap-2 text-sm"><input type="checkbox" checked={emailEligible.length > 0 && emailEligible.every((lead) => selectedOutreach.includes(Number(lead.id)))} onChange={(event) => { setCampaignError(null); setSelectedOutreach(event.target.checked ? emailEligible.map((lead) => Number(lead.id)) : []); }} />Select all email-eligible businesses</label>
-                  <div className="mt-2 max-h-40 overflow-auto space-y-1">{emailEligible.map((lead) => <label key={lead.id} className="flex items-center gap-2 text-xs"><input type="checkbox" checked={selectedOutreach.includes(Number(lead.id))} onChange={(event) => { setCampaignError(null); setSelectedOutreach((current) => event.target.checked ? [...new Set([...current, Number(lead.id)])] : current.filter((id) => id !== Number(lead.id))); }} />{lead.business_name} · {LEAD_SECTIONS.find(([key]) => key === lead.website_email_section)?.[1]} · {lead.email}</label>)}</div>
+                  {emailEligible.length ? <div className="mt-2 max-h-40 overflow-auto space-y-1">{emailEligible.map((lead) => <label key={lead.id} className="flex items-center gap-2 text-xs"><input type="checkbox" checked={selectedOutreach.includes(Number(lead.id))} onChange={(event) => { setCampaignError(null); setSelectedOutreach((current) => event.target.checked ? [...new Set([...current, Number(lead.id)])] : current.filter((id) => id !== Number(lead.id))); }} />{lead.business_name} · {LEAD_SECTIONS.find(([key]) => key === lead.website_email_section)?.[1]} · {lead.email} · {String(lead.email_status || "").toUpperCase()}</label>)}</div> : <p className="mt-3 text-xs text-slate-500">No verified, usable emails are available for a campaign from this search. Campaigns require a VALID or VERIFIED email; the businesses remain saved and available for review.</p>}
                 </div>
-              <Button onClick={startDiscoveryCampaign} loading={startingCampaign} disabled={busy || startingCampaign || !selectedEmailLeads.length} data-testid="prepare-outreach">
-                  {`Set Up Campaign (${selectedEmailLeads.length})`}
+              <Button type="button" onClick={startDiscoveryCampaign} loading={startingCampaign} disabled={busy || startingCampaign || !selectedEmailLeads.length} data-testid="prepare-outreach">
+                  {startingCampaign ? "Preparing campaign…" : `Write Emails & Create Campaign (${selectedEmailLeads.length})`}
                 </Button>
               </div>
             </Card>

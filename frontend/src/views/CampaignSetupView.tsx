@@ -337,8 +337,8 @@ export default function CampaignSetupView({
     return (
       <>
         <PageHeader
-          title="Set Up Campaign"
-          description="Choose recipients and campaign settings. Start preparation in the background, then review or edit the complete campaign from Campaign Queue."
+          title="Campaign settings & email writing"
+          description="Confirm recipients and campaign settings, then write personalized emails. Every email goes to review before any send."
           actions={
             <Button variant="secondary" onClick={onBack} data-testid="back-to-search">
               ← Back to Find &amp; Qualify Leads
@@ -386,7 +386,7 @@ export default function CampaignSetupView({
                       disabled={selectedLeads.size === 0}
                       data-testid="write-emails"
                     >
-                      Start campaign for {selectedLeads.size || ""} recipient{selectedLeads.size === 1 ? "" : "s"}
+                      Write emails for {selectedLeads.size} selected business{selectedLeads.size === 1 ? "" : "es"}
                     </Button>
                     {selectedLeads.size === 0 && (
                       <p className="text-xs text-slate-500">Tick at least one recipient in the list.</p>

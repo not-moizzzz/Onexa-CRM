@@ -206,8 +206,8 @@ export default function LeadDiscoveryView() {
         <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={allSelected} onChange={toggleAll} /> Select all eligible businesses</label>
         <span className="text-sm text-slate-600">{selected.length} selected · {selectableLeads.length} eligible for {draftChannel === "WEBSITE" ? "website" : "email"} outreach</span>
         <Field label="Sending account (required)" htmlFor="discovery-account"><select id="discovery-account" className={inputCls} value={accountId} onChange={(event) => setAccountId(event.target.value)}><option value="">Choose account</option>{accounts.map((account: any) => <option key={account.id} value={account.id}>{account.label} — {account.from_name} &lt;{account.from_email}&gt;</option>)}</select></Field>
-        <Button variant="secondary" onClick={() => void generateSelected()} loading={busy} disabled={busy || !selected.length || !accountId}>Generate drafts for review</Button>
-        <Button onClick={() => void startCampaign()} loading={busy} disabled={!selected.length || busy}>Set up campaign</Button>
+        <Button variant="secondary" onClick={() => void generateSelected()} loading={busy} disabled={busy || !selected.length || !accountId}>Write emails for review</Button>
+        <Button onClick={() => void startCampaign()} loading={busy} disabled={!selected.length || busy}>Create campaign &amp; write emails</Button>
       </div>}
       <div className="overflow-x-auto">
         <table className="w-full min-w-[1320px] text-left text-sm">
