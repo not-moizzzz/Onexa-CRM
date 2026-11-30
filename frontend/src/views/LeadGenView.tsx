@@ -8,10 +8,11 @@ import { DataTable } from "@/components/DataTable";
 import type { Column } from "@/components/DataTable";
 import { ExportControls } from "@/components/ExportControls";
 import { LeadDrawer } from "@/components/leads";
+import { DraftWorkspace, useEmailRefs } from "@/components/workspace";
 import { Alert, Button, Card, Field, inputCls, PageHeader, ProgressBar, Stepper } from "@/components/ui";
 import { useAppState, useJob } from "@/lib/app-state";
 import { api, ApiError } from "@/lib/api";
-import type { DiscoveryResult, DiscoverySummary, Job, Lead, ProviderReport, QualifyResult } from "@/lib/types";
+import type { DiscoveryResult, DiscoverySummary, Draft, Job, Lead, ProviderReport, QualifyResult } from "@/lib/types";
 
 const BusinessDiscoveryMap = dynamic(() => import("@/components/business-discovery-map"), {
   loading: () => <div className="lead-map-empty" role="status">Loading map…</div>,
@@ -207,6 +208,7 @@ function DiscoveryReport({ summary }: { summary: DiscoverySummary }) {
 export default function LeadGenView() {
   const router = useRouter();
   const { criteria, setCriteria, refreshStats, bumpData, jobIds, setJobId } = useAppState();
+  const emailRefs = useEmailRefs();
   const [regions, setRegions] = useState<Array<{ name: string; code?: string }>>([]);
   const [regionsLoading, setRegionsLoading] = useState(false);
   const [regionsError, setRegionsError] = useState<string | null>(null);
@@ -223,6 +225,12 @@ export default function LeadGenView() {
   const [resultSection, setResultSection] = useState("ALL");
   const [filtersOpen, setFiltersOpen] = useState(true);
   const [pastLeadsOpen, setPastLeadsOpen] = useState(false);
+  const [writingLeadId, setWritingLeadId] = useState<number | null>(null);
+  const [emailDraftId, setEmailDraftId] = useState<number | null>(null);
+  const [emailDraftError, setEmailDraftError] = useState<string | null>(null);
+  const [selectedWriteIds, setSelectedWriteIds] = useState<number[]>([]);
+  const [writingSelected, setWritingSelected] = useState(false);
+  const [emailDraftQueue, setEmailDraftQueue] = useState<number[]>([]);
 
   useEffect(() => {
     let active = true;
@@ -322,6 +330,11 @@ export default function LeadGenView() {
     DISCARDED_NO_WEBSITE_EMAIL: categorizedLeads.filter((lead) => lead.website_email_section === "DISCARDED_NO_WEBSITE_EMAIL").length,
   }), [categorizedLeads]);
   const visibleLeads = useMemo(() => resultSection === "ALL" ? categorizedLeads : categorizedLeads.filter((lead) => lead.website_email_section === resultSection), [categorizedLeads, resultSection]);
+  const directEmailLeads = useMemo(() => categorizedLeads.filter((lead) => {
+    const email = String(lead.email || "").trim();
+    return lead.id != null && /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)
+      && !["example.com", "example.org", "example.net", "domain.com", "email.com"].includes(email.split("@").pop()?.toLowerCase() || "");
+  }), [categorizedLeads]);
   const emailEligible = useMemo(() => categorizedLeads.filter((lead) => {
     const email = String(lead.email || "").trim();
     const status = String(lead.email_status || "").toUpperCase();
@@ -364,6 +377,81 @@ export default function LeadGenView() {
       setCampaignError(error instanceof ApiError ? error.message : String(error));
     } finally {
       setStartingCampaign(false);
+    }
+  };
+
+  const writeBusinessEmail = async (lead: Lead) => {
+    const email = String(lead.email || "").trim();
+    if (!email || writingLeadId !== null) return;
+    setWritingLeadId(Number(lead.id));
+    setEmailDraftError(null);
+    setEmailDraftQueue([]);
+    try {
+      const facts = [
+        lead.industry ? `Business category: ${lead.industry}` : "",
+        [lead.address, lead.city, lead.state, lead.country].filter(Boolean).join(", ")
+          ? `Location: ${[lead.address, lead.city, lead.state, lead.country].filter(Boolean).join(", ")}` : "",
+        lead.description ? `Business description: ${lead.description}` : "",
+        lead.website ? `Website: ${lead.website}` : "",
+      ].filter(Boolean).join("\n");
+      const result = await api.manualDraft({
+        email,
+        name: String(lead.contact_name || ""),
+        company: String(lead.business_name || ""),
+        industry: String(lead.industry || ""),
+        notes: facts,
+        sender_account_id: emailRefs.defaultAccount,
+      });
+      setEmailDraftId(result.draft.id);
+      bumpData();
+    } catch (error) {
+      setEmailDraftError(error instanceof ApiError ? error.message : String(error));
+    } finally {
+      setWritingLeadId(null);
+    }
+  };
+
+  const writeSelectedEmails = async () => {
+    if (writingSelected) return;
+    const selected = directEmailLeads.filter((lead) => selectedWriteIds.includes(Number(lead.id)));
+    if (!selected.length) return;
+    setWritingSelected(true);
+    setEmailDraftError(null);
+    const draftIds: number[] = [];
+    const errors: string[] = [];
+    try {
+      for (const lead of selected) {
+        try {
+          const facts = [
+            lead.industry ? `Business category: ${lead.industry}` : "",
+            [lead.address, lead.city, lead.state, lead.country].filter(Boolean).join(", ")
+              ? `Location: ${[lead.address, lead.city, lead.state, lead.country].filter(Boolean).join(", ")}` : "",
+            lead.description ? `Business description: ${lead.description}` : "",
+            lead.website ? `Website: ${lead.website}` : "",
+          ].filter(Boolean).join("\n");
+          const result = await api.manualDraft({
+            email: String(lead.email || "").trim(),
+            name: String(lead.contact_name || ""),
+            company: String(lead.business_name || ""),
+            industry: String(lead.industry || ""),
+            notes: facts,
+            sender_account_id: emailRefs.defaultAccount,
+          });
+          draftIds.push(result.draft.id);
+        } catch (error) {
+          errors.push(`${lead.business_name || lead.email}: ${error instanceof ApiError ? error.message : String(error)}`);
+        }
+      }
+      setSelectedWriteIds([]);
+      if (draftIds.length) {
+        setEmailDraftQueue(draftIds.slice(1));
+        setEmailDraftId(draftIds[0]);
+        bumpData();
+      }
+      if (errors.length) setEmailDraftError(`${draftIds.length} email draft${draftIds.length === 1 ? "" : "s"} ready. ${errors.join(" ")}`);
+      else if (!draftIds.length) setEmailDraftError("No email drafts could be created. Check that the addresses are valid.");
+    } finally {
+      setWritingSelected(false);
     }
   };
 
@@ -607,7 +695,16 @@ export default function LeadGenView() {
             >
               <DataTable
                 testId="discovery-results"
-                columns={columns}
+                columns={[
+                  ...columns,
+                  {
+                    key: "email_action",
+                    header: "Email",
+                    render: (lead) => lead.email
+                      ? <Button type="button" variant="secondary" className="whitespace-nowrap px-3 py-1.5 text-xs" loading={writingLeadId === Number(lead.id)} disabled={writingLeadId !== null || !lead.id} onClick={(event) => { event.stopPropagation(); void writeBusinessEmail(lead); }}>Write email</Button>
+                      : <span className="text-xs text-slate-400">No email found</span>,
+                  },
+                ]}
                 rows={visibleLeads}
                 rowKey={(l, i) => `${l.id ?? (l.provider_ids || []).join("|") ?? l.business_name}-${i}`}
                 onRowClick={setDetail}
@@ -615,6 +712,8 @@ export default function LeadGenView() {
                 searchPlaceholder="Search results…"
                 emptyMessage="No businesses matched this search in any source. Try a broader keyword or a larger area."
               />
+              {emailDraftError && <div className="mt-3"><Alert tone="error" title="Could not write this email">{emailDraftError}</Alert></div>}
+              <p className="mt-3 text-xs text-slate-500">Use <strong>Write email</strong> on a business to create one email directly. It opens in review before sending. Bulk campaign setup below requires verified email addresses.</p>
             </Card>
           )}
 
@@ -630,9 +729,29 @@ export default function LeadGenView() {
                   <label className="mt-3 flex items-center gap-2 text-sm"><input type="checkbox" checked={emailEligible.length > 0 && emailEligible.every((lead) => selectedOutreach.includes(Number(lead.id)))} onChange={(event) => { setCampaignError(null); setSelectedOutreach(event.target.checked ? emailEligible.map((lead) => Number(lead.id)) : []); }} />Select all email-eligible businesses</label>
                   {emailEligible.length ? <div className="mt-2 max-h-40 overflow-auto space-y-1">{emailEligible.map((lead) => <label key={lead.id} className="flex items-center gap-2 text-xs"><input type="checkbox" checked={selectedOutreach.includes(Number(lead.id))} onChange={(event) => { setCampaignError(null); setSelectedOutreach((current) => event.target.checked ? [...new Set([...current, Number(lead.id)])] : current.filter((id) => id !== Number(lead.id))); }} />{lead.business_name} · {LEAD_SECTIONS.find(([key]) => key === lead.website_email_section)?.[1]} · {lead.email} · {String(lead.email_status || "").toUpperCase()}</label>)}</div> : <p className="mt-3 text-xs text-slate-500">No verified, usable emails are available for a campaign from this search. Campaigns require a VALID or VERIFIED email; the businesses remain saved and available for review.</p>}
                 </div>
-              <Button type="button" onClick={startDiscoveryCampaign} loading={startingCampaign} disabled={busy || startingCampaign || !selectedEmailLeads.length} data-testid="prepare-outreach">
-                  {startingCampaign ? "Preparing campaign…" : `Write Emails & Create Campaign (${selectedEmailLeads.length})`}
+                {emailEligible.length > 0 && <Button type="button" onClick={startDiscoveryCampaign} loading={startingCampaign} disabled={busy || startingCampaign || !selectedEmailLeads.length} data-testid="prepare-outreach">
+                  {startingCampaign ? "Preparing campaign…" : `Create Campaign (${selectedEmailLeads.length} selected)`}
+                </Button>}
+              </div>
+            </Card>
+          )}
+
+          {result && directEmailLeads.length > 0 && (
+            <Card title="Write emails now" description="Create individual drafts for businesses with an email address, then review and send each one. Drafting is available even when an address has not been verified; campaign sending still requires verified recipients.">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <label className="flex items-center gap-2 text-sm">
+                  <input type="checkbox" checked={selectedWriteIds.length === directEmailLeads.length} onChange={(event) => setSelectedWriteIds(event.target.checked ? directEmailLeads.map((lead) => Number(lead.id)) : [])} />
+                  Select all {directEmailLeads.length} businesses with email addresses
+                </label>
+                <Button type="button" onClick={() => void writeSelectedEmails()} loading={writingSelected} disabled={writingSelected || selectedWriteIds.length === 0} data-testid="write-discovery-emails">
+                  {writingSelected ? "Writing emails…" : `Write emails for selected (${selectedWriteIds.length})`}
                 </Button>
+              </div>
+              <div className="mt-3 max-h-48 space-y-1 overflow-auto">
+                {directEmailLeads.map((lead) => <label key={lead.id} className="flex items-center gap-2 text-xs">
+                  <input type="checkbox" checked={selectedWriteIds.includes(Number(lead.id))} onChange={(event) => setSelectedWriteIds((current) => event.target.checked ? [...new Set([...current, Number(lead.id)])] : current.filter((id) => id !== Number(lead.id)))} />
+                  {lead.business_name || "Business"} · {lead.email} · {String(lead.email_status || "unverified").toUpperCase()}
+                </label>)}
               </div>
             </Card>
           )}
@@ -650,6 +769,20 @@ export default function LeadGenView() {
       </div>
 
       <LeadDrawer lead={detail} onClose={() => setDetail(null)} />
+      <DraftWorkspace
+        draftId={emailDraftId}
+        onClose={() => {
+          if (emailDraftQueue.length) {
+            setEmailDraftId(emailDraftQueue[0]);
+            setEmailDraftQueue((queue) => queue.slice(1));
+          } else {
+            setEmailDraftId(null);
+          }
+        }}
+        onChanged={() => { bumpData(); }}
+        accounts={emailRefs.accounts}
+        proposals={emailRefs.proposals}
+      />
     </>
   );
 }
