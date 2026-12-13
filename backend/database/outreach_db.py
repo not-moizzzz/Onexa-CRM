@@ -1017,6 +1017,9 @@ def campaign_queue_overview():
         (SELECT COUNT(*) FROM email_drafts d WHERE d.campaign_id=c.id) AS drafts_total,
         (SELECT COUNT(*) FROM email_drafts d WHERE d.campaign_id=c.id AND d.status='APPROVED') AS drafts_ready,
         (SELECT COUNT(*) FROM email_drafts d WHERE d.campaign_id=c.id AND d.status IN ('DRAFT','AWAITING_REVIEW')) AS drafts_review,
+        (SELECT COUNT(*) FROM email_drafts d WHERE d.campaign_id=c.id AND d.status='APPROVED'
+            AND NOT EXISTS (SELECT 1 FROM campaign_queue_jobs q WHERE q.campaign_id=c.id AND q.draft_id=d.id
+                            AND q.status IN ('PENDING','RETRYING','PROCESSING','ACCEPTED'))) AS drafts_unqueued,
         (SELECT COUNT(*) FROM campaign_queue_jobs q WHERE q.campaign_id=c.id) AS jobs_total,
         (SELECT COUNT(*) FROM campaign_queue_jobs q WHERE q.campaign_id=c.id AND q.status IN ('PENDING','RETRYING')) AS jobs_pending,
         (SELECT COUNT(*) FROM campaign_queue_jobs q WHERE q.campaign_id=c.id AND q.status='PROCESSING') AS jobs_processing,
@@ -1084,10 +1087,23 @@ def _campaign_activity_within_window(campaign, period, now=None):
     return bool(timestamps) and max(timestamps) >= now - timedelta(hours=hours)
 
 
+def _campaign_has_pending_drafts(campaign):
+    """Drafts still need the user: awaiting review, or approved but not queued for a live send.
+
+    Derived from actual draft states (campaign_queue_overview counts), not the
+    campaign's status, so a DRAFT-status campaign whose work is done can age out.
+    Cancelled campaigns are terminal and follow the time filter.
+    """
+    if campaign.get("cancelled"):
+        return False
+    return int(campaign.get("drafts_review") or 0) > 0 or int(campaign.get("drafts_unqueued") or 0) > 0
+
+
 def filter_campaign_queue(campaigns, period="24h", now=None):
-    """Active campaigns remain; recent completed campaigns use their latest activity time."""
+    """Active campaigns and campaigns with pending drafts remain; the rest use their latest activity time."""
     period = period or "24h"
-    return [c for c in campaigns if _campaign_is_active(c) or _campaign_activity_within_window(c, period, now)]
+    return [c for c in campaigns
+            if _campaign_is_active(c) or _campaign_has_pending_drafts(c) or _campaign_activity_within_window(c, period, now)]
 
 
 def filter_campaign_history(campaigns, period="all", now=None):

@@ -168,7 +168,7 @@ export default function CampaignQueueView() {
       {notice && <div className="mb-5"><Alert tone="success" onClose={() => setNotice("")}>{notice}</Alert></div>}
       {sender.error && <div className="mb-5"><Alert tone="error" title="Could not queue this email">{sender.error}</Alert></div>}
       <div className="mb-6 grid grid-cols-1 min-[360px]:grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-7">
-        <Metric label="Campaigns" value={totals?.campaigns ?? "—"} hint={`${totals?.active ?? 0} active or paused`} />
+        <Metric label="Campaigns" value={totals?.campaigns ?? "—"} hint={`${totals?.active ?? 0} active or paused${totals?.pending_drafts ? ` · ${totals.pending_drafts} awaiting your review or approval` : ""}`} />
         <Metric label="Queued jobs" value={totals?.queued ?? "—"} hint={`${totals?.processing ?? 0} processing`} />
         <Metric label="Processed" value={totals?.processed ?? "—"} />
         <Metric label="Accepted" value={totals?.accepted ?? "—"} hint="SMTP accepted" />
@@ -178,7 +178,7 @@ export default function CampaignQueueView() {
       </div>
       {data?.delivery_note && <p className="mb-5 text-xs text-slate-500">{data.delivery_note}</p>}
 
-      <Card title="Campaigns" description={`Active campaigns plus campaigns created in ${period === "hour" ? "the last hour" : period === "24h" ? "the last 24 hours" : period === "month" ? "the last month" : "all time"}. Active campaigns are always included.`}>
+      <Card title="Campaigns" description={`Active campaigns plus campaigns created in ${period === "hour" ? "the last hour" : period === "24h" ? "the last 24 hours" : period === "month" ? "the last month" : "all time"}. Active campaigns and campaigns with drafts awaiting review or approval are always included.`}>
         {loading && !data ? <div className="flex items-center gap-2 py-5 text-sm text-slate-500"><Spinner className="h-4 w-4" /> Loading queue…</div>
           : !data?.campaigns.length ? <div className="py-5 text-sm text-slate-500">No campaigns yet. Write a campaign from your qualified leads to get started.</div>
           : <div className="space-y-3">{data.campaigns.map((c) => {
@@ -190,7 +190,10 @@ export default function CampaignQueueView() {
                   <p className="mt-1 text-sm font-medium text-slate-700"><span className="text-xs font-semibold uppercase tracking-wide text-slate-500">Created</span> · {formatDate(c.created_at)}</p>
                   {c.started_at && <p className="mt-0.5 text-xs text-slate-500">Started · {formatDate(c.started_at)}</p>}
                 </div>
-                <Badge value={c.status} />
+                <div className="flex flex-col items-end gap-1">
+                  <Badge value={c.status} />
+                  {c.has_pending_drafts && <span className="text-xs font-medium text-amber-700">{(c.drafts_review ?? 0) > 0 ? `${c.drafts_review} awaiting review` : `${c.drafts_unqueued ?? 0} approved, not queued`}</span>}
+                </div>
               </div>
               <div className="mt-4 grid gap-3 sm:grid-cols-[minmax(0,1fr)_auto_auto] sm:items-end">
                 <div className="min-w-0"><div className="mb-1 flex justify-between gap-3 text-xs text-slate-600"><span>Progress · {c.processed}/{total}</span><span className="font-semibold tabular-nums">{c.progress}%</span></div><ProgressBar current={c.processed} total={total} />{c.generation_message && generating && <p className="mt-1 truncate text-xs text-slate-500">{c.generation_message}</p>}</div>

@@ -493,6 +493,8 @@ export interface CampaignQueueItem {
   drafts_total?: number;
   drafts_ready?: number;
   drafts_review?: number;
+  drafts_unqueued?: number;
+  has_pending_drafts?: boolean;
   jobs?: CampaignQueueJob[];
 }
 
@@ -502,6 +504,7 @@ export interface CampaignQueueResponse {
   totals: {
     campaigns: number;
     active: number;
+    pending_drafts?: number;
     queued: number;
     processing: number;
     processed: number;

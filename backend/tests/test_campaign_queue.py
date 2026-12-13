@@ -104,6 +104,135 @@ class CampaignQueueTests(unittest.TestCase):
         self.assertTrue(odb._campaign_is_active({"status": "COMPLETED", "jobs_pending": 1}))
         self.assertFalse(odb._campaign_is_active({"status": "COMPLETED", "jobs_pending": 0, "jobs_processing": 0}))
 
+    # --- AUD-02 B1: campaigns with pending drafts stay visible in the queue ---
+
+    def _aged_campaign(self, name, hours_ago, now, status=None, drafts=(), completed=False):
+        from datetime import timedelta
+
+        campaign = odb.create_campaign(name, kind="bulk")
+        stamp = (now - timedelta(hours=hours_ago)).isoformat()
+        with odb.con() as c:
+            c.execute("UPDATE campaigns SET created_at=? WHERE id=?", (stamp, campaign["id"]))
+            if status:
+                c.execute("UPDATE campaigns SET status=? WHERE id=?", (status, campaign["id"]))
+            if completed:
+                c.execute("UPDATE campaigns SET started_at=?,completed_at=? WHERE id=?", (stamp, stamp, campaign["id"]))
+            c.commit()
+        for i, draft_status in enumerate(drafts):
+            odb.create_draft({
+                "recipient_email": f"p{i}@{name.lower().replace(' ', '-')}.example.org",
+                "recipient_name": "Test Person", "business_name": "Example Co",
+                "subject": "S", "body": "B", "status": draft_status,
+                "campaign_id": campaign["id"], "source": "template",
+            })
+        return odb.get_campaign(campaign["id"])
+
+    def _queue_ids(self, period, now):
+        return [c["id"] for c in odb.filter_campaign_queue(odb.campaign_queue_overview(), period, now)]
+
+    def test_b1_old_campaign_with_drafts_awaiting_review_stays_visible(self):
+        from datetime import datetime, timezone
+
+        now = datetime.now(timezone.utc)
+        old = self._aged_campaign("Old review", 48, now, drafts=[odb.AWAITING_REVIEW] * 3)
+        row = next(c for c in odb.campaign_queue_overview() if c["id"] == old["id"])
+        self.assertEqual(row["status"], "DRAFT")  # status is preserved, not rewritten
+        self.assertEqual(row["drafts_review"], 3)
+        self.assertFalse(odb._campaign_is_active(row))
+        self.assertTrue(odb._campaign_has_pending_drafts(row))
+        self.assertIn(old["id"], self._queue_ids("24h", now))
+        self.assertIn(old["id"], self._queue_ids("hour", now))
+
+    def test_b1_old_campaign_with_approved_unqueued_drafts_stays_visible(self):
+        from datetime import datetime, timezone
+
+        now = datetime.now(timezone.utc)
+        old = self._aged_campaign("Old approved", 48, now, drafts=[odb.APPROVED, odb.APPROVED])
+        row = next(c for c in odb.campaign_queue_overview() if c["id"] == old["id"])
+        self.assertEqual(row["drafts_unqueued"], 2)
+        self.assertIn(old["id"], self._queue_ids("24h", now))
+
+    def test_b1_approved_drafts_stop_counting_as_unqueued_once_queued(self):
+        from datetime import datetime, timezone
+
+        now = datetime.now(timezone.utc)
+        old = self._aged_campaign("Old queued", 48, now, drafts=[odb.APPROVED])
+        odb.queue_campaign(old["id"], dry_run=True)
+        row = next(c for c in odb.campaign_queue_overview() if c["id"] == old["id"])
+        self.assertEqual(row["drafts_unqueued"], 0)
+        self.assertEqual(row["jobs_pending"], 1)
+        self.assertIn(old["id"], self._queue_ids("24h", now))  # still visible: it is active
+
+    def test_b1_old_completed_campaign_without_pending_work_respects_filter(self):
+        from datetime import datetime, timezone
+
+        now = datetime.now(timezone.utc)
+        done = self._aged_campaign("Old done", 48, now, status="COMPLETED", completed=True,
+                                   drafts=[odb.SENT, odb.CANCELLED, odb.FAILED])
+        row = next(c for c in odb.campaign_queue_overview() if c["id"] == done["id"])
+        self.assertFalse(odb._campaign_has_pending_drafts(row))
+        self.assertNotIn(done["id"], self._queue_ids("24h", now))
+        self.assertIn(done["id"], self._queue_ids("month", now))
+        self.assertIn(done["id"], self._queue_ids("all", now))
+
+    def test_b1_cancelled_campaign_with_review_drafts_respects_filter(self):
+        from datetime import datetime, timezone
+
+        now = datetime.now(timezone.utc)
+        old = self._aged_campaign("Old cancelled", 48, now, drafts=[odb.AWAITING_REVIEW])
+        odb.cancel_campaign_queue(old["id"])
+        with odb.con() as c:  # cancellation itself is recent activity; age it out
+            c.execute("UPDATE campaigns SET completed_at=? WHERE id=?", (old["created_at"], old["id"]))
+            c.commit()
+        self.assertNotIn(old["id"], self._queue_ids("24h", now))
+        self.assertIn(old["id"], self._queue_ids("all", now))
+
+    def test_b1_existing_active_campaign_visibility_unchanged(self):
+        from datetime import datetime, timezone
+
+        now = datetime.now(timezone.utc)
+        running = self._aged_campaign("Old running", 24 * 40, now, drafts=[odb.APPROVED])
+        odb.queue_campaign(running["id"], dry_run=True)  # real pending job keeps it active
+        paused = self._aged_campaign("Old paused", 24 * 40, now, status="PAUSED")
+        with odb.con() as c:
+            c.execute("UPDATE campaigns SET started_at=? WHERE id IN (?,?)", (running["created_at"], running["id"], paused["id"]))
+            c.commit()
+        rows = {c["id"]: c for c in odb.campaign_queue_overview()}
+        self.assertEqual(rows[running["id"]]["status"], "QUEUED")
+        self.assertFalse(odb._campaign_has_pending_drafts(rows[running["id"]]))
+        ids = self._queue_ids("24h", now)
+        self.assertIn(running["id"], ids)
+        self.assertIn(paused["id"], ids)
+        self.assertEqual(len(ids), len(set(ids)))
+
+    def test_b1_queue_route_counts_match_returned_campaigns(self):
+        from datetime import datetime, timezone
+        from api import outreach_routes
+
+        now = datetime.now(timezone.utc)
+        review = self._aged_campaign("Old review", 48, now, drafts=[odb.AWAITING_REVIEW] * 3)
+        approved = self._aged_campaign("Old approved", 48, now, drafts=[odb.APPROVED])
+        running = self._aged_campaign("Old running", 48, now, drafts=[odb.APPROVED])
+        odb.queue_campaign(running["id"], dry_run=True)
+        with odb.con() as c:
+            c.execute("UPDATE campaigns SET started_at=? WHERE id=?", (running["created_at"], running["id"]))
+            c.commit()
+        done = self._aged_campaign("Old done", 48, now, status="COMPLETED", completed=True, drafts=[odb.SENT])
+        # self.campaign (created now, no drafts) is recent and therefore visible too.
+        result = outreach_routes.campaigns_queue(period="24h")
+        ids = [c["id"] for c in result["campaigns"]]
+        self.assertEqual(set(ids), {review["id"], approved["id"], running["id"], self.campaign["id"]})
+        self.assertNotIn(done["id"], ids)
+        self.assertEqual(result["totals"]["campaigns"], len(result["campaigns"]))
+        self.assertEqual(result["totals"]["active"], 1)
+        self.assertEqual(result["totals"]["pending_drafts"], 2)
+        flags = {c["id"]: c["has_pending_drafts"] for c in result["campaigns"]}
+        self.assertTrue(flags[review["id"]] and flags[approved["id"]])
+        self.assertFalse(flags[running["id"]] or flags[self.campaign["id"]])
+        everything = outreach_routes.campaigns_queue(period="all")
+        self.assertIn(done["id"], [c["id"] for c in everything["campaigns"]])
+        self.assertEqual(everything["totals"]["campaigns"], len(everything["campaigns"]))
+
     def test_website_batch_persistence_keeps_urls_and_source_associations(self):
         batch = odb.create_website_batch(
             "website-test-batch", ["https://one.example", "https://two.example"],

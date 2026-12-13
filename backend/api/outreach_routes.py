@@ -318,11 +318,14 @@ class CampaignQueueStartIn(BaseModel):
 def campaigns_queue(period: str = Query("24h", pattern="^(hour|24h|month|all)$")):
     all_items = odb.campaign_queue_overview()
     items = odb.filter_campaign_queue(all_items, period)
+    for c in items:
+        c["has_pending_drafts"] = odb._campaign_has_pending_drafts(c)
     return {
         "campaigns": items,
         "totals": {
             "campaigns": len(items),
             "active": sum(1 for c in items if odb._campaign_is_active(c)),
+            "pending_drafts": sum(1 for c in items if c["has_pending_drafts"] and not odb._campaign_is_active(c)),
             "queued": sum(int(c.get("jobs_pending") or 0) + (1 if c.get("execution_status") == "PENDING" else 0) for c in items),
             "processing": sum(int(c.get("jobs_processing") or 0) + (1 if c.get("execution_status") == "PROCESSING" else 0) for c in items),
             "processed": sum(int(c.get("processed") or 0) for c in items),
