@@ -310,9 +310,9 @@ STATUS_GROUPS = {
 
 def _current_lead_category(lead):
     """Expose current email eligibility without rewriting historical records."""
-    saved_site_status = str(lead.get("website_status") or "").lower()
-    site_state = True if saved_site_status == "accessible" else False if saved_site_status in {"unavailable", "missing"} else None
-    return {**lead, **classify_lead(lead, website_accessible=site_state)}
+    # The saved website status is read as one of available / unavailable /
+    # inaccessible / unknown; a missing URL is unknown, never "no website".
+    return {**lead, **classify_lead(lead)}
 
 
 @app.get("/api/leads")

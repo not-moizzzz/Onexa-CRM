@@ -32,7 +32,10 @@ export interface Lead {
   linkedin_url: string;
   source: string;
   business_lead_type?: "WEBSITE" | "EMAIL" | "DISCARDED";
+  /** available | unavailable | inaccessible | unknown (older rows may hold legacy values). */
   website_status?: string;
+  /** Why the business is not eligible for outreach, when business_lead_type is DISCARDED. */
+  eligibility_reason?: string;
   has_website?: boolean;
   has_email?: boolean;
   website_presence?: "WITH_WEBSITE" | "WITHOUT_WEBSITE";

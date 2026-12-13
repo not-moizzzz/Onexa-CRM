@@ -44,7 +44,9 @@ class CampaignRetryTests(unittest.TestCase):
     def add_lead(self, tag):
         email = f"info@{tag}-b6.example.org"
         db.upsert_leads([normalize({"business_name": f"{tag} Co", "email": email, "email_status": "VALID",
-                                    "city": "Austin", "state": "Texas", "industry": "Plumbing"}, "test")])
+                                    "city": "Austin", "state": "Texas", "industry": "Plumbing",
+                                    # AUD-03: an eligible "without website" business needs confirmed absence.
+                                    "website_status": "unavailable"}, "test")])
         return next(row for row in db.get_all() if row["email"] == email)["id"]
 
     def generate(self, lead_ids, build=_ok, **kwargs):

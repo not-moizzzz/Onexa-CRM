@@ -48,7 +48,9 @@ from config.settings import settings
 from database import outreach_db as odb
 from database.db import campaign_exists, get_by_ids, log_email, update_lead_fields
 from ai import service_knowledge
-from leads.discovery import classify_lead, information_confidence, usable_email, usable_website, website_accessible
+from leads.discovery import (AVAILABLE, INACCESSIBLE, UNAVAILABLE, UNKNOWN, classify_lead, information_confidence,
+                             merge_website_status, usable_email, usable_website, website_accessible,
+                             website_status_of)
 from mailer import accounts
 from mailer.smtp_sender import SMTPMailer, is_permanent_recipient_error, is_safe_temporary_rejection
 from mailer.templates import load_template
@@ -326,32 +328,25 @@ def generate_drafts(lead_ids, sender_account_id=None, recipient_type=None,
                 # Adding to an existing campaign must never email the same lead twice.
                 reason = "Already emailed in this campaign."
         lead_channel = channel
-        site_state = _saved_website_state(lead)
-        if channel in {"DISCOVERY", "AUTO"}:
+        site_status = website_status_of(lead)  # saved at discovery; no network probe here
+        if channel in {"DISCOVERY", "AUTO"} or (channel in {"WEBSITE", "EMAIL"} and not reason):
             email_status = str(lead.get("email_status") or "").upper()
-            # Campaign membership is governed by verified, usable email. Route
-            # a lead with an unavailable website as EMAIL rather than dropping it.
-            # Use the website status saved at discovery (no network probe here);
-            # a website that is not known to be down is tried as WEBSITE and the
-            # research below decides, falling back to EMAIL if it cannot be read.
-            lead_channel = classify_lead(lead, website_accessible=site_state, email_verified=email_status in {"VALID", "VERIFIED"})["business_lead_type"]
-            if lead_channel == "EMAIL" and site_state is None and usable_website(lead.get("website")):
-                lead_channel = "WEBSITE"
-            if lead_channel == "DISCARDED" and usable_email(
-                email,
-                status=email_status,
-                verified=email_status in {"VALID", "VERIFIED"},
-            ):
-                lead_channel = "WEBSITE" if lead.get("website") else "EMAIL"
-        if not reason and channel not in {"DISCOVERY", "AUTO"} and lead_channel in {"WEBSITE", "EMAIL"}:
-            email_status = str(lead.get("email_status") or "").upper()
-            route = classify_lead(lead, website_accessible=site_state, email_verified=email_status in {"VALID", "VERIFIED"})
-            expected = lead_channel
-            if (expected == "WEBSITE" and route["business_lead_type"] == "EMAIL" and site_state is None
-                    and usable_website(lead.get("website"))):
-                pass  # website status unknown: the research below decides
-            elif expected != route["business_lead_type"]:
-                reason = f"Lead now routes to {route['business_lead_type']}, not {expected}."
+            route = classify_lead(lead, website_status=site_status, email_verified=email_status in {"VALID", "VERIFIED"})
+            routed = route["business_lead_type"]
+            # A saved URL whose status is unknown or inaccessible is checked by
+            # the website research below: success confirms the website, and
+            # failure skips the lead. It is never treated as "no website".
+            check_site = (routed == "DISCARDED" and route["usable_email"]
+                          and site_status in {UNKNOWN, INACCESSIBLE} and usable_website(lead.get("website"))
+                          and str(lead.get("lead_status") or "").upper() != "DISCARDED")
+            if channel in {"DISCOVERY", "AUTO"}:
+                lead_channel = "WEBSITE" if check_site else routed
+                if lead_channel == "DISCARDED" and not reason:
+                    reason = route["eligibility_reason"] or "Not eligible for outreach."
+            elif channel == "WEBSITE" and check_site:
+                pass  # explicit Website channel: the research below decides
+            elif routed != channel:
+                reason = (f"Lead now routes to {routed}, not {channel}. {route['eligibility_reason']}").strip()
         if reason:
             skip(lead["id"], name, reason)
             continue
@@ -395,26 +390,24 @@ def generate_drafts(lead_ids, sender_account_id=None, recipient_type=None,
                     if not isinstance(research, dict) or research.get("error") or not research.get("reachable"):
                         research_failed = (research or {}).get("error") if isinstance(research, dict) else ""
                         research_failed = research_failed or "Website could not be read."
-                        if channel not in {"DISCOVERY", "AUTO"}:
-                            # The caller asked for Website leads only; never switch channel silently.
-                            skip(lead["id"], name, f"Website research failed: {research_failed}")
-                            continue
-                        log(f"Website research failed for {name} ({research_failed}); writing an Email Lead draft instead.")
-                        lead_channel = "EMAIL"
+                        # A website that cannot be read is inaccessible, not absent:
+                        # the lead is not eligible as a Business Without Website.
+                        _record_website_check(lead, INACCESSIBLE)
+                        skip(lead["id"], name, f"Website research failed: {research_failed}. The website is "
+                                               "inaccessible, so the business is not eligible until it is confirmed.")
+                        continue
+                    _record_website_check(lead, AVAILABLE)
                 if lead_channel == "WEBSITE":
                     facts = [str(research.get(key))[:500] for key in ("title", "description", "services", "products") if research.get(key)]
                     unknowns = [key for key in ("customers", "business_model", "workflow") if not research.get(key)]
                     ctx.update(kind="website", website=_website_analysis(lead, research), website_url=lead.get("website") or "",
-                               website_status="accessible", website_research=research)
+                               website_status=AVAILABLE, website_research=research)
                     ctx["website_summary"] = "; ".join(facts)
                 else:
                     facts = [lead.get(key) for key in ("business_name", "industry", "description", "city", "state", "country", "address") if lead.get(key)]
                     unknowns = [key for key in ("business_model", "products", "customers", "website") if not lead.get(key)]
-                    website_status = ("missing" if not lead.get("website")
-                                      else "inaccessible" if research_failed or site_state is False else "unknown")
-                    ctx.update(kind="listing", website_status=website_status, website_research={})
-                    if research_failed:
-                        ctx["website_research_error"] = research_failed[:300]
+                    # EMAIL is reached only with a confirmed absence of a website.
+                    ctx.update(kind="listing", website_status=UNAVAILABLE, website_research={})
                 ctx.update(discovery_channel=lead_channel, business_lead_type=lead_channel,
                            information_confidence=information_confidence(lead, facts), verified_facts=facts,
                            inferred_opportunities=[], unknowns=unknowns, contact_history_informational=h)
@@ -458,16 +451,12 @@ def generate_drafts(lead_ids, sender_account_id=None, recipient_type=None,
             "campaign_name": campaign["name"] if campaign else None}
 
 
-def _saved_website_state(lead):
-    """Website reachability saved at discovery: True, False, or None when unknown."""
-    if not usable_website(lead.get("website")):
-        return False
-    saved = str(lead.get("website_status") or "").strip().lower()
-    if saved in {"accessible", "available"}:
-        return True
-    if saved in {"inaccessible", "unavailable", "missing"}:
-        return False
-    return None
+def _record_website_check(lead, observed):
+    """Save what website research observed, without undoing a verified status."""
+    kept = merge_website_status(lead.get("website_status"), observed)
+    if kept != website_status_of({"website": lead.get("website"), "website_status": lead.get("website_status")}):
+        update_lead_fields(lead["id"], {"website_status": kept})
+        lead["website_status"] = kept
 
 
 def _website_analysis(lead, research):

@@ -37,7 +37,7 @@ function status(lead: Lead) {
   const category = String(lead.website_email_section || "DISCARDED_NO_WEBSITE_EMAIL").toUpperCase();
   if (category === "WITH_WEBSITE_EMAIL") return { label: "Businesses With Websites", dot: "bg-emerald-600", text: "text-emerald-800" };
   if (category === "WITHOUT_WEBSITE_EMAIL") return { label: "Businesses Without Websites", dot: "bg-sky-600", text: "text-sky-800" };
-  return { label: "Discarded", dot: "bg-slate-400", text: "text-slate-600" };
+  return { label: "Not eligible", dot: "bg-slate-400", text: "text-slate-600" };
 }
 
 export default function BusinessDiscoveryMap({ leads, keyword, location, busy = false, onSelectLead }: Props) {

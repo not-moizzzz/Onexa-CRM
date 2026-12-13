@@ -54,6 +54,32 @@ def _find_existing(c, record):
     return None
 
 
+def _site_key(url):
+    return str(url or "").strip().lower().rstrip("/").split("://", 1)[-1]
+
+
+def _website_status_update(row, record, filled_website):
+    """New website_status for an existing row, or None to leave it unchanged.
+
+    A status observed during discovery applies only to the URL it checked, and
+    goes through merge_website_status, so a timeout or failed probe never
+    replaces a confirmed website or a confirmed absence.
+    """
+    from leads.discovery import merge_website_status
+
+    observed = record.get("website_status")
+    if not observed:
+        return None
+    saved_url = filled_website or row.get("website")
+    if record.get("website") and _site_key(record.get("website")) != _site_key(saved_url):
+        return None  # the probe checked a different URL from the one saved
+    if not record.get("website"):
+        return None  # nothing was checked
+    kept = merge_website_status(row.get("website_status"), observed)
+    current = merge_website_status(row.get("website_status"), "unknown")
+    return kept if kept != current else None
+
+
 def upsert_discovered(records, search_batch):
     """Save/refresh discovered businesses. Returns {index: (lead_id, existed_before)}."""
     init_db()
@@ -73,6 +99,9 @@ def upsert_discovered(records, search_batch):
                 for field in ALWAYS_UPDATE:
                     if record.get(field) not in (None, "", [], {}):
                         updates[field] = _json(record.get(field))
+                status = _website_status_update(row, record, updates.get("website"))
+                if status is not None:
+                    updates["website_status"] = status
                 # Keep the union of provider ids already stored for this row.
                 try:
                     stored = json.loads(row.get("provider_ids") or "[]")

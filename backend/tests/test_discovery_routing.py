@@ -99,10 +99,15 @@ class DiscoveryRoutingTests(unittest.TestCase):
         self.assertFalse(outreach.usable_email("hello@business.test", status="UNKNOWN", verified=False))
         self.assertEqual(
             outreach.classify_lead(
-                {"email": "hello@business.test", "email_status": "VALID"},
+                {"email": "hello@business.test", "email_status": "VALID", "website_status": "unavailable"},
                 email_verified=True,
             )["business_lead_type"],
             "EMAIL",
+        )
+        # AUD-03: without evidence of absence, a missing URL is not "no website".
+        self.assertEqual(
+            outreach.classify_lead({"email": "hello@business.test", "email_status": "VALID"}, email_verified=True)["business_lead_type"],
+            "DISCARDED",
         )
         self.assertEqual(outreach.information_confidence({"business_name": "Example"}), "LOW")
 
@@ -167,7 +172,7 @@ class DiscoveryRoutingTests(unittest.TestCase):
         self.assertEqual(active_ids, {"1", "2", "3", "4", "5"})
         self.assertIsNone(service_knowledge.get("6"))
 
-    def test_campaign_generation_keeps_website_category_for_provisional_probe(self):
+    def test_campaign_generation_never_routes_an_unreachable_website_to_email(self):
         import outreach
 
         lead = {
@@ -181,25 +186,33 @@ class DiscoveryRoutingTests(unittest.TestCase):
                 website_accessible=False,
                 email_verified=True,
             )["business_lead_type"]
-        self.assertEqual(routed, "EMAIL")
+        # AUD-03: a failed probe means "inaccessible", never "no website".
+        self.assertEqual(routed, "DISCARDED")
 
-    def route(self, website, email, phone, status="VALID", accessible=None):
-        return classify_lead({"website": website, "email": email, "phone": phone, "email_status": status}, website_accessible=accessible)["business_lead_type"]
+    def route(self, website, email, phone, status="VALID", accessible=None, website_status=None):
+        lead = {"website": website, "email": email, "phone": phone, "email_status": status}
+        if website_status is not None:
+            lead["website_status"] = website_status
+        return classify_lead(lead, website_accessible=accessible)["business_lead_type"]
 
     def test_exact_routing_matrix(self):
         self.assertEqual(self.route("https://site.test", "a@b.test", "1", accessible=True), "WEBSITE")
         self.assertEqual(self.route("https://site.test", "a@b.test", "", accessible=True), "WEBSITE")
         self.assertEqual(self.route("https://site.test", "", "1", accessible=True), "DISCARDED")
         self.assertEqual(self.route("https://site.test", "", "", accessible=True), "DISCARDED")
-        self.assertEqual(self.route("", "a@b.test", "1"), "EMAIL")
-        self.assertEqual(self.route("", "a@b.test", ""), "EMAIL")
+        # AUD-03: EMAIL needs confirmed absence; a missing URL alone is not eligible.
+        self.assertEqual(self.route("", "a@b.test", "1", website_status="unavailable"), "EMAIL")
+        self.assertEqual(self.route("", "a@b.test", "", website_status="unavailable"), "EMAIL")
+        self.assertEqual(self.route("", "a@b.test", "1"), "DISCARDED")
+        self.assertEqual(self.route("", "a@b.test", ""), "DISCARDED")
         self.assertEqual(self.route("", "", "1"), "DISCARDED")
         self.assertEqual(self.route("", "", ""), "DISCARDED")
 
     def test_invalid_email_and_failed_website_are_unavailable(self):
         self.assertEqual(self.route("https://site.test", "bad", "1"), "DISCARDED")
-        self.assertEqual(self.route("https://site.test", "a@b.test", "1", accessible=False), "EMAIL")
-        self.assertEqual(self.route("https://site.test", "a@b.test", "1"), "EMAIL")
+        # AUD-03: a failed or unchecked website is never "without website".
+        self.assertEqual(self.route("https://site.test", "a@b.test", "1", accessible=False), "DISCARDED")
+        self.assertEqual(self.route("https://site.test", "a@b.test", "1"), "DISCARDED")
         self.assertFalse(usable_email("a@example.com"))
         self.assertFalse(usable_website("not a url"))
         self.assertTrue(usable_website("https://site.test"))
@@ -211,7 +224,8 @@ class DiscoveryRoutingTests(unittest.TestCase):
     def test_classification_exactly_one_category_and_unverified_is_unusable(self):
         cases = [
             ({"website": "https://site.test", "email": "x@y.test", "email_status": "VALID"}, True, "WEBSITE"),
-            ({"website": "", "email": "x@y.test", "email_status": "VERIFIED"}, None, "EMAIL"),
+            ({"website": "", "email": "x@y.test", "email_status": "VERIFIED", "website_status": "unavailable"}, None, "EMAIL"),
+            ({"website": "", "email": "x@y.test", "email_status": "VERIFIED"}, None, "DISCARDED"),
             ({"website": "https://site.test", "email": "bad", "phone": "123", "email_status": "INVALID"}, True, "DISCARDED"),
             ({"email": "", "phone": ""}, None, "DISCARDED"),
             ({"email": "x@y.test", "email_status": "UNKNOWN", "phone": "123"}, None, "DISCARDED"),
@@ -244,19 +258,19 @@ class DiscoveryRoutingTests(unittest.TestCase):
         try:
             db.init_db()
             rows = [
-                normalize({"business_name": "Web Co", "website": "https://web.test", "email": "web@web.test", "email_status": "VALID", "phone": "111"}, "test"),
-                normalize({"business_name": "Email Co", "email": "email@email.test", "email_status": "VALID"}, "test"),
+                normalize({"business_name": "Web Co", "website": "https://web.test", "email": "web@web.test", "email_status": "VALID", "phone": "111", "website_status": "available"}, "test"),
+                normalize({"business_name": "Email Co", "email": "email@email.test", "email_status": "VALID", "website_status": "unavailable"}, "test"),
                 normalize({"business_name": "Phone Co", "phone": "222"}, "test"),
                 normalize({"business_name": "No Contact Co"}, "test"),
             ]
             db.upsert_leads(rows)
             with TestClient(app) as client:
                 from unittest.mock import patch
-                with patch("leads.discovery.website_accessible", return_value=True):
+                with patch("leads.discovery.check_website", return_value="available"):
                     result = client.get("/api/discovery/leads?category=EMAIL")
                 self.assertEqual(result.status_code, 200)
                 self.assertEqual([row["business_name"] for row in result.json()["leads"]], ["Email Co"])
-                with patch("leads.discovery.website_accessible", return_value=True):
+                with patch("leads.discovery.check_website", return_value="available"):
                     all_rows = client.get("/api/discovery/leads")
                 self.assertEqual(all_rows.status_code, 200)
                 by_name = {row["business_name"]: row for row in all_rows.json()["leads"]}
@@ -291,15 +305,27 @@ class DiscoveryRoutingTests(unittest.TestCase):
                     "website": "https://slow-or-offline.test",
                     "email": "hello@business.test",
                     "email_status": "VALID",
-                }, "test")
+                    "website_status": "available",  # confirmed at discovery
+                }, "test"),
+                normalize({
+                    "business_name": "Unchecked Website Business",
+                    "website": "https://never-checked.test",
+                    "email": "hello@unchecked.test",
+                    "email_status": "VALID",
+                }, "test"),
             ])
-            lead_id = db.get_all()[0]["id"]
-            with TestClient(app) as client, patch("leads.discovery.website_accessible", side_effect=AssertionError("unexpected website probe")) as website_probe:
-                result = client.post("/api/discovery/campaign-selection", json={"lead_ids": [lead_id]})
+            by_name = {row["business_name"]: row["id"] for row in db.get_all()}
+            lead_id, unchecked_id = by_name["Verified Email Business"], by_name["Unchecked Website Business"]
+            with TestClient(app) as client, patch("leads.discovery.check_website", side_effect=AssertionError("unexpected website probe")) as website_probe:
+                result = client.post("/api/discovery/campaign-selection", json={"lead_ids": [lead_id, unchecked_id]})
 
             self.assertEqual(result.status_code, 200, result.text)
-            self.assertEqual(result.json()["rejected"], [])
-            self.assertEqual(result.json()["leads"][0]["id"], lead_id)
+            self.assertEqual([row["id"] for row in result.json()["leads"]], [lead_id])
+            self.assertEqual(result.json()["leads"][0]["business_lead_type"], "WEBSITE")
+            # AUD-03: an unknown website status is rejected, never forced into EMAIL.
+            rejected = result.json()["rejected"]
+            self.assertEqual([row["lead_id"] for row in rejected], [unchecked_id])
+            self.assertEqual(rejected[0]["website_status"], "unknown")
             website_probe.assert_not_called()
         finally:
             object.__setattr__(config_settings.settings, "database_path", original)

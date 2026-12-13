@@ -55,13 +55,7 @@ def discovery_leads(category: Optional[str] = None, q: str = "", limit: Optional
         counts[presence] += 1
         status = str(lead.get("email_status") or "").upper()
         email_verified = usable_email(lead.get("email"), status=status, verified=status in {"VALID", "VERIFIED"})
-        saved_site_state = lead.get("website_status")
-        site_state = (
-            True if saved_site_state in {"accessible", "available"}
-            else False if not has_website or saved_site_state in {"unavailable", "inaccessible"}
-            else None
-        )
-        routing = classify_lead(lead, website_accessible=site_state, email_verified=email_verified)
+        routing = classify_lead(lead, email_verified=email_verified)
         counts[routing["business_lead_type"]] += 1
 
         # Section totals describe the full saved dataset, independent of the
@@ -72,19 +66,21 @@ def discovery_leads(category: Optional[str] = None, q: str = "", limit: Optional
         # An explicit outreach-route query may probe the matching website, but
         # the normal section list must never perform a network request per row.
         if has_website and wanted in outreach_categories:
+            from leads import discovery
             try:
-                from leads.discovery import website_accessible
-                site_state = website_accessible(lead.get("website"))
-            except Exception:
-                site_state = False
-            routing = classify_lead(lead, website_accessible=site_state, email_verified=email_verified)
+                observed = discovery.check_website(lead.get("website"))
+            except Exception:  # noqa: BLE001 - a failed check proves nothing about absence
+                observed = discovery.INACCESSIBLE
+            # A failed probe never replaces a confirmed status (same rule as storage).
+            site = discovery.merge_website_status(lead.get("website_status"), observed)
+            routing = classify_lead(lead, website_status=site, email_verified=email_verified)
 
         if wanted in presence_categories and presence != wanted:
             continue
         if wanted in outreach_categories and routing["business_lead_type"] != wanted:
             continue
         lead.update(routing, has_website=has_website, has_email=has_email, website_email_section=presence,
-                    draft_eligible=email_verified and str(lead.get("lead_status") or "").upper() != "DISCARDED")
+                    draft_eligible=bool(email_verified) and routing["business_lead_type"] in {"WEBSITE", "EMAIL"})
         facts = [lead.get(key) for key in ("business_name", "industry", "address", "website") if lead.get(key)]
         lead["information_confidence"] = lead.get("information_confidence") or information_confidence(lead, facts)
         lead["verified_facts"] = lead.get("verified_facts") or facts
@@ -112,16 +108,15 @@ def discovery_campaign_selection(req: CampaignLeadSelection):
         # A usable, verified email is sufficient for campaign setup. Avoid a
         # network probe here; the draft worker owns website research and errors.
         email_ok = usable_email(lead.get("email"), status=email_status, verified=verified_for_campaign)
-        route = classify_lead(lead, website_accessible=None, email_verified=verified_for_campaign)
-        if email_ok:
-            # A website is optional for email outreach; if the website could
-            # not be assessed here, preserve WEBSITE for later draft research.
-            if route["business_lead_type"] == "DISCARDED":
-                route["business_lead_type"] = "WEBSITE" if lead.get("website") else "EMAIL"
+        # Classified from the saved website status (no network probe here).
+        route = classify_lead(lead, email_verified=verified_for_campaign)
+        if email_ok and route["business_lead_type"] in {"WEBSITE", "EMAIL"}:
             allowed.append({**lead, **route})
         else:
+            reason = route["eligibility_reason"] if email_ok else "Only Website Leads and Email Leads with usable email can enter email campaigns."
             rejected.append({"lead_id": lead.get("id"), "business_name": lead.get("business_name"),
-                             "category": route["business_lead_type"], "reason": "Only Website Leads and Email Leads with usable email can enter email campaigns."})
+                             "category": route["business_lead_type"], "reason": reason,
+                             "website_status": route["website_status"]})
     search_criteria = None
     batches = {str(lead.get("search_batch") or "") for lead in rows}
     if len(batches) == 1 and "" not in batches:
@@ -544,14 +539,15 @@ def _validate_discovery_campaign_leads(lead_ids):
     for lead in leads:
         email_status = str(lead.get("email_status") or "").upper()
         verified_email = usable_email(lead.get("email"), status=email_status, verified=email_status in {"VALID", "VERIFIED"})
-        site_accessible = None
+        site = None
         if lead.get("website"):
+            from leads import discovery
             try:
-                from leads.discovery import website_accessible
-                site_accessible = website_accessible(lead.get("website"))
-            except Exception:
-                site_accessible = False
-        route = classify_lead(lead, website_accessible=site_accessible, email_verified=verified_email)
+                observed = discovery.check_website(lead.get("website"))
+            except Exception:  # noqa: BLE001 - a failed check proves nothing about absence
+                observed = discovery.INACCESSIBLE
+            site = discovery.merge_website_status(lead.get("website_status"), observed)
+        route = classify_lead(lead, website_status=site, email_verified=verified_email)
         if route["business_lead_type"] not in {"WEBSITE", "EMAIL"} or not verified_email:
             rejected.append(f"{lead.get('business_name') or lead.get('id')}: routes to {route['business_lead_type']} or email is not verified.")
     if rejected:

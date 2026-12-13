@@ -12,6 +12,7 @@ import { Alert, Button, Card, Field, inputCls, PageHeader, ProgressBar, Stepper 
 import { useAppState, useJob } from "@/lib/app-state";
 import { api, ApiError } from "@/lib/api";
 import type { DiscoveryResult, DiscoverySummary, Job, Lead, ProviderReport, QualifyResult } from "@/lib/types";
+import { NOT_ELIGIBLE_LABEL, sectionFor } from "@/lib/website-status";
 
 const BusinessDiscoveryMap = dynamic(() => import("@/components/business-discovery-map"), {
   loading: () => <div className="lead-map-empty" role="status">Loading map…</div>,
@@ -22,7 +23,7 @@ const SOURCE_ORDER = ["Foursquare", "OpenStreetMap", "Overture Maps"];
 const LEAD_SECTIONS = [
   ["WITH_WEBSITE_EMAIL", "Businesses With Websites"],
   ["WITHOUT_WEBSITE_EMAIL", "Businesses Without Websites"],
-  ["DISCARDED_NO_WEBSITE_EMAIL", "Discarded"],
+  ["DISCARDED_NO_WEBSITE_EMAIL", NOT_ELIGIBLE_LABEL],
 ] as const;
 const PENDING_CAMPAIGN_KEY = "onexa.pending-discovery-campaign";
 
@@ -131,8 +132,8 @@ const columns: Column<Lead>[] = [
   {
     key: "website_email_section",
     header: "Business Section",
-    render: (l) => <Pill cls="bg-sky-50 text-sky-700 ring-sky-600/20">{LEAD_SECTIONS.find(([key]) => key === l.website_email_section)?.[1] || "Discarded"}</Pill>,
-    value: (l) => LEAD_SECTIONS.find(([key]) => key === l.website_email_section)?.[1] || "Discarded",
+    render: (l) => <Pill cls="bg-sky-50 text-sky-700 ring-sky-600/20">{LEAD_SECTIONS.find(([key]) => key === l.website_email_section)?.[1] || NOT_ELIGIBLE_LABEL}</Pill>,
+    value: (l) => LEAD_SECTIONS.find(([key]) => key === l.website_email_section)?.[1] || NOT_ELIGIBLE_LABEL,
   },
   {
     key: "history",
@@ -310,9 +311,7 @@ export default function LeadGenView() {
   const leads = useMemo(() => result?.leads || partial?.leads || [], [result, partial]);
   const categorizedLeads = useMemo(() => leads.map((lead) => ({
     ...lead,
-    website_email_section: lead.website_email_section || (lead.has_email
-      ? (lead.has_website ? "WITH_WEBSITE_EMAIL" : "WITHOUT_WEBSITE_EMAIL")
-      : "DISCARDED_NO_WEBSITE_EMAIL"),
+    website_email_section: sectionFor(lead),
   })), [leads]);
   const categoryCounts = useMemo(() => ({
     WITH_WEBSITE_EMAIL: categorizedLeads.filter((lead) => lead.website_email_section === "WITH_WEBSITE_EMAIL").length,

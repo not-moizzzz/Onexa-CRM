@@ -136,58 +136,71 @@ class DiscoveryWebsiteDraftTests(unittest.TestCase):
         return odb.get_draft(draft_id)["context"]
 
     def test_accessible_website_lead_gets_a_researched_website_draft(self):
-        lead = self.add_lead("accessible", "https://site.example", "accessible")
+        lead = self.add_lead("accessible", "https://site.example", "accessible")  # legacy value, read as available
         result = self.generate([lead])
         self.assertEqual(result["created_count"], 1, result)
         ctx = self.ctx(result["created"][0])
         self.assertEqual(ctx["business_lead_type"], "WEBSITE")
         self.assertEqual(ctx["discovery_channel"], "WEBSITE")
         self.assertEqual(ctx["kind"], "website")
-        self.assertEqual(ctx["website_status"], "accessible")
+        self.assertEqual(ctx["website_status"], "available")
         self.assertEqual(ctx["website_url"], "https://site.example")
         self.assertIn("Site Co Plumbing", ctx["website_summary"])
         self.assertEqual(ctx["website"]["research"]["business_identity"]["website_status"], "available")
         self.assertEqual(self.kinds, ["website"])  # researched-website prompt is used
         self.assertEqual(self.research_calls, ["https://site.example"])
+        # The saved legacy value is not rewritten just to change vocabulary.
+        self.assertEqual(db.get_by_ids([lead])[0]["website_status"], "accessible")
 
     def test_unknown_website_status_is_researched_and_routes_to_website(self):
         lead = self.add_lead("unknown", "https://site.example")
         result = self.generate([lead])
         self.assertEqual(self.ctx(result["created"][0])["business_lead_type"], "WEBSITE")
+        # Successful research confirms the website.
+        self.assertEqual(db.get_by_ids([lead])[0]["website_status"], "available")
 
-    def test_research_failure_falls_back_to_email_draft_and_batch_continues(self):
+    def test_research_failure_skips_the_lead_and_batch_continues(self):
+        # AUD-03: an unreadable website is inaccessible, never "without website".
         ids = [self.add_lead("first", "https://ok-one.example"),
                self.add_lead("broken", "https://broken.example"),
                self.add_lead("third", "https://ok-two.example")]
         failed = {"url": "https://broken.example", "reachable": False, "error": "HTTP 503"}
         result = self.generate(ids, research={"https://broken.example": failed})
-        self.assertEqual(result["created_count"], 3, result)
-        self.assertEqual(result["skipped"], [])
+        self.assertEqual(result["created_count"], 2, result)
+        self.assertEqual([item["lead_id"] for item in result["skipped"]], [ids[1]])
+        self.assertIn("Website research failed: HTTP 503", result["skipped"][0]["reason"])
+        self.assertIn("inaccessible", result["skipped"][0]["reason"])
         by_lead = {odb.get_draft(i)["lead_id"]: self.ctx(i) for i in result["created"]}
-        self.assertEqual(by_lead[ids[0]]["business_lead_type"], "WEBSITE")
-        self.assertEqual(by_lead[ids[2]]["business_lead_type"], "WEBSITE")
-        broken = by_lead[ids[1]]
-        self.assertEqual(broken["business_lead_type"], "EMAIL")
-        self.assertEqual(broken["kind"], "listing")
-        self.assertEqual(broken["website_status"], "inaccessible")
-        self.assertEqual(broken["website_research_error"], "HTTP 503")
-        self.assertEqual(self.kinds, ["website", "bulk", "website"])
+        self.assertEqual(set(by_lead), {ids[0], ids[2]})
+        self.assertTrue(all(ctx["business_lead_type"] == "WEBSITE" for ctx in by_lead.values()))
+        self.assertEqual(self.kinds, ["website", "website"])
+        self.assertEqual(db.get_by_ids([ids[1]])[0]["website_status"], "inaccessible")
         self.assertEqual(odb._rows("SELECT * FROM draft_generation_claims"), [])
 
-    def test_saved_inaccessible_website_routes_to_email_without_research(self):
-        lead = self.add_lead("down", "https://down.example", "inaccessible")
-        result = self.generate([lead])
-        ctx = self.ctx(result["created"][0])
-        self.assertEqual(ctx["business_lead_type"], "EMAIL")
-        self.assertEqual(ctx["website_status"], "inaccessible")
-        self.assertEqual(self.research_calls, [])
+    def test_saved_inaccessible_website_is_rechecked_and_never_emailed_as_without_website(self):
+        down = self.add_lead("down", "https://down.example", "inaccessible")
+        back = self.add_lead("back", "https://back.example", "inaccessible")
+        failed = {"url": "https://down.example", "reachable": False, "error": "timed out"}
+        result = self.generate([down, back], research={"https://down.example": failed})
+        self.assertEqual(sorted(self.research_calls), ["https://back.example", "https://down.example"])
+        self.assertEqual([item["lead_id"] for item in result["skipped"]], [down])
+        self.assertEqual(self.ctx(result["created"][0])["business_lead_type"], "WEBSITE")
+        self.assertEqual(db.get_by_ids([back])[0]["website_status"], "available")
+        self.assertEqual(db.get_by_ids([down])[0]["website_status"], "inaccessible")
 
-    def test_lead_without_website_stays_email_without_research(self):
+    def test_lead_without_website_url_and_no_evidence_is_not_drafted(self):
         lead = self.add_lead("nosite")
         result = self.generate([lead])
+        self.assertEqual(result["created_count"], 0)
+        self.assertIn("does not prove the business has no website", result["skipped"][0]["reason"])
+        self.assertEqual(self.research_calls, [])
+
+    def test_confirmed_absence_of_website_gets_an_email_draft_without_research(self):
+        lead = self.add_lead("nosite", website_status="unavailable")
+        result = self.generate([lead])
         ctx = self.ctx(result["created"][0])
         self.assertEqual(ctx["business_lead_type"], "EMAIL")
-        self.assertEqual(ctx["website_status"], "missing")
+        self.assertEqual(ctx["website_status"], "unavailable")
         self.assertEqual(self.research_calls, [])
 
     def test_explicit_website_channel_drafts_accessible_lead(self):
@@ -205,17 +218,20 @@ class DiscoveryWebsiteDraftTests(unittest.TestCase):
         self.assertIn("Website research failed: HTTP 503", result["skipped"][0]["reason"])
         self.assertEqual(odb._rows("SELECT * FROM draft_generation_claims"), [])
 
-    def test_explicit_website_channel_still_rejects_saved_inaccessible_site(self):
-        lead = self.add_lead("explicitdown", "https://down.example", "inaccessible")
-        result = self.generate([lead], channel="WEBSITE")
+    def test_explicit_email_channel_rejects_unknown_and_inaccessible_websites(self):
+        unknown = self.add_lead("explicitunknown")
+        down = self.add_lead("explicitdown", "https://down.example", "inaccessible")
+        result = self.generate([unknown, down], channel="EMAIL")
         self.assertEqual(result["created_count"], 0)
-        self.assertIn("routes to EMAIL", result["skipped"][0]["reason"])
+        self.assertEqual(len(result["skipped"]), 2)
+        self.assertTrue(all("routes to DISCARDED, not EMAIL" in item["reason"] for item in result["skipped"]))
+        self.assertEqual(self.research_calls, [])
 
     def test_website_drafts_appear_in_the_website_review_list(self):
         from api.outreach_routes import discovery_drafts
 
         site = self.add_lead("listed", "https://site.example", "accessible")
-        mail = self.add_lead("mailonly")
+        mail = self.add_lead("mailonly", website_status="unavailable")
         self.generate([site, mail])
         website_list = discovery_drafts(channel="WEBSITE", status=None)
         email_list = discovery_drafts(channel="EMAIL", status=None)

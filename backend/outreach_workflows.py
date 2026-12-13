@@ -219,7 +219,7 @@ def _website_absence_confirmed(lead):
         return False
     if lead.get("website_absence_confirmed") is True:
         return True
-    return str(lead.get("website_status") or "").strip().lower() in {"confirmed_absent", "no_website_confirmed"}
+    return str(lead.get("website_status") or "").strip().lower() in {"unavailable", "confirmed_absent", "no_website_confirmed"}
 
 
 def analyze_directory_lead(lead_id, notes="", ai_factory=None):

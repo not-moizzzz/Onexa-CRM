@@ -10,11 +10,12 @@ import type { Lead } from "@/lib/types";
 import { Alert, Button, Card, Field, inputCls, PageHeader } from "@/components/ui";
 import CampaignSetupView from "./CampaignSetupView";
 import { clearCampaignSession, readCampaignSession, startCampaignSession } from "@/lib/campaign-session";
+import { websiteStatusLabel } from "@/lib/website-status";
 
 const SECTIONS = [
-  { id: "WITH_WEBSITE_EMAIL", label: "Businesses With Websites", desc: "A valid website URL and email are saved; reachability is checked separately." },
-  { id: "WITHOUT_WEBSITE_EMAIL", label: "Businesses Without Websites", desc: "Email available; no valid website URL." },
-  { id: "DISCARDED_NO_WEBSITE_EMAIL", label: "No Email · Excluded from Outreach", desc: "Retained in saved leads, but has no usable email." },
+  { id: "WITH_WEBSITE_EMAIL", label: "Businesses With Websites", desc: "Usable email and a website confirmed working." },
+  { id: "WITHOUT_WEBSITE_EMAIL", label: "Businesses Without Websites", desc: "Usable email and confirmed evidence that the business has no website. A missing URL is not enough." },
+  { id: "DISCARDED_NO_WEBSITE_EMAIL", label: "Not Eligible · Excluded from Outreach", desc: "Retained in saved leads: no usable email, manually discarded, or the website is unknown or could not be reached." },
 ] as const;
 const PENDING_CAMPAIGN_KEY = "onexa.pending-discovery-campaign";
 const PAGE_SIZE = 100;
@@ -316,7 +317,8 @@ export default function LeadDiscoveryView() {
         <span className="text-sm text-slate-600">{selectedDraftLeads.length} of {selected.length} selected businesses are eligible for reviewable email drafts.</span>
         <Field label="Sending account (required)" htmlFor="discovery-account"><select id="discovery-account" className={inputCls} value={accountId} onChange={(event) => setAccountId(event.target.value)}><option value="">Choose account</option>{accounts.map((account: any) => <option key={account.id} value={account.id}>{account.label} — {account.from_name} &lt;{account.from_email}&gt;</option>)}</select></Field>
       </div>}
-      {section === "WITH_WEBSITE_EMAIL" && <p className="mb-3 text-xs text-slate-500">This section groups by a valid saved URL. Website outreach eligibility additionally requires the site to be confirmed accessible and the email to be verified; switch to Email outreach for eligible email-only routing.</p>}
+      {section === "WITH_WEBSITE_EMAIL" && <p className="mb-3 text-xs text-slate-500">Only businesses whose website was confirmed working are listed here. Outreach additionally requires the email to be verified.</p>}
+      {section === "DISCARDED_NO_WEBSITE_EMAIL" && <p className="mb-3 text-xs text-slate-500">A business whose website is unknown or could not be reached stays here until the website is confirmed; it is never treated as a business without a website.</p>}
       <div className="overflow-x-auto">
         <table className="w-full min-w-[1320px] text-left text-sm">
           <thead><tr className="border-b text-xs uppercase text-slate-500">
@@ -349,10 +351,10 @@ export default function LeadDiscoveryView() {
               <td className="p-2 whitespace-normal">{location || "Unavailable"}</td>
               <td className="p-2">
                 {lead.has_website && website
-                  ? <><a className="break-all text-brand-700 underline hover:text-brand-900" href={websiteHref(website)} target="_blank" rel="noreferrer">{website}</a>{lead.website_status && <div className="mt-1 text-xs text-slate-500">{lead.website_status}</div>}</>
-                  : <><span className="font-medium text-slate-600">No valid website URL saved</span>{website && <div className="mt-1 break-all text-xs text-amber-700">Invalid saved URL: {website}</div>}</>}
+                  ? <><a className="break-all text-brand-700 underline hover:text-brand-900" href={websiteHref(website)} target="_blank" rel="noreferrer">{website}</a><div className="mt-1 text-xs text-slate-500">{websiteStatusLabel(lead.website_status)}</div></>
+                  : <><span className="font-medium text-slate-600">No valid website URL saved</span>{website && <div className="mt-1 break-all text-xs text-amber-700">Invalid saved URL: {website}</div>}<div className="mt-1 text-xs text-slate-500">{websiteStatusLabel(lead.website_status)}</div></>}
               </td>
-              <td className="p-2">{sources.length ? sources.join(", ") : "—"}<div className="mt-1 text-xs text-slate-500">{SECTIONS.find((item) => item.id === lead.website_email_section)?.label || "Unclassified"}</div></td>
+              <td className="p-2">{sources.length ? sources.join(", ") : "—"}<div className="mt-1 text-xs text-slate-500">{SECTIONS.find((item) => item.id === lead.website_email_section)?.label || "Unclassified"}</div>{lead.eligibility_reason && <div className="mt-1 max-w-xs whitespace-normal text-xs text-amber-700">{lead.eligibility_reason}</div>}</td>
               <td className="p-2">{draft ? <Link className="text-brand-700 underline" href={`/drafts/${draft.id}`}>{draft.status}</Link> : "—"}</td>
               <td className="p-2">
                 {(lead.has_website ? Boolean(website) : canAnalyzeDirectoryLead(lead)) && (

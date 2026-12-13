@@ -242,7 +242,9 @@ class CampaignQueueTests(unittest.TestCase):
 
         email = f"info@{tag}-b2.example.org"
         upsert_leads([normalize({"business_name": f"{tag} Co", "email": email, "email_status": "VALID",
-                                 "city": "Austin", "state": "Texas", "industry": "Plumbing"}, "test")])
+                                 "city": "Austin", "state": "Texas", "industry": "Plumbing",
+                                    # AUD-03: an eligible "without website" business needs confirmed absence.
+                                    "website_status": "unavailable"}, "test")])
         lead = next(row for row in get_all() if row["email"] == email)
         with patch.object(outreach, "build_content", lambda *a, **k: ("Subject", "Body", "template", None)), \
              patch.object(outreach, "_ai_client", lambda factory: None), \

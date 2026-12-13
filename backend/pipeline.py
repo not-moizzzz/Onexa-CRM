@@ -78,6 +78,17 @@ def _merge_business_records(records):
     return merged
 
 
+def _probe_website(lead):
+    """Website status observed now: available / inaccessible, or unknown without a URL."""
+    if not lead.get("website"):
+        return None  # nothing to check: keep whatever status is saved
+    try:
+        from leads import discovery
+        return discovery.check_website(lead.get("website"))
+    except Exception:  # noqa: BLE001 - a failed check proves nothing about absence
+        return "inaccessible"
+
+
 def _float_or_none(value):
     try:
         number = float(value)
@@ -126,11 +137,7 @@ def find_businesses(keyword, country, state, county, city, zip_code, limit,
             item["search_latitude"] = _float_or_none(record.get("latitude"))
             item["search_longitude"] = _float_or_none(record.get("longitude"))
             item["previously_discovered"] = any(pid in known for pid in record.get("provider_ids") or [])
-            site_state = None
-            if item.get("website"):
-                from leads.discovery import website_accessible
-                site_state = website_accessible(item.get("website"))
-            item.update(classify_lead(item, website_accessible=site_state))
+            item.update(classify_lead(item, website_status=_probe_website(item)))
             item["website_email_section"], item["has_website"], item["has_email"] = website_email_section(item)
             leads.append(item)
         if quantity_enabled and limit:
@@ -160,14 +167,9 @@ def find_businesses(keyword, country, state, county, city, zip_code, limit,
     if quantity_enabled and limit:
         leads = leads[:max(1, int(limit))]
     for lead in leads:
-        site_state = None
-        if lead.get("website"):
-            try:
-                from leads.discovery import website_accessible
-                site_state = website_accessible(lead.get("website"))
-            except Exception:
-                site_state = False
-        lead.update(classify_lead(lead, website_accessible=site_state))
+        # The probe result is an observation; upsert_discovered decides whether
+        # it may replace a status already saved for this business.
+        lead.update(classify_lead(lead, website_status=_probe_website(lead)))
         lead["website_email_section"], lead["has_website"], lead["has_email"] = website_email_section(lead)
         lead["information_confidence"] = information_confidence(lead, lead.get("verified_facts") or [])
         lead.setdefault("verified_facts", [lead.get(key) for key in ("business_name", "industry", "address") if lead.get(key)])
@@ -198,10 +200,11 @@ def find_businesses(keyword, country, state, county, city, zip_code, limit,
             "provider_ids": record.get("provider_ids") or [],
             "field_sources": record.get("field_sources") or {},
             "previously_discovered": bool(existed),
-            "website_email_section": record.get("website_email_section"),
-            "has_website": record.get("has_website", False),
-            "has_email": record.get("has_email", False),
         })
+        # Classify from the saved row: it holds the status actually kept (a
+        # verified status is never replaced by a failed probe) and any manual discard.
+        row.update(classify_lead(row))
+        row["website_email_section"], row["has_website"], row["has_email"] = website_email_section(row)
         info = history.get(int(lead_id), {})
         row["previously_contacted"] = bool(info.get("contacted"))
         row["last_contacted_at"] = info.get("last_contacted_at") or ""
