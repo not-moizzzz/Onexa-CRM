@@ -51,6 +51,58 @@ def _find_existing(c, record):
         ):
             if _norm(row[2]) == address:
                 return row[0]
+    return _find_same_place(c, record, ids)
+
+
+def _find_same_place(c, record, ids):
+    """A stored business the evidence says is this one (AUD-03 B6).
+
+    Used when no provider id matches, e.g. a source now lists the business
+    under a new record id. The rules are those of discovery.merge.same_place
+    (same name, same place, nothing contradicting), so a discarded business
+    found again through a different record is matched to its existing row
+    and stays discarded instead of coming back as a new lead. A stored row
+    holding a different id from the same provider is a different place.
+    """
+    from discovery.merge import _provider_of, evidence, same_place
+
+    name = str(record.get("business_name") or "").strip()
+    if not name:
+        return None
+    try:
+        lat, lon = float(record.get("latitude")), float(record.get("longitude"))
+    except (TypeError, ValueError):
+        lat = lon = None
+    columns = "id, business_name, address, street, phone, website, email, latitude, longitude, provider_ids"
+    if lat is not None:
+        rows = c.execute(
+            f"SELECT {columns} FROM leads WHERE latitude IS NOT NULL AND latitude != '' "
+            "AND CAST(latitude AS REAL) BETWEEN ? AND ? AND CAST(longitude AS REAL) BETWEEN ? AND ? "
+            "ORDER BY id LIMIT 500",
+            (lat - 0.003, lat + 0.003, lon - 0.004, lon + 0.004),
+        ).fetchall()
+    else:
+        rows = []
+    rows += c.execute(
+        f"SELECT {columns} FROM leads WHERE lower(trim(business_name)) = lower(trim(?)) ORDER BY id LIMIT 200",
+        (name,),
+    ).fetchall()
+    mine = {_provider_of(pid): pid for pid in ids}
+    seen = set()
+    for row in rows:
+        if row[0] in seen:
+            continue
+        seen.add(row[0])
+        stored = dict(zip(("id", "business_name", "address", "street", "phone", "website", "email",
+                           "latitude", "longitude"), row[:9]))
+        try:
+            stored_ids = json.loads(row[9] or "[]")
+        except ValueError:
+            stored_ids = []
+        if any(mine.get(_provider_of(pid)) not in (None, pid) for pid in stored_ids):
+            continue  # the same provider lists them as two places
+        if same_place(record, stored) and not evidence(record, stored)[1]:
+            return row[0]
     return None
 
 

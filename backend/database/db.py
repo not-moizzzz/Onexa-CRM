@@ -136,6 +136,58 @@ def init_db():
         c.commit()
 
 
+def _protected_rows_sql(c):
+    """SQL condition excluding rows that must never be deleted by cleanup."""
+    tables = {row[0] for row in c.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+    parts = ["AND UPPER(COALESCE(lead_status, '')) != 'DISCARDED'"]
+    for table in ("email_drafts", "campaign_leads", "email_log"):
+        if table in tables:
+            parts.append(f"AND id NOT IN (SELECT lead_id FROM {table} WHERE lead_id IS NOT NULL)")
+    return " ".join(parts)
+
+
+EMAIL_DISCARD_NOTE = "Automatic: shares its email address with a manually discarded lead."
+
+
+def apply_email_exclusions(lead_ids):
+    """Exclude leads whose email belongs to a manually discarded lead.
+
+    Outreach is per email address, so a duplicate record of a discarded
+    business (same address) must not become eligible again. Recorded through
+    discard_lead (audited, restorable). A lead the user restored after such an
+    automatic discard is left alone. Returns the ids that were discarded.
+    """
+    init_db()
+    ids = [int(i) for i in lead_ids if i is not None]
+    done = []
+    for lead_id in ids:
+        with con() as c:
+            row = c.execute(
+                "SELECT email, lead_status, COALESCE(email_sent, 0) FROM leads WHERE id = ?", (lead_id,)
+            ).fetchone()
+            if not row:
+                continue
+            email = str(row[0] or "").strip().lower()
+            if not email or str(row[1] or "").upper() == "DISCARDED" or int(row[2] or 0) == 1:
+                continue
+            other = c.execute(
+                "SELECT id FROM leads WHERE lower(trim(email)) = ? AND id != ? "
+                "AND UPPER(COALESCE(lead_status, '')) = 'DISCARDED' ORDER BY id LIMIT 1",
+                (email, lead_id),
+            ).fetchone()
+            if not other:
+                continue
+            restored_before = c.execute(
+                "SELECT 1 FROM lead_discards WHERE lead_id = ? AND note = ? AND restored_at IS NOT NULL",
+                (lead_id, EMAIL_DISCARD_NOTE),
+            ).fetchone()
+        if restored_before:
+            continue  # the user explicitly restored this lead
+        discard_lead(lead_id, reason=f"Same email as discarded lead #{other[0]}", note=EMAIL_DISCARD_NOTE)
+        done.append(lead_id)
+    return done
+
+
 def upsert_leads(leads):
     """
     Insert leads into the database.
@@ -187,6 +239,16 @@ def upsert_leads(leads):
                         lead["previous_status"] = kept[3] or ""
 
             if lead_id:
+                # A manual discard made while this lead was being processed
+                # (e.g. during qualification) must survive the save.
+                stored = c.execute(
+                    "SELECT lead_status, discard_reason, discarded_at, previous_status FROM leads WHERE id = ?",
+                    (lead_id,),
+                ).fetchone()
+                if stored and str(stored[0] or "").upper() == "DISCARDED":
+                    lead["lead_status"] = "DISCARDED"
+                    lead["discard_reason"], lead["discarded_at"], lead["previous_status"] = (
+                        stored[1] or "", stored[2] or "", stored[3] or "")
                 cur = c.execute(
                     "DELETE FROM leads WHERE id = ? AND COALESCE(email_sent, 0) = 0",
                     (lead_id,),
@@ -239,13 +301,17 @@ def upsert_leads(leads):
             # represent one physical place each; branches of a chain often
             # share an email/website, so they are never removed by this
             # email / website based cleanup (they are matched by id instead).
+            # AUD-03 B6: a manually discarded row, and a row that a draft,
+            # campaign or send log points at, is never removed by this cleanup.
+            keep = _protected_rows_sql(c)
             if email:
                 c.execute(
-                    """
+                    f"""
                     DELETE FROM leads
                     WHERE lower(trim(email)) = ?
                     AND email_sent = 0
                     AND COALESCE(provider_ids, '') IN ('', '[]')
+                    {keep}
                     """,
                     (email,)
                 )
@@ -253,12 +319,13 @@ def upsert_leads(leads):
             # Otherwise use business name + website
             elif name:
                 c.execute(
-                    """
+                    f"""
                     DELETE FROM leads
                     WHERE lower(trim(business_name)) = ?
                     AND lower(trim(website)) = ?
                     AND email_sent = 0
                     AND COALESCE(provider_ids, '') IN ('', '[]')
+                    {keep}
                     """,
                     (name, website)
                 )

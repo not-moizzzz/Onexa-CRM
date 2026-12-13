@@ -45,6 +45,7 @@ from database.db import (
     start_search_run,
     upsert_leads,
 )
+from database.db import apply_email_exclusions, update_lead_fields
 from scraper.website_scraper import WebsiteScraper
 from leads.cleaner import deduplicate
 from leads.discovery import classify_lead, information_confidence, website_email_section
@@ -219,6 +220,7 @@ def find_businesses(keyword, country, state, county, city, zip_code, limit,
     run_id = start_search_run(keyword, country, state, county, city, zip_code,
                               int(limit or 0) if quantity_enabled else 0)
     saved = upsert_discovered(leads, run_id)
+    apply_email_exclusions([lead_id for lead_id, _ in saved.values()])
     finish_search_run(run_id, report["raw_total"], len(leads))
 
     rows_by_id = {int(row["id"]): row for row in get_by_ids([lead_id for lead_id, _ in saved.values()])}
@@ -226,9 +228,15 @@ def find_businesses(keyword, country, state, county, city, zip_code, limit,
 
     results = []
     previously = 0
+    seen_ids = set()
+    category_updates = {}
     for index, record in enumerate(leads):
         lead_id, existed = saved[index]
+        if int(lead_id) in seen_ids:
+            continue  # two discovery records resolved to one saved business: list it once
+        seen_ids.add(int(lead_id))
         row = dict(rows_by_id.get(int(lead_id), {}))
+        stored_category = row.get("business_lead_type")
         row.update({
             # Live search-result metadata (not stored as lead status).
             "search_latitude": _float_or_none(record.get("latitude")),
@@ -243,6 +251,8 @@ def find_businesses(keyword, country, state, county, city, zip_code, limit,
         # verified status is never replaced by a failed probe) and any manual discard.
         row.update(classify_lead(row))
         row["website_email_section"], row["has_website"], row["has_email"] = website_email_section(row)
+        if stored_category != row["business_lead_type"]:
+            category_updates[int(lead_id)] = row["business_lead_type"]
         info = history.get(int(lead_id), {})
         row["previously_contacted"] = bool(info.get("contacted"))
         row["last_contacted_at"] = info.get("last_contacted_at") or ""
@@ -250,7 +260,15 @@ def find_businesses(keyword, country, state, county, city, zip_code, limit,
         previously += 1 if existed else 0
         results.append(row)
 
+    for lead_id, category in category_updates.items():
+        update_lead_fields(lead_id, {"business_lead_type": category})  # keep the stored category current
+
+    sections = [row.get("website_email_section") for row in results]
     summary = {
+        # The quantity limit counts businesses found; eligibility is shown per section.
+        "with_website_email": sections.count("WITH_WEBSITE_EMAIL"),
+        "without_website_email": sections.count("WITHOUT_WEBSITE_EMAIL"),
+        "not_eligible": sections.count("DISCARDED_NO_WEBSITE_EMAIL"),
         "returned": report["returned"],
         "raw_total": report["raw_total"],
         "duplicates": report["duplicates"],
@@ -362,10 +380,11 @@ def qualify_leads(keyword, state, city,
         if lead.get("website"):
             try:
                 enriched = scraper.enrich(lead["website"], business_name=lead.get("business_name") or "")
-                # Phone/services as before; the email is decided below with
-                # provider precedence, never by a blind overwrite.
+                # The email is decided below with provider precedence; a scraped
+                # phone only fills an empty one (a provider phone is kept).
                 lead.update({k: v for k, v in enriched.items()
-                             if v and k not in ("email", "emails", "email_candidates")})
+                             if v and k not in ("email", "emails", "email_candidates")
+                             and not (k == "phone" and str(lead.get("phone") or "").strip())})
                 scraped = list(enriched.get("email_candidates") or [])
             except Exception as e:
                 lead["last_error"] = str(e)
@@ -401,6 +420,8 @@ def qualify_leads(keyword, state, city,
 
         stage("Verifying email addresses...")
         lead["lead_score"], lead["lead_status"] = score(lead, keyword, state, city)
+        # Keep the stored category in step with the current evidence (AUD-03 B8).
+        lead["business_lead_type"] = classify_lead(lead)["business_lead_type"]
 
         # Stamp when this lead became qualified, so the Recent Qualified
         # Leads list can order by "most recently qualified first" instead of
@@ -421,6 +442,14 @@ def qualify_leads(keyword, state, city,
     # ----------------------------------------------------
 
     upsert_leads(leads)
+    # A lead sharing its address with a manually discarded lead stays excluded.
+    excluded = set(apply_email_exclusions([lead.get("id") for lead in leads]))
+    for lead in leads:
+        if lead.get("id") in excluded:
+            lead["lead_status"] = "DISCARDED"
+            lead["business_lead_type"] = "DISCARDED"
+    if excluded:
+        log(f"{len(excluded)} lead(s) share an email with a discarded lead and stay excluded.")
 
     log("Qualification complete.")
 

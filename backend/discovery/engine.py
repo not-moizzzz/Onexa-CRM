@@ -298,6 +298,11 @@ def run_overture(run, keyword, query, area, log):
             raise
     run.regions_searched += 1
     run.add(found)
+    if getattr(provider, "truncated", False) and not getattr(run, "source_limit", None):
+        # The row cap was reached: say so instead of presenting a partial set as complete.
+        run.note = (f"Overture returned its maximum of {provider.row_limit} places; "
+                    "more may exist. Search a smaller area to see them.")
+        log(f"Overture Maps: result cap of {provider.row_limit} reached.")
     log(f"Overture Maps: {len(found)} records for the area.")
 
 

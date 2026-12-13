@@ -29,7 +29,10 @@ class WebsiteEmailExtractionTests(unittest.TestCase):
             {"url": "https://two.example", "reachable": True, "emails": ["b@two.example"]},
             {"url": "https://three.example", "reachable": False, "error": "timeout"},
         ]
-        with patch.object(website_analyzer, "fetch_site", side_effect=sites):
+        # Keyed by URL: worker threads call fetch_site in any order, so a list
+        # side_effect handed results to the wrong URL about half the time.
+        by_url = {site["url"]: site for site in sites}
+        with patch.object(website_analyzer, "fetch_site", side_effect=lambda url: by_url[url]):
             progress = []
             results = website_analyzer.fetch_sites([site["url"] for site in sites], progress=lambda *args: progress.append(args))
         self.assertEqual([site["url"] for site in results], [site["url"] for site in sites])

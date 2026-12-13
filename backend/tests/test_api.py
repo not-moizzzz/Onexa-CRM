@@ -1006,9 +1006,11 @@ class T08Units(unittest.TestCase):
         irrelevant = {"business_name": "Bakery", "industry": "Food", "state": "IL", "website": "https://bakery.test", "email": "hello@bakery.test"}
         self.assertEqual(qualify_lead(irrelevant, "AI agents", "Illinois"), "REJECTED")
 
+        # AUD-03 B10: no business email (phone-only) is never eligible.
         unknown = {**base, "email": "", "email_status": "UNKNOWN"}
-        self.assertEqual(qualify_lead(unknown, "software development", "Illinois"), "REVIEW")
+        self.assertEqual(qualify_lead(unknown, "software development", "Illinois"), "REJECTED")
         self.assertEqual(unknown["email_status"], "UNKNOWN")
+        self.assertIn("No business email", unknown["qualification_reason"])
 
         bounced = {**base, "email": "hello@studio.test", "email_status": "BOUNCED"}
         self.assertEqual(qualify_lead(bounced, "architect", "Illinois"), "REJECTED")
@@ -1029,8 +1031,10 @@ class T08Units(unittest.TestCase):
     def test_unknown_email_stays_review_not_rejected(self):
         from leads.scorer import qualify_lead
 
+        # A missing email is not a failed check (status stays UNKNOWN), but a
+        # business without one is not eligible (AUD-03 B10).
         lead = {"business_name": "Architecture Studio", "industry": "Architecture", "state": "Illinois", "email": "", "email_status": "UNKNOWN"}
-        self.assertEqual(qualify_lead(lead, "architect", "Illinois"), "REVIEW")
+        self.assertEqual(qualify_lead(lead, "architect", "Illinois"), "REJECTED")
         self.assertEqual(lead["email_status"], "UNKNOWN")
 
     def test_scorer_matches_state_code(self):

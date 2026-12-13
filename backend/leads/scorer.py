@@ -35,6 +35,9 @@ def email_validity(lead):
     syntax = validate(email)
     if syntax == "INVALID":
         return "INVALID"
+    from enrichment.email_selection import quality_problem
+    if quality_problem(email) or str(lead.get("email_confidence") or "").lower() == "excluded":
+        return "INVALID"  # malformed, automated/no-reply or platform/directory address
     if current == "BOUNCED":
         return "INVALID"
     # A prior syntactic result is safe to reuse. UNKNOWN is not a negative.
@@ -61,18 +64,27 @@ def qualify_lead(lead, keyword, state="", city=""):
     lead["lead_score"] = 0
     lead["qualification_reason"] = ""
 
+    has_email = bool(str(lead.get("email") or "").strip())
     if not relevant:
         lead["lead_status"] = "REJECTED"
         lead["qualification_reason"] = "Business does not match the requested business type or location."
+    elif not has_email:
+        # Phone-only or no contact email: never eligible (AUD-03 B10).
+        lead["lead_status"] = "REJECTED"
+        lead["qualification_reason"] = "No business email address (phone-only or no contact email)."
     elif validity == "INVALID":
         lead["lead_status"] = "REJECTED"
-        lead["qualification_reason"] = "No suitable syntactically valid email address is available."
+        from enrichment.email_selection import quality_problem
+        problem = quality_problem(lead.get("email"))
+        lead["qualification_reason"] = (f"Email address is not usable: {problem}." if problem
+                                        else "No suitable syntactically valid email address is available.")
     elif validity == "UNKNOWN" or location_unknown:
         lead["lead_status"] = "REVIEW"
         lead["qualification_reason"] = "Business appears relevant, but email validity or location is unknown."
     else:
         lead["lead_status"] = "QUALIFIED"
-        lead["qualification_reason"] = "Business matches the target and has a syntactically valid email."
+        lead["qualification_reason"] = ("Business matches the target and has a syntactically valid email "
+                                        "(format checked; mailbox not verified).")
     return lead["lead_status"]
 
 

@@ -299,6 +299,10 @@ export interface DiscoverySummary {
   max_results: number | null;
   outside_boundary: number;
   not_configured: string[];
+  /** Results per section; the quantity limit counts businesses, not eligible leads. */
+  with_website_email?: number;
+  without_website_email?: number;
+  not_eligible?: number;
 }
 
 export interface DiscoveryResult {

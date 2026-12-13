@@ -194,6 +194,8 @@ class DiscoveryHarness(unittest.TestCase):
             patch.object(engine, "search_foursquare", fsq_fake(self.fsq_calls)),
             patch.object(osm_module.requests, "post", osm_post_fake(self.osm_calls)),
             patch.object(geo, "resolve_area", lambda *a, **k: geo.Area(LAHORE, "Lahore, Punjab, Pakistan", "test")),
+            # No live website probes during tests (the fixture domains are real sites).
+            patch("leads.discovery.check_website", lambda *a, **k: "inaccessible"),
         ]
         for p in self.patches:
             p.start()

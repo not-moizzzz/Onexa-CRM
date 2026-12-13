@@ -7,6 +7,7 @@ import { Badge, ScoreBar } from "./ui";
 import type { Lead } from "@/lib/types";
 import { LEAD_FIELDS } from "@/lib/types";
 import { display, formatDate, parseAiAnalysis, sendEligibility, titleCase, websiteHref } from "@/lib/format";
+import { emailStatusLabel } from "@/lib/website-status";
 
 const RECIPIENT_LABELS: Record<string, string> = {
   owner: "Owner / Decision-Maker",
@@ -56,7 +57,8 @@ export function leadColumns(opts: { primary?: string[]; extra?: Column<Lead>[] }
         ),
     },
     email: { render: (l) => (l.email ? <span className="break-all">{l.email}</span> : <span className="text-slate-400">—</span>) },
-    email_status: { header: "Verification", render: (l) => <Badge value={l.email_status} /> },
+    // VALID is a format check only; the header must not suggest mailbox verification.
+    email_status: { header: "Email check", render: (l) => <span title={emailStatusLabel(l.email_status)}><Badge value={l.email_status} /></span> },
     lead_status: { header: "Qualification", render: (l) => <Badge value={l.lead_status} /> },
     lead_score: { header: "Score", render: (l) => <ScoreBar score={l.lead_score} />, value: (l) => Number(l.lead_score || 0) },
     email_sent: { header: "Email Sent", render: (l) => <SendStatus lead={l} />, value: (l) => Number(l.email_sent || 0) },

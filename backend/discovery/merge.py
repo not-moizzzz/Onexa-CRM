@@ -1,11 +1,20 @@
 """Unified business records and duplicate merging.
 
-Two records are merged only when they describe the same *physical place*:
+Two records are merged only when the evidence says they are the same
+business at the same place (AUD-03: evidence-based, conservative):
 
 * they share a provider record id, or
-* their names match and they are within a few dozen metres, or
-* their names match and they share a precise street address / phone within
-  a short distance, or (no coordinates at all) the same name + address.
+* they have the same *core* name (names equal after dropping generic words
+  such as "clinic", "LLC", "the") or a near-identical spelling, are close
+  together, and nothing contradicts the match, or
+* their names only overlap (e.g. "Dental Clinic" / "Smile Dental Clinic") and
+  an independent identifier corroborates it: the same phone number, the same
+  website domain, or the same street address.
+
+Contradicting evidence always keeps records apart: different phone numbers,
+different website domains, different business email domains, or different
+house numbers. Distance alone never merges two different names, and when the
+evidence is unclear records stay separate.
 
 Website, email or brand name alone never merge records, so separate branches
 of one chain (two KFCs in Lahore) stay separate. Two different ids from the
@@ -29,26 +38,56 @@ ADDRESS_NEAR_M = 250  # same name + same street address/phone within this distan
 _STOP = {"the", "and", "of", "co", "company", "ltd", "llc", "inc", "pvt", "private", "limited", "restaurant", "branch"}
 
 
+# Generic words that describe the kind of place rather than which business it is.
+_GENERIC = {"clinic", "center", "centre", "studio", "shop", "store", "office", "practice", "services", "service",
+            "group", "corp", "corporation", "location", "outlet", "cafe", "salon", "the", "and"}
+# Website hosts that are listings or profiles, not the business's own site.
+_PROFILE_HOSTS = {"facebook.com", "instagram.com", "twitter.com", "x.com", "linkedin.com", "yelp.com",
+                  "tripadvisor.com", "foursquare.com", "google.com", "goo.gl", "maps.app.goo.gl", "linktr.ee",
+                  "tiktok.com", "youtube.com", "wa.me", "whatsapp.com"}
+_GENERIC_MAIL = {"gmail.com", "googlemail.com", "outlook.com", "hotmail.com", "live.com", "yahoo.com",
+                 "icloud.com", "aol.com", "protonmail.com", "proton.me", "msn.com", "ymail.com"}
+
+
 def _tokens(name):
     words = re.findall(r"[a-z0-9]+", str(name or "").casefold())
     return [w for w in words if w not in _STOP] or words
+
+
+def _core(name):
+    tokens = _tokens(name)
+    core = [w for w in tokens if w not in _GENERIC]
+    return core or tokens
 
 
 def name_key(name):
     return " ".join(_tokens(name))
 
 
-def names_match(a, b):
+def name_relation(a, b):
+    """"same" (same core name or near-identical spelling), "similar" (names
+    overlap but differ in a distinctive word), or "" (different names)."""
     ta, tb = _tokens(a), _tokens(b)
     if not ta or not tb:
-        return False
-    if ta == tb:
-        return True
+        return ""
+    ca, cb = _core(a), _core(b)
+    if ca == cb:
+        return "same"
+    ja, jb = "".join(ca), "".join(cb)
+    if len(ja) >= 5 and SequenceMatcher(None, ja, jb).ratio() >= 0.92:
+        return "same"  # a typo or spacing difference ("Acme Dentl", "Acme-Dental")
     sa, sb = set(ta), set(tb)
     smaller = min(len(sa), len(sb))
     if smaller and len(sa & sb) / smaller >= 0.8 and len(sa & sb) >= 1:
-        return True
-    return SequenceMatcher(None, " ".join(ta), " ".join(tb)).ratio() >= 0.88
+        return "similar"
+    if SequenceMatcher(None, " ".join(ta), " ".join(tb)).ratio() >= 0.88:
+        return "similar"
+    return ""
+
+
+def names_match(a, b):
+    """Backward-compatible: True when the names are the same or similar."""
+    return bool(name_relation(a, b))
 
 
 def _street_key(record):
@@ -56,9 +95,33 @@ def _street_key(record):
     return " ".join(re.findall(r"[a-z0-9]+", str(raw).casefold()))
 
 
+def _house_number(record):
+    match = re.match(r"\s*(\d+[a-z]?)\b", _street_key(record))
+    return match.group(1) if match else ""
+
+
 def _phone_key(record):
     digits = re.sub(r"\D+", "", str(record.get("phone") or ""))
     return digits[-9:] if len(digits) >= 7 else ""
+
+
+def _site_key(record):
+    raw = str(record.get("website") or "").strip().lower()
+    if not raw:
+        return ""
+    host = re.sub(r"^[a-z]+://", "", raw).split("/", 1)[0].split(":", 1)[0].removeprefix("www.")
+    labels = [label for label in host.split(".") if label]
+    if len(labels) >= 3 and len(labels[-1]) == 2 and labels[-2] in {"co", "com", "net", "org"}:
+        base = ".".join(labels[-3:])
+    else:
+        base = ".".join(labels[-2:])
+    return "" if base in _PROFILE_HOSTS else base
+
+
+def _mail_domain(record):
+    email = str(record.get("email") or "").strip().lower()
+    domain = email.rsplit("@", 1)[1] if "@" in email else ""
+    return "" if domain in _GENERIC_MAIL else domain
 
 
 def _coords(record):
@@ -75,22 +138,46 @@ def _provider_of(provider_id):
     return str(provider_id).split(":", 1)[0]
 
 
-def same_place(a, b):
-    if not names_match(a.get("business_name"), b.get("business_name")):
-        return False
-    ca, cb = _coords(a), _coords(b)
+def _full_address(record):
+    return " ".join(re.findall(r"[a-z0-9]+", str(record.get("address") or "").casefold()))
+
+
+def evidence(a, b):
+    """Corroborating and contradicting identifiers shared by two records."""
+    agree, conflict = [], []
+    for label, key in (("phone", _phone_key), ("website domain", _site_key), ("email domain", _mail_domain)):
+        va, vb = key(a), key(b)
+        if va and vb:
+            (agree if va == vb else conflict).append(label)
     street_a, street_b = _street_key(a), _street_key(b)
-    same_street = bool(street_a) and street_a == street_b and any(ch.isdigit() for ch in street_a)
-    phone_a, phone_b = _phone_key(a), _phone_key(b)
-    same_phone = bool(phone_a) and phone_a == phone_b
+    if street_a and street_a == street_b and any(ch.isdigit() for ch in street_a):
+        agree.append("street address")
+    house_a, house_b = _house_number(a), _house_number(b)
+    if house_a and house_b and house_a != house_b:
+        conflict.append("house number")
+    return agree, conflict
+
+
+def same_place(a, b):
+    """True only when the evidence says a and b are one business at one place."""
+    relation = name_relation(a.get("business_name"), b.get("business_name"))
+    if not relation:
+        return False
+    agree, conflict = evidence(a, b)
+    if conflict:
+        return False  # contradicting identifiers: never merge
+    ca, cb = _coords(a), _coords(b)
     if ca and cb:
         distance = haversine_m(ca[0], ca[1], cb[0], cb[1])
-        if distance <= NEAR_M:
-            return True
-        return distance <= ADDRESS_NEAR_M and (same_street or same_phone)
-    full_a = " ".join(re.findall(r"[a-z0-9]+", str(a.get("address") or "").casefold()))
-    full_b = " ".join(re.findall(r"[a-z0-9]+", str(b.get("address") or "").casefold()))
-    return bool(full_a) and full_a == full_b and (same_street or len(full_a) > 12)
+        if relation == "same":
+            return distance <= NEAR_M or (distance <= ADDRESS_NEAR_M and bool(agree))
+        # Overlapping but different names need an independent identifier.
+        return distance <= ADDRESS_NEAR_M and bool(agree)
+    full_a, full_b = _full_address(a), _full_address(b)
+    same_address = bool(full_a) and full_a == full_b and (len(full_a) > 12 or "street address" in agree)
+    if relation == "same":
+        return same_address or ("phone" in agree and not (ca or cb))
+    return same_address and bool(set(agree) & {"phone", "website domain"})
 
 
 class _Cluster:
@@ -154,7 +241,10 @@ def merge_records(records):
         for existing in neighbours:
             if existing.conflicts(candidate):
                 continue
-            if any(same_place(record, other) for other in existing.records):
+            # Match one record and contradict none: a cluster never gains a
+            # record that disagrees with any of its members.
+            if any(same_place(record, other) for other in existing.records) and \
+                    not any(evidence(record, other)[1] for other in existing.records):
                 target = existing
                 break
         if target is None:

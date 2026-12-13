@@ -10,7 +10,7 @@ import type { Lead } from "@/lib/types";
 import { Alert, Button, Card, Field, inputCls, PageHeader } from "@/components/ui";
 import CampaignSetupView from "./CampaignSetupView";
 import { clearCampaignSession, readCampaignSession, startCampaignSession } from "@/lib/campaign-session";
-import { websiteStatusLabel } from "@/lib/website-status";
+import { emailStatusLabel, websiteStatusLabel } from "@/lib/website-status";
 
 const SECTIONS = [
   { id: "WITH_WEBSITE_EMAIL", label: "Businesses With Websites", desc: "Usable email and a website confirmed working." },
@@ -346,7 +346,7 @@ export default function LeadDiscoveryView() {
                 {lead.description && <div className="mt-1 max-w-sm whitespace-normal text-xs text-slate-500">{lead.description}</div>}
                 {(lead.contact_name || lead.job_title || lead.linkedin_url) && <div className="mt-1 text-xs text-slate-500">{[lead.contact_name, lead.job_title, lead.linkedin_url].filter(Boolean).join(" · ")}</div>}
               </td>
-              <td className="p-2">{lead.email || "—"}{lead.email_status && <div className="mt-1 text-xs text-slate-500">{lead.email_status}</div>}</td>
+              <td className="p-2">{lead.email || "—"}{lead.email && <div className="mt-1 text-xs text-slate-500">{emailStatusLabel(lead.email_status)}</div>}</td>
               <td className="p-2">{lead.phone || "—"}</td>
               <td className="p-2 whitespace-normal">{location || "Unavailable"}</td>
               <td className="p-2">

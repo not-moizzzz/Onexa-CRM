@@ -51,13 +51,16 @@ THIRD_PARTY_DOMAINS = {
     "siteground.com", "siteground.net", "namecheap.com", "dreamhost.com", "hostinger.com", "ionos.com",
     "1and1.com", "weebly.com", "shopify.com", "webflow.io", "webflow.com", "jimdo.com", "duda.co",
     "sentry.io", "cloudflare.com", "amazonaws.com", "github.com", "mailchimp.com", "sendgrid.net",
-    "hubspot.com", "example.com", "example.org", "example.net", "domain.com", "email.com", "yourdomain.com",
+    "hubspot.com",
     # directory / listing / scraper operators
     "foursquare.com", "yelp.com", "yellowpages.com", "yp.com", "tripadvisor.com", "facebook.com",
     "facebookmail.com", "google.com", "mapquest.com", "bbb.org", "angi.com", "angieslist.com",
     "thumbtack.com", "houzz.com", "manta.com", "nextdoor.com", "opentable.com", "zomato.com",
     "justdial.com", "grubhub.com", "doordash.com", "ubereats.com", "openstreetmap.org", "overturemaps.org",
 }
+
+# Template placeholders: matched exactly (sub-domains are separate names).
+PLACEHOLDER_DOMAINS = {"example.com", "example.org", "example.net", "domain.com", "email.com", "yourdomain.com"}
 
 AUTOMATED_LOCAL = re.compile(
     r"^(?:no[-_.]?reply|do[-_.]?not[-_.]?reply|dont[-_.]?reply|mailer[-_.]?daemon|postmaster|bounces?|"
@@ -125,6 +128,29 @@ def _name_relevant(text, business_name):
     return any(len(token) >= 4 and token in compact for token in tokens)
 
 
+def quality_problem(email):
+    """Why an address can never be a usable business email, or "" if none.
+
+    Context-free checks only (no website or page needed): malformed syntax,
+    automated/no-reply mailboxes, and hosting/platform/directory operator
+    domains. Passing this is NOT mailbox verification: it says nothing about
+    whether the address actually receives mail.
+    """
+    address = normalize(email)
+    if not _SYNTAX.fullmatch(address):
+        return "malformed email address"
+    local, domain = address.rsplit("@", 1)
+    if ".." in address or local.startswith(".") or local.endswith("."):
+        return "malformed email address"
+    if AUTOMATED_LOCAL.search(local):
+        return "automated or no-reply mailbox"
+    if domain in PLACEHOLDER_DOMAINS:
+        return "placeholder address"
+    if _on(domain, THIRD_PARTY_DOMAINS):
+        return "hosting, platform or directory operator address"
+    return ""
+
+
 def mailbox_kind(local):
     words = set(re.split(r"[._+-]+", local.lower()))
     if AUTOMATED_LOCAL.search(local):
@@ -154,7 +180,7 @@ def evaluate(email, *, website="", business_name="", sources=(), contexts=()):
     if kind == "automated":
         result["reasons"].append("automated or no-reply mailbox")
         return result
-    if _on(domain, THIRD_PARTY_DOMAINS):
+    if domain in PLACEHOLDER_DOMAINS or _on(domain, THIRD_PARTY_DOMAINS):
         result["reasons"].append("hosting, platform or directory operator domain")
         return result
     own_domain = bool(site) and base_domain(domain) == site
@@ -265,11 +291,37 @@ def choose_email(existing, *, existing_source="", scraped=(), website="", busine
     return existing, current, ranked, "no usable candidate found" if not existing else "kept the existing address (no usable candidate)"
 
 
+DIRECTORY_SOURCES = {"openstreetmap", "osm", "overture", "overture maps", "yelp", "yellow pages", "directory"}
+MANUAL_SOURCES = {"manual", "manual entry", "user", "import", "csv"}
+
+
+def origin(sources, source_urls=()):
+    """Readable provenance category for an address.
+
+    One of: Foursquare, Contact page, Website, Business directory,
+    Manual entry, Other provider. Where several sources agree, the most
+    specific one is reported (a contact page beats the rest of the website).
+    """
+    names = [str(item or "").strip().lower() for item in sources or ()]
+    if any(name == "foursquare" for name in names):
+        return "Foursquare"
+    if "website" in names:
+        if any(CONTACT_PATH.search(urlsplit(str(url or "")).path or "") for url in source_urls or ()):
+            return "Contact page"
+        return "Website"
+    if any(name in DIRECTORY_SOURCES for name in names):
+        return "Business directory"
+    if any(name in MANUAL_SOURCES for name in names):
+        return "Manual entry"
+    return "Other provider"
+
+
 def provenance(ranked, chosen):
     """Compact JSON-ready provenance: every candidate with its sources and verdict."""
     out = []
     for item in ranked[:20]:
         out.append({"email": item["email"], "sources": item.get("sources", []),
+                    "origin": origin(item.get("sources", []), item.get("source_urls", [])),
                     "source_urls": item.get("source_urls", [])[:5], "tier": item["tier"],
                     "score": item.get("score", 0), "reasons": item.get("reasons", [])[:4],
                     "selected": bool(chosen) and item["email"] == chosen})

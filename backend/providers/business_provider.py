@@ -60,7 +60,9 @@ def build_query(keyword, bbox, timeout_s=25):
     key_regex = "|".join(CATEGORY_KEYS)
     return (
         f"[out:json][timeout:{int(timeout_s)}][maxsize:268435456];"
-        f"(nwr[~\"^(name|name:en|brand|operator)$\"~\"{names}\",i]{region};"
+        # A name match counts only for an element tagged as a business, so a
+        # street or park named after the keyword is not returned (AUD-03 B11).
+        f"(nwr[~\"^(name|name:en|brand|operator)$\"~\"{names}\",i][~\"^({key_regex})$\"~\".\"]{region};"
         f"nwr[~\"^({key_regex})$\"~\"{categories}\",i]{region};);"
         "out center tags;"
     )
@@ -124,6 +126,11 @@ class OSMOverpassProvider(BusinessSearchProvider):
         results = []
         for element in payload.get("elements", []):
             record = _element_record(element, keyword, country, state, county, city, zip_code)
+            # Only business elements (amenity/shop/office/... tag); also filters
+            # cached payloads saved before the query required it.
+            tags = element.get("tags") or {}
+            if not any(tags.get(key) for key in CATEGORY_KEYS):
+                continue
             if record["business_name"] and record["latitude"] is not None:
                 results.append(record)
         if limit:
@@ -150,7 +157,12 @@ class OSMOverpassProvider(BusinessSearchProvider):
                 response.raise_for_status()
                 payload = response.json()
             except requests.Timeout as exc:
-                raise OverpassAreaTooLarge(f"Overpass request timed out: {exc}") from exc
+                # A network timeout says nothing about the area's size: try the
+                # other endpoint instead of splitting the cell (AUD-03 B12).
+                # Only Overpass's own "timed out"/"out of memory" remark below
+                # means the query was too large.
+                last_error = RuntimeError(f"Overpass request timed out: {exc}")
+                continue
             except Exception as exc:  # noqa: BLE001
                 last_error = exc
                 time.sleep(min(30, (2 ** attempt) + random.random()))

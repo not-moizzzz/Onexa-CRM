@@ -375,8 +375,10 @@ def search_foursquare(
                     "",
                 ),
 
+            # Foursquare returns no county; the searched county is not copied
+            # in as if it were provider data (AUD-03 B13).
             "county":
-                county or "",
+                location.get("county") or "",
 
             "state":
                 location.get(

@@ -93,6 +93,9 @@ def _first_text(value):
 
 
 class OverturePlacesProvider:
+    truncated = False  # True when the last query hit the row cap
+    row_limit = 0
+
     def __init__(self, path=None):
         if path is not None:
             self._override = str(path)
@@ -187,11 +190,17 @@ class OverturePlacesProvider:
                 if matchers:
                     select += " AND (" + " OR ".join(matchers) + ")"
                 row_limit = min(int(settings.overture_max_rows), int(limit)) if settings.overture_max_rows and limit else int(settings.overture_max_rows or limit or 0)
+                # Deterministic and best-first when the row cap applies: the most
+                # confident places, not an arbitrary scan order.
+                select += " ORDER BY " + ("confidence DESC NULLS LAST, id" if has("confidence") else "id")
                 if row_limit > 0:
                     select += f" LIMIT {row_limit}"
                 cursor = con.execute(select, params)
                 names = [d[0] for d in cursor.description]
-                return [dict(zip(names, row)) for row in cursor.fetchall()]
+                rows = [dict(zip(names, row)) for row in cursor.fetchall()]
+                self.truncated = bool(row_limit) and len(rows) >= row_limit
+                self.row_limit = row_limit
+                return rows
         except Exception as exc:  # noqa: BLE001
             raise RuntimeError(f"Overture Places query failed: {exc}") from exc
 

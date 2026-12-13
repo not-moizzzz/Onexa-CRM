@@ -50,3 +50,12 @@ test("fallback section needs a confirmed status for either eligible category", (
 test("a section sent by the server is kept as is", () => {
   assert.equal(ws.sectionFor({ website_email_section: "WITHOUT_WEBSITE_EMAIL", has_email: true, website_status: "unavailable" }), "WITHOUT_WEBSITE_EMAIL");
 });
+
+test("AUD-03: a format check is never shown as a verified mailbox", () => {
+  assert.equal(ws.emailStatusLabel("VALID"), "Format valid (mailbox not verified)");
+  assert.equal(ws.emailStatusLabel("valid"), "Format valid (mailbox not verified)");
+  assert.equal(ws.emailStatusLabel("VERIFIED"), "Verified");
+  assert.equal(ws.emailStatusLabel("INVALID"), "Not usable");
+  assert.equal(ws.emailStatusLabel(""), "Not checked yet");
+  assert.equal(ws.emailStatusLabel(undefined), "Not checked yet");
+});

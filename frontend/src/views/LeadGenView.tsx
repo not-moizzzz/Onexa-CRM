@@ -132,7 +132,14 @@ const columns: Column<Lead>[] = [
   {
     key: "website_email_section",
     header: "Business Section",
-    render: (l) => <Pill cls="bg-sky-50 text-sky-700 ring-sky-600/20">{LEAD_SECTIONS.find(([key]) => key === l.website_email_section)?.[1] || NOT_ELIGIBLE_LABEL}</Pill>,
+    render: (l) => (
+      <div>
+        <Pill cls="bg-sky-50 text-sky-700 ring-sky-600/20">{LEAD_SECTIONS.find(([key]) => key === l.website_email_section)?.[1] || NOT_ELIGIBLE_LABEL}</Pill>
+        {l.website_email_section === "DISCARDED_NO_WEBSITE_EMAIL" && l.eligibility_reason && (
+          <div className="mt-1 max-w-xs whitespace-normal text-xs text-amber-700">{l.eligibility_reason}</div>
+        )}
+      </div>
+    ),
     value: (l) => LEAD_SECTIONS.find(([key]) => key === l.website_email_section)?.[1] || NOT_ELIGIBLE_LABEL,
   },
   {
@@ -188,7 +195,13 @@ function DiscoveryReport({ summary }: { summary: DiscoverySummary }) {
         <span>{summary.duplicates} duplicates merged</span>
         {summary.previously_discovered > 0 && <span>{summary.previously_discovered} found in earlier searches (included)</span>}
         {summary.outside_boundary > 0 && <span>{summary.outside_boundary} outside the selected area left out</span>}
-        {summary.max_results && <span>Limited to {summary.max_results}</span>}
+        {summary.max_results && <span>Limited to {summary.max_results} businesses</span>}
+        {summary.with_website_email !== undefined && (
+          <span data-testid="eligible-totals">
+            <strong>{(summary.with_website_email || 0) + (summary.without_website_email || 0)}</strong> eligible
+            ({summary.with_website_email || 0} with websites, {summary.without_website_email || 0} without) · {summary.not_eligible || 0} not eligible
+          </span>
+        )}
       </div>
       {area && (
         <p className="mt-2 text-xs text-slate-500">
@@ -475,7 +488,7 @@ export default function LeadGenView() {
                       </select>
                     </Field>
                     {criteria.quantity_enabled && (
-                      <Field label="Target businesses" htmlFor="limit" hint="Only businesses inside the selected area count. Other sources stop once the target is reached.">
+                      <Field label="Target businesses" htmlFor="limit" hint="Counts businesses found inside the selected area, before email and website eligibility checks. Other sources stop once the target is reached.">
                         <input
                           id="limit"
                           type="number"

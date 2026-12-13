@@ -45,3 +45,18 @@ export function sectionFor(lead: { website_email_section?: string | null; has_em
   if (status === "unavailable") return "WITHOUT_WEBSITE_EMAIL";
   return "DISCARDED_NO_WEBSITE_EMAIL";
 }
+
+// Email status words. "VALID" only means the format passed the checks; no
+// mailbox was contacted, so it is never shown as "verified".
+const EMAIL_STATUS_LABELS: Record<string, string> = {
+  VALID: "Format valid (mailbox not verified)",
+  VERIFIED: "Verified",
+  INVALID: "Not usable",
+  BOUNCED: "Bounced",
+  UNKNOWN: "Not checked yet",
+};
+
+export function emailStatusLabel(value: unknown): string {
+  const key = String(value ?? "").trim().toUpperCase();
+  return EMAIL_STATUS_LABELS[key] ?? (key ? key : EMAIL_STATUS_LABELS.UNKNOWN);
+}

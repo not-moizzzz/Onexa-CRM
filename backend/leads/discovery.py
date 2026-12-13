@@ -42,6 +42,11 @@ def usable_email(value, *, status="", verified=None):
         return False
     if email.rsplit("@", 1)[1] in PLACEHOLDER_DOMAINS:
         return False
+    # Malformed, automated/no-reply and platform/directory addresses never
+    # qualify a business, whatever their saved status says.
+    from enrichment.email_selection import quality_problem
+    if quality_problem(email):
+        return False
     if verified is False or str(status or "").upper() in {"INVALID", "BOUNCED", "ERROR", "REJECTED", "UNDELIVERABLE", "UNKNOWN", "UNVERIFIED", "PENDING", ""}:
         return False
     return True
@@ -188,6 +193,8 @@ def classify_lead(lead, *, website_accessible=None, email_verified=None, website
         site = website_status_of(lead)
     email_status = str(lead.get("email_status") or "").upper()
     email_ok = usable_email(lead.get("email"), status=email_status, verified=email_verified)
+    if str(lead.get("email_confidence") or "").lower() == "excluded":
+        email_ok = False  # the saved address was judged unrelated/automated at selection
     reason = ""
     if str(lead.get("lead_status") or "").upper() == "DISCARDED":
         category, reason = "DISCARDED", NOT_ELIGIBLE_REASONS["manual"]

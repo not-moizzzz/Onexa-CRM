@@ -255,6 +255,8 @@ class DiscoveryRoutingTests(unittest.TestCase):
         object.__setattr__(config_settings.settings, "database_path", Path(os.environ["DATABASE_PATH"]))
         original_auth = config_settings.settings.auth_enabled
         object.__setattr__(config_settings.settings, "auth_enabled", False)
+        original_db = db.DB
+        db.DB = Path(os.environ["DATABASE_PATH"])  # database.db binds its path at import
         try:
             db.init_db()
             rows = [
@@ -280,6 +282,7 @@ class DiscoveryRoutingTests(unittest.TestCase):
                 self.assertEqual({row["business_lead_type"] for row in by_name.values()}, {"WEBSITE", "EMAIL", "DISCARDED"})
                 self.assertEqual(sum(1 for row in by_name.values() if row["business_lead_type"] in {"WEBSITE", "EMAIL", "DISCARDED"}), len(by_name))
         finally:
+            db.DB = original_db
             object.__setattr__(config_settings.settings, "database_path", original)
             object.__setattr__(config_settings.settings, "auth_enabled", original_auth)
 
@@ -295,8 +298,12 @@ class DiscoveryRoutingTests(unittest.TestCase):
 
         original = config_settings.settings.database_path
         original_auth = config_settings.settings.auth_enabled
+        original_db = db.DB
         object.__setattr__(config_settings.settings, "database_path", Path(os.environ["DATABASE_PATH"]))
         object.__setattr__(config_settings.settings, "auth_enabled", False)
+        # database.db binds its path at import: point it at the temporary file
+        # too, or the test writes into backend/data/leads.db.
+        db.DB = Path(os.environ["DATABASE_PATH"])
         try:
             db.init_db()
             db.upsert_leads([
@@ -328,6 +335,7 @@ class DiscoveryRoutingTests(unittest.TestCase):
             self.assertEqual(rejected[0]["website_status"], "unknown")
             website_probe.assert_not_called()
         finally:
+            db.DB = original_db
             object.__setattr__(config_settings.settings, "database_path", original)
             object.__setattr__(config_settings.settings, "auth_enabled", original_auth)
 
