@@ -5,7 +5,6 @@ import type { ReactNode } from "react";
 import { usePathname } from "next/navigation";
 import { AppStateProvider } from "@/lib/app-state";
 import { AppShell } from "@/components/shell";
-import { IntroGate } from "@/components/intro";
 import { ToastProvider } from "@/components/toast";
 import { AuthProvider } from "@/components/auth-provider";
 import { applyAppearance, APPEARANCE_KEY, DEFAULT_APPEARANCE } from "@/lib/appearance";
@@ -72,9 +71,7 @@ function Frame({ children }: { children: ReactNode }) {
   return (
     <AppStateProvider>
       <ToastProvider>
-        <IntroGate>
-          <AppShell>{children}</AppShell>
-        </IntroGate>
+        <div className="app-root"><AppShell>{children}</AppShell></div>
       </ToastProvider>
     </AppStateProvider>
   );

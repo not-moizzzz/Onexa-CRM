@@ -71,7 +71,7 @@ export function AuthPage({ mode }: { mode: "login" | "signup" }) {
   }
 
   return (
-    <main className="relative flex min-h-screen flex-col items-center justify-center overflow-hidden bg-slate-950 px-4 py-10 text-slate-100 sm:px-6">
+    <main className="auth-screen relative flex min-h-screen flex-col items-center justify-center overflow-hidden px-4 py-10 text-slate-100 sm:px-6">
       {/* ---------------------------------------------------------------
           Ambient background: dark slate base, indigo/violet glow, faint grid.
       ---------------------------------------------------------------- */}
@@ -101,14 +101,20 @@ export function AuthPage({ mode }: { mode: "login" | "signup" }) {
         }}
       />
 
-      <div className="relative w-full max-w-md">
+      <div className="auth-layout relative w-full max-w-[960px]">
+        <div className="auth-aside">
+          <p className="auth-kicker">ONEXA INTELLIGENCE</p>
+          <h2>Turn market signals<br />into your next move.</h2>
+          <p>One workspace for finding the right businesses, understanding their needs, and building thoughtful outreach.</p>
+        </div>
+        <div className="auth-form-column">
         {/* ONEXA logo, centered above the card. */}
-        <div className="mb-8 flex flex-col items-center text-center">
-          <OnexaLogo className="h-20 w-auto" priority />
+        <div className="mb-6 flex items-center">
+          <OnexaLogo className="h-12 w-auto" priority />
         </div>
 
         {/* Authentication card */}
-        <div className="overflow-hidden rounded-3xl border border-white/10 bg-white/[0.06] shadow-2xl shadow-black/40 backdrop-blur-xl">
+        <div className="auth-card overflow-hidden rounded-3xl border border-white/10 bg-white/[0.06] shadow-2xl shadow-black/40 backdrop-blur-xl">
           <TriBar className="rounded-none" />
           <div className="p-6 sm:p-8">
             <h1 className="text-2xl font-semibold tracking-tight text-white">
@@ -280,6 +286,8 @@ export function AuthPage({ mode }: { mode: "login" | "signup" }) {
               </Link>
             </p>
           </div>
+        <p className="auth-caption">A focused workspace for modern business development</p>
+        </div>
         </div>
 
         <p className="mt-6 text-center text-xs text-slate-500">Secure sign-in - ONEXA Insight</p>

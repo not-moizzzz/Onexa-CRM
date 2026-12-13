@@ -60,7 +60,7 @@ export default function DiscoveryReviewQueueView({ sessionId }: { sessionId: str
     setBusy(true); setError("");
     try {
       const result = await api.sendDiscoveryReviewSession(sessionId, { draft_ids: approved, dry_run: !live, confirm_live_send: live });
-      setNotice(result.result?.message || result.message || "Approved emails queued."); await load();
+      setNotice(result.result?.message || "Approved emails queued."); await load();
     } catch (e) { setError(e instanceof ApiError ? e.message : String(e)); }
     finally { setBusy(false); }
   };

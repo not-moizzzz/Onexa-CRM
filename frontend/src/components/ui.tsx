@@ -31,7 +31,7 @@ export function Button({
       {...props}
       disabled={props.disabled || loading}
       className={cx(
-        "inline-flex items-center justify-center gap-2 rounded-lg px-4 py-2 text-sm font-semibold shadow-sm transition focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-1 active:translate-y-px disabled:cursor-not-allowed disabled:active:translate-y-0",
+        "workspace-button inline-flex items-center justify-center gap-2 rounded-lg px-4 py-2 text-sm font-semibold shadow-sm transition focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-1 active:translate-y-px disabled:cursor-not-allowed disabled:active:translate-y-0",
         variants[variant],
         className,
       )}
@@ -65,17 +65,17 @@ export function Card({
   className?: string;
 }) {
   return (
-    <section className={cx("rounded-2xl border border-slate-200/80 bg-white shadow-card", className)}>
+    <section className={cx("workspace-card rounded-2xl border border-slate-200/80 bg-white shadow-card", className)}>
       {(title || actions) && (
-        <header className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-100 px-5 py-4">
+        <header className="workspace-card-header flex flex-wrap items-start justify-between gap-3 border-b border-slate-100 px-5 py-4">
           <div className="min-w-0">
-            {title && <h2 className="text-[15px] font-semibold text-brand-900">{title}</h2>}
-            {description && <p className="mt-0.5 text-sm text-slate-500">{description}</p>}
+            {title && <h2 className="workspace-card-title text-[15px] font-semibold text-brand-900">{title}</h2>}
+            {description && <p className="workspace-card-description mt-0.5 text-sm text-slate-500">{description}</p>}
           </div>
           {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
         </header>
       )}
-      <div className="p-5">{children}</div>
+      <div className="workspace-card-content p-5">{children}</div>
     </section>
   );
 }
@@ -300,11 +300,10 @@ export function Toggle({ checked, onChange, label, id }: { checked: boolean; onC
 
 export function PageHeader({ title, description, actions }: { title: string; description?: ReactNode; actions?: ReactNode }) {
   return (
-    <div className="mb-6 flex min-w-0 flex-wrap items-end justify-between gap-4">
+    <div className="page-heading workspace-page-heading mb-7 flex min-w-0 flex-wrap items-end justify-between gap-4">
       <div className="min-w-0 flex-1">
-        <TriBar className="mb-3 w-14" />
-        <h1 className="text-2xl font-semibold tracking-tight text-brand-900 sm:text-[26px]">{title}</h1>
-        {description && <p className="mt-1 max-w-3xl text-sm text-slate-500">{description}</p>}
+        <h1 className="workspace-page-title mt-1 text-2xl font-semibold tracking-tight text-brand-900 sm:text-[28px]">{title}</h1>
+        {description && <p className="workspace-page-description mt-2 max-w-3xl text-sm leading-6 text-slate-500">{description}</p>}
       </div>
       {actions && <div className="flex max-w-full flex-wrap items-center gap-2">{actions}</div>}
     </div>

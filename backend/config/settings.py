@@ -132,11 +132,11 @@ class Settings:
     # --- Sending (original) ---
     max_emails_per_run: int = min(max(1, _int("MAX_EMAILS_PER_RUN", 100)), 100)
     dry_run: bool = b(os.getenv("DRY_RUN", "true"), True)
-    sender_name: str = os.getenv("SENDER_NAME", "Your Name")
+    sender_name: str = os.getenv("SENDER_NAME", "ONEXA Team")
     user_agent: str = os.getenv("USER_AGENT", "B2BLeadAutomationWeek1/0.1")
 
-    # --- Sender identity / signature (new; defaults = previous hardcoded signature) ---
-    sender_title: str = os.getenv("SENDER_TITLE", "Project Lead")
+    # --- ONEXA sender identity / signature defaults ---
+    sender_title: str = os.getenv("SENDER_TITLE", "")
     sender_company: str = os.getenv("SENDER_COMPANY", "ONEXA")
     sender_website: str = os.getenv("SENDER_WEBSITE", "")
     sender_email: str = os.getenv("SENDER_EMAIL", "")

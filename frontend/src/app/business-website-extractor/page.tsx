@@ -1,5 +1,5 @@
-import { redirect } from "next/navigation";
+import BusinessWebsiteExtractorView from "@/views/BusinessWebsiteExtractorView";
 
 export default function Page() {
-  redirect("/discovery");
+  return <BusinessWebsiteExtractorView />;
 }

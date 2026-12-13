@@ -65,8 +65,8 @@ def load_proposals() -> List[Dict[str, Any]]:
     """
     Load all proposals from proposals.json.
 
-    The JSON currently contains 25 proposals.
-    This function does not hard-code the number.
+    The JSON contains the active ONEXA catalog. Historical database IDs are
+    not included unless they are explicitly present in the current catalog.
     """
     if not PROPOSALS_FILE.exists():
         raise FileNotFoundError(
@@ -83,9 +83,10 @@ def load_proposals() -> List[Dict[str, Any]]:
             "Invalid proposals.json: 'proposals' must be a list."
         )
 
-    # proposals.json has no "keywords" field, so matching never found
-    # anything. Keywords live in proposal_keywords.json (keyed by id) so
-    # the proposal texts themselves stay untouched.
+    from ai import service_knowledge
+    proposals = service_knowledge.active_proposals(proposals)
+
+    # Keywords remain a separate active configuration file, keyed by service ID.
     keywords_file = PROPOSALS_FILE.parent / "proposal_keywords.json"
     if keywords_file.exists():
         with open(keywords_file, "r", encoding="utf-8") as f:
@@ -101,53 +102,16 @@ def load_proposals() -> List[Dict[str, Any]]:
 # LEAD QUALITY SIGNALS
 # ============================================================
 
-# Businesses that are normally relevant to US Archit.
+# Business-context signals for ONEXA's AI, software, and automation services.
 BUSINESS_SIGNALS = [
-    "architect",
-    "architecture",
-    "architectural",
-    "engineering",
-    "engineer",
-    "contractor",
-    "contractors",
-    "construction",
-    "builder",
-    "builders",
-    "home builder",
-    "general contractor",
-    "remodeler",
-    "remodeling",
-    "renovation",
-    "designer",
-    "design studio",
-    "drafting",
-    "developer",
-    "development",
-    "interior designer",
-    "landscape",
-    "landscaping",
-    "pool contractor",
-    "pool builder",
-    "deck contractor",
-    "deck builder",
-    "cabinet",
-    "millwork",
-    "restoration",
-    "roofing",
-    "framing",
-    "drywall",
-    "masonry",
-    "painting",
-    "flooring",
-    "hvac",
-    "plumbing",
-    "electrical",
-    "estimator",
-    "estimating",
+    "business process", "customer support", "customer inquiries", "repetitive workflow",
+    "manual data entry", "internal software", "business application", "CRM", "website",
+    "web application", "document processing", "API integration", "AI assistant", "AI agent",
 ]
 
 
-# Websites/businesses that should normally be rejected.
+# Low-quality or non-business results; these signals are not proof that a
+# business is unsuitable for ONEXA.
 LOW_QUALITY_SIGNALS = [
     "job posting",
     "job openings",
@@ -178,60 +142,23 @@ LOW_QUALITY_SIGNALS = [
 ]
 
 
-# Strong signals that the company may actually be
-# selling similar services itself.
+# Signals that the company may itself sell similar software services.
 #
 # IMPORTANT:
 # These do NOT automatically reject a lead.
 # They reduce prospect quality because the company
 # may be a competitor or service provider itself.
 COMPETITOR_SIGNALS = [
-    "cad drafting services",
-    "architectural drafting services",
-    "structural drafting services",
-    "structural engineering services",
-    "architectural engineering services",
-    "cad conversion services",
-    "pdf to cad services",
-    "3d rendering services",
-    "architectural rendering services",
-    "construction estimating services",
-    "material takeoff services",
-    "quantity takeoff services",
-    "mep drafting services",
-    "bim services",
-    "revit services",
-    "plan stamping services",
-    "permit expediting services",
-    "architectural design services",
+    "custom software development", "software development agency", "AI automation company",
+    "AI agent development", "web application development", "workflow automation services",
 ]
 
 
-# Signals that often indicate a company is looking for
-# subcontracted/support work rather than selling drafting
-# services themselves.
+# Signals that can indicate a possible workflow or software use case.
 PROSPECT_SIGNALS = [
-    "we build",
-    "we construct",
-    "we install",
-    "we remodel",
-    "we renovate",
-    "we specialize in building",
-    "we specialize in remodeling",
-    "custom home builder",
-    "home builder",
-    "general contractor",
-    "deck builder",
-    "deck contractor",
-    "pool builder",
-    "pool contractor",
-    "landscape contractor",
-    "restoration contractor",
-    "remodeling contractor",
-    "cabinet maker",
-    "cabinet company",
-    "millwork company",
-    "subcontractor",
+    "customer support team", "multiple locations", "online booking", "online ordering",
+    "customer inquiries", "repetitive workflow", "manual processing", "internal system",
+    "business software", "document workflow", "CRM system", "digital transformation",
 ]
 
 
@@ -396,19 +323,19 @@ def calculate_lead_quality(
         if best_score >= 15:
             score += 45
             reasons.append(
-                "Strong match to one of US Archit's services."
+            "Strong keyword match to an ONEXA service; verify the use case."
             )
 
         elif best_score >= 9:
             score += 35
             reasons.append(
-                "Good match to one of US Archit's services."
+                "Possible keyword match to an ONEXA service; verify the use case."
             )
 
         elif best_score >= 5:
             score += 25
             reasons.append(
-                "Potential match to a US Archit service."
+                "Weak potential match to an ONEXA service; verify the use case."
             )
 
         elif best_score >= 2:
@@ -462,8 +389,7 @@ def calculate_lead_quality(
     if competitor_matches:
         score -= 25
         reasons.append(
-            "Company appears to offer services similar to "
-            "US Archit's services and may be a competitor."
+            "Company appears to offer similar software services and may be a competitor."
         )
 
     # --------------------------------------------------------
@@ -914,153 +840,15 @@ def print_result(result: Dict[str, Any]) -> None:
 
 
 def run_tests() -> None:
-    """
-    Test the engine with representative businesses.
-    """
-
+    """Smoke-check representative modern business types; never call AI or send."""
     test_cases = [
-        {
-            "company_name": "Custom Deck & Outdoor Living",
-            "category": "Deck Contractor",
-            "description": (
-                "We build custom decks, patios, porches "
-                "and outdoor living spaces."
-            ),
-            "website": "https://example.com",
-            "website_text": (
-                "Our company specializes in custom deck "
-                "construction, patio installation and "
-                "outdoor remodeling."
-            ),
-        },
-
-        {
-            "company_name": "Kitchen & Bath Remodeling",
-            "category": "Kitchen Remodeling Contractor",
-            "description": (
-                "We specialize in kitchen and bathroom "
-                "remodeling and custom cabinetry."
-            ),
-            "website": "https://example.com",
-            "website_text": (
-                "Our remodeling team designs and builds "
-                "custom kitchens, bathrooms, cabinets "
-                "and interior renovations."
-            ),
-        },
-
-        {
-            "company_name": "Pool & Landscape Builders",
-            "category": "Pool Contractor",
-            "description": (
-                "Residential swimming pool construction, "
-                "hardscape and landscape installation."
-            ),
-            "website": "https://example.com",
-            "website_text": (
-                "We build swimming pools, patios, retaining "
-                "walls and outdoor living spaces."
-            ),
-        },
-
-        {
-            "company_name": "General Construction Company",
-            "category": "General Contractor",
-            "description": (
-                "We are a general contractor building "
-                "custom homes and commercial projects."
-            ),
-            "website": "https://example.com",
-            "website_text": (
-                "We manage construction projects and "
-                "work with subcontractors and homeowners."
-            ),
-        },
-
-        {
-            "company_name": "Interior Design Studio",
-            "category": "Interior Designer",
-            "description": (
-                "We provide interior design and space "
-                "planning for residential projects."
-            ),
-            "website": "https://example.com",
-            "website_text": (
-                "Our services include interior design, "
-                "material selection, furniture layouts "
-                "and 3D visualization."
-            ),
-        },
-
-        {
-            "company_name": "Structural Engineering Services",
-            "category": "Structural Engineering",
-            "description": (
-                "We provide structural engineering, "
-                "foundation design and structural analysis."
-            ),
-            "website": "https://example.com",
-            "website_text": (
-                "Our engineers provide foundation plans, "
-                "beam and column design, reinforcement "
-                "detailing and load analysis."
-            ),
-        },
-
-        {
-            "company_name": "Construction Estimating Experts",
-            "category": "Construction Estimator",
-            "description": (
-                "We provide construction estimating, "
-                "material takeoffs and quantity takeoffs."
-            ),
-            "website": "https://example.com",
-            "website_text": (
-                "We specialize in Bluebeam, PlanSwift, "
-                "material takeoffs and construction "
-                "cost estimates."
-            ),
-        },
-
-        {
-            "company_name": "CAD Conversion Services",
-            "category": "CAD Conversion",
-            "description": (
-                "We convert PDF drawings and hand sketches "
-                "into editable CAD files."
-            ),
-            "website": "https://example.com",
-            "website_text": (
-                "Our CAD conversion team provides PDF "
-                "to CAD conversion and drawing digitization."
-            ),
-        },
-
-        {
-            "company_name": "Random News Website",
-            "category": "News",
-            "description": (
-                "Latest news, articles and magazine content."
-            ),
-            "website": "https://example.com",
-            "website_text": (
-                "Read our latest news and magazine articles."
-            ),
-        },
+        {"company_name": "Sample Service Business", "category": "Restaurant", "description": "Restaurant with online bookings and customer inquiries", "website": "", "website_text": ""},
+        {"company_name": "Sample Software Studio", "category": "Software", "description": "Builds custom web applications and API integrations", "website": "", "website_text": ""},
+        {"company_name": "Sample Retailer", "category": "Retail", "description": "Local retailer; no additional process information supplied", "website": "", "website_text": ""},
     ]
-
-    print("\n")
-    print("=" * 75)
-    print("US ARCHIT - 25 PROPOSAL LEAD ANALYSIS ENGINE")
-    print("=" * 75)
-
-    proposals = load_proposals()
-
-    print(f"\nLoaded proposals: {len(proposals)}")
-
-    for test in test_cases:
-        result = analyze_lead(**test)
-        print_result(result)
+    print("ONEXA keyword-matching smoke tests")
+    for case in test_cases:
+        print_result(analyze_lead(**case))
 
 
 # ============================================================

@@ -45,6 +45,7 @@ export default function LeadDiscoveryView() {
   const [accountId, setAccountId] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [validatingSelection, setValidatingSelection] = useState(false);
   const [loadingLeads, setLoadingLeads] = useState(false);
   const [auxiliaryError, setAuxiliaryError] = useState("");
   const [analyzingLeadId, setAnalyzingLeadId] = useState<number | null>(null);
@@ -234,21 +235,31 @@ export default function LeadDiscoveryView() {
   };
 
   const startCampaign = async () => {
+    if (busy) return;
     setError(""); setMessage("");
     if (!selectedCampaignLeads.length) return setError("Select at least one business with a verified email that is eligible for outreach.");
     if (selectedCampaignLeads.length > 100) return setError("Select at most 100 eligible businesses for one campaign.");
+    setBusy(true);
+    setValidatingSelection(true);
     try {
       const selection = await api.validateDiscoveryCampaignSelection(selectedCampaignLeads.map((lead) => Number(lead.id)));
       if (selection.rejected.length) {
-        return setError(selection.rejected.map((item) => `${item.business_name}: ${item.reason}`).join(" "));
+        setError(selection.rejected.map((item) => `${item.business_name}: ${item.reason}`).join(" "));
+        return;
       }
-      if (!selection.leads.length) return;
+      if (!selection.leads.length) {
+        setError("No email-eligible businesses were returned. Please refresh the leads and try again.");
+        return;
+      }
       setCampaignLeads(selection.leads);
       setCampaignLeadIds(selection.leads.map((lead) => Number(lead.id)));
       setCampaignSearchCriteria(selection.search_criteria || null);
       setCampaignStep(true);
     } catch (e) {
       setError(e instanceof ApiError ? e.message : String(e));
+    } finally {
+      setBusy(false);
+      setValidatingSelection(false);
     }
   };
 
@@ -275,9 +286,10 @@ export default function LeadDiscoveryView() {
       {auxiliaryError && <div className="mb-3"><Alert tone="warning">{auxiliaryError}</Alert></div>}
       <div className="mb-4 flex flex-wrap items-end gap-3">
         <Field label="Search businesses" htmlFor="discovery-query"><input id="discovery-query" className={inputCls} value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Name, details, email, phone, or location" /></Field>
-        <Button variant="secondary" onClick={refresh} loading={loadingLeads}>Refresh</Button>
+        <Button variant="secondary" onClick={refresh} loading={loadingLeads} disabled={busy}>Refresh</Button>
         <span className="text-sm text-slate-500">{debouncedQuery ? `${total} matching businesses` : `${counts[section] ?? 0} in this section`}</span>
       </div>
+      {validatingSelection && <div className="mb-4"><Alert tone="info" title="Validating campaign selection">Please wait while the selected businesses are checked.</Alert></div>}
       {selected.length > 0 && <div className="mb-4 flex flex-wrap items-end gap-3 rounded-lg bg-slate-50 p-3">
         <span className="text-sm text-slate-600">{selectedDraftLeads.length} of {selected.length} selected businesses are eligible for reviewable email drafts.</span>
         <Field label="Sending account (required)" htmlFor="discovery-account"><select id="discovery-account" className={inputCls} value={accountId} onChange={(event) => setAccountId(event.target.value)}><option value="">Choose account</option>{accounts.map((account: any) => <option key={account.id} value={account.id}>{account.label} — {account.from_name} &lt;{account.from_email}&gt;</option>)}</select></Field>
@@ -338,8 +350,8 @@ export default function LeadDiscoveryView() {
       {selected.length > 0 && <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-200 bg-slate-50 p-3">
         <span className="text-sm text-slate-700">{selected.length} business{selected.length === 1 ? "" : "es"} selected · {selectedDraftLeads.length} eligible for drafts · {selectedCampaignLeads.length} eligible for campaign setup</span>
         <div className="flex flex-wrap gap-2">
-          <Button variant="secondary" onClick={() => void generateSelected()} loading={busy} disabled={!selectedDraftLeads.length || !accountId}>Generate drafts ({selectedDraftLeads.length} eligible)</Button>
-          <Button onClick={() => void startCampaign()} disabled={!selectedCampaignLeads.length || busy}>Set up campaign ({selectedCampaignLeads.length} eligible)</Button>
+          <Button variant="secondary" onClick={() => void generateSelected()} loading={busy && !validatingSelection} disabled={busy || !selectedDraftLeads.length || !accountId}>Generate drafts ({selectedDraftLeads.length} eligible)</Button>
+          <Button onClick={() => void startCampaign()} loading={validatingSelection} disabled={!selectedCampaignLeads.length || busy}>Set up campaign ({selectedCampaignLeads.length} eligible)</Button>
           <Button variant="danger" onClick={() => void discardSelected()} loading={busy}>Discard selected</Button>
           <Button variant="ghost" onClick={() => setSelected([])} disabled={busy}>Clear selection</Button>
         </div>

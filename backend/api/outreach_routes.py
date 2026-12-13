@@ -107,19 +107,17 @@ def discovery_campaign_selection(req: CampaignLeadSelection):
         raise HTTPException(404, "One or more selected businesses were not found.")
     allowed, rejected = [], []
     for lead in rows:
-        site_state = None
-        if lead.get("website"):
-            try:
-                from leads.discovery import website_accessible
-                site_state = website_accessible(lead.get("website"))
-            except Exception:
-                site_state = False
-        email_status = str(lead.get("email_status") or "").upper()
-        email_verified = email_status in {"VALID", "VERIFIED"}
-        route = classify_lead(lead, website_accessible=site_state, email_verified=email_verified)
         email_status = str(lead.get("email_status") or "").upper()
         verified_for_campaign = email_status in {"VALID", "VERIFIED"}
-        if route["business_lead_type"] in {"WEBSITE", "EMAIL"} and usable_email(lead.get("email"), status=email_status, verified=verified_for_campaign):
+        # A usable, verified email is sufficient for campaign setup. Avoid a
+        # network probe here; the draft worker owns website research and errors.
+        email_ok = usable_email(lead.get("email"), status=email_status, verified=verified_for_campaign)
+        route = classify_lead(lead, website_accessible=None, email_verified=verified_for_campaign)
+        if email_ok:
+            # A website is optional for email outreach; if the website could
+            # not be assessed here, preserve WEBSITE for later draft research.
+            if route["business_lead_type"] == "DISCARDED":
+                route["business_lead_type"] = "WEBSITE" if lead.get("website") else "EMAIL"
             allowed.append({**lead, **route})
         else:
             rejected.append({"lead_id": lead.get("id"), "business_name": lead.get("business_name"),

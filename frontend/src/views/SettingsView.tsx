@@ -129,7 +129,7 @@ function ThemeSettings() {
     <div className="space-y-6">
       <Card title="Current theme preview" description={`${selectedStyle} - ${PALETTES.find(p => p.id === draft.palette)?.name || "Custom Colors"} - ${draft.mode}`}>
         <div className="theme-preview" aria-live="polite">
-          <aside className="theme-preview-sidebar"><strong>ONEXA</strong><span>Dashboard</span><span>Campaigns</span><span>Settings</span></aside>
+          <div className="theme-preview-topbar"><strong>ONEXA <small>INSIGHT</small></strong><span>Overview</span><span>Prospecting⌄</span><span>Outreach⌄</span><span>Campaigns⌄</span><span>Insights⌄</span></div>
           <div className="theme-preview-main"><div className="theme-preview-header">Your workspace</div><div className="theme-preview-content"><div className="theme-preview-card"><span className="theme-preview-muted">Qualified leads</span><strong>248</strong><button type="button">Primary action</button></div><label className="theme-preview-field">Search<input readOnly value="Construction companies" /></label></div></div>
         </div>
       </Card>
@@ -185,29 +185,22 @@ function LayoutSettings() {
     try {
       const value = localStorage.getItem(key);
       const loaded = value ? { ...DEFAULT_LAYOUT, ...JSON.parse(value) } : DEFAULT_LAYOUT;
-      const safe = { position: (["left", "right", "top", "bottom"].includes(loaded.position) ? loaded.position : "left") as LayoutConfig["position"] };
+      const safe: LayoutConfig = { position: "top", workspaceTabs: loaded.workspaceTabs !== false };
       setDraft(safe); setSaved(safe); applyLayout(safe); window.dispatchEvent(new Event("onexa-layout-change"));
     } catch { setDraft(DEFAULT_LAYOUT); setSaved(DEFAULT_LAYOUT); applyLayout(DEFAULT_LAYOUT); window.dispatchEvent(new Event("onexa-layout-change")); }
   }, [key]);
 
   const update = (value: LayoutConfig) => { setDraft(value); applyLayout(value); window.dispatchEvent(new Event("onexa-layout-change")); setNotice(""); };
-  const setPosition = (position: LayoutConfig["position"]) => update({ position });
-  const save = () => { localStorage.setItem(key, JSON.stringify(draft)); setSaved(draft); applyLayout(draft); window.dispatchEvent(new Event("onexa-layout-change")); setNotice("Navigation position saved for this account."); };
-  const reset = () => { localStorage.removeItem(key); setDraft(DEFAULT_LAYOUT); setSaved(DEFAULT_LAYOUT); applyLayout(DEFAULT_LAYOUT); window.dispatchEvent(new Event("onexa-layout-change")); setNotice("Left navigation restored."); };
+  const save = () => { localStorage.setItem(key, JSON.stringify(draft)); setSaved(draft); applyLayout(draft); window.dispatchEvent(new Event("onexa-layout-change")); setNotice("Workspace preferences saved for this account."); };
+  const reset = () => { localStorage.removeItem(key); setDraft(DEFAULT_LAYOUT); setSaved(DEFAULT_LAYOUT); applyLayout(DEFAULT_LAYOUT); window.dispatchEvent(new Event("onexa-layout-change")); setNotice("Workspace defaults restored."); };
 
   return <div className="space-y-6">
-      <Card title="Live navigation preview" description="Preview the existing menu in the selected position. Themes and palettes remain unchanged.">
-        <div className={`layout-live-preview position-${draft.position}`}>
-          <div className="layout-preview-nav">{["▦ Dashboard", "⌕ Google leads", "⌖ Business Discovery", "🌐 Website Outreach", "✎ Manual Email", "⟲ Campaign History", "✉ Campaign Queue", "▤ Business Overview", "▥ Campaign Metrics", "▩ Active & Archive", "▧ Reports", "⚙ Settings"].map((item, i) => <span key={item} className={i === 0 ? "active" : ""}>{item}</span>)}</div>
-          <div className="layout-preview-work"><header /><div className="layout-preview-cards"><i /><i /><i /></div><div className="layout-preview-lines" /></div>
-        </div>
+      <Card title="Workspace navigation" description="Move between product areas from the top bar. Recent workspaces keep a short list of the modules you have visited.">
+        <div className="settings-workspace-preview"><div><strong>ONEXA</strong><span>Overview</span><span>Prospecting⌄</span><span>Outreach⌄</span><span>Campaigns⌄</span><span>Insights⌄</span></div><section><span>PROSPECTING</span><strong>Find businesses</strong><p>Recent workspace tabs</p></section></div>
+        <div className="mt-5 max-w-xl"><Toggle id="workspace-tabs" checked={draft.workspaceTabs} onChange={(checked) => update({ ...draft, workspaceTabs: checked })} label="Show recent workspace tabs" /><p className="mt-1 text-xs text-slate-500">Recent tabs are saved in this browser for your account. Closing a tab removes it from the list.</p></div>
       </Card>
 
-      <Card title="Navigation position" description="Reposition the existing CRM navigation. Page content automatically adjusts around it.">
-        <div className="grid gap-2 sm:grid-cols-2">{([["left","Left Navigation"],["right","Right Navigation"],["top","Top Navigation"],["bottom","Bottom Navigation"]] as const).map(([value,label]) => <button key={value} type="button" aria-pressed={draft.position === value} onClick={() => setPosition(value)} className={cx("layout-choice", draft.position === value && "is-selected")}>{label}</button>)}</div>
-      </Card>
-
-    <div className="flex flex-wrap items-center gap-3"><Button variant="secondary" onClick={reset}>Reset to default</Button><Button onClick={save}>Save layout</Button>{notice && <span role="status" className="text-sm text-emerald-700">{notice}</span>}{JSON.stringify(draft) !== JSON.stringify(saved) && <span className="text-sm text-slate-500">Live preview - unsaved</span>}</div>
+    <div className="flex flex-wrap items-center gap-3"><Button variant="secondary" onClick={reset}>Reset to default</Button><Button onClick={save}>Save preferences</Button>{notice && <span role="status" className="text-sm text-emerald-700">{notice}</span>}{JSON.stringify(draft) !== JSON.stringify(saved) && <span className="text-sm text-slate-500">Unsaved preference</span>}</div>
   </div>;
 }
 

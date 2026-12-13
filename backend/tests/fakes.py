@@ -254,11 +254,13 @@ class FakeGemini:
             return json.dumps({"subject": "Permits", "body": "Hi there,\n\nWe guarantee permit approval on every set."})
         if prompt.startswith("Return JSON only"):
             return json.dumps({
-                "relevant": True,
-                "services": ["Deck Design"],
-                "personalization": "Builds composite decks in Savannah.",
-                "possible_pain_point": "Permit drawings",
-                "reason": "Deck builder matching target service.",
+                "relevant": False,
+                "services": [],
+                "personalization": "",
+                "possible_pain_point": "",
+                "reason": "No supported ONEXA use case was identified in the supplied details.",
+                "proposal_id": None,
+                "prospect_fit": "uncertain",
             })
         # email generation
         return "```json\n" + json.dumps({
@@ -275,13 +277,13 @@ def _relevance_answer(prompt):
             "decision": "relevant", "confidence": "high", "company_name": "Northwind Architects",
             "business_type": "Architecture studio", "services_offered": ["Schematic design", "Construction documents"],
             "target_customers": "Developers and private clients", "project_types": ["Custom homes", "Multi-family buildings"],
-            "explanation": "An architecture studio that outsources drafting in busy seasons.",
+            "explanation": "The website documents a public contact route; the internal inquiry process is unknown.",
             "evidence": [
                 {"quote": "During busy seasons we partner with outside drafters", "url": "/about-us"},
                 {"quote": "We design custom homes and multi-family buildings", "url": "/"},
             ],
-            "recommended_service_id": "19", "secondary_service_id": "2",
-            "service_fit_reason": "They already use outside drafters for construction documents.",
+            "recommended_service_id": "1", "secondary_service_id": "",
+            "service_fit_reason": "Explore whether the documented contact flow has a supported customer-assistance requirement; no need is assumed.",
             "prospect_fit": "partner", "missing_information": "",
         }
     if "Summit Builders" in content:
@@ -289,10 +291,10 @@ def _relevance_answer(prompt):
             "decision": "relevant", "confidence": "high", "company_name": "Summit Builders",
             "business_type": "General contractor", "services_offered": ["Custom homes", "Kitchen remodels", "Room additions"],
             "target_customers": "Homeowners", "project_types": ["Room additions"],
-            "explanation": "A general contractor building homes and additions who handles permits.",
+            "explanation": "The company describes its services; no internal software requirement is documented.",
             "evidence": [{"quote": "building custom homes, kitchen remodels and room additions", "url": "/"},
                          {"quote": "We manage every project from permits to final walkthrough", "url": "/"}],
-            "recommended_service_id": "9", "service_fit_reason": "Additions need permit drawing packages.",
+            "recommended_service_id": "3", "service_fit_reason": "The supplied details support asking whether a business application requirement exists; no need is assumed.",
             "prospect_fit": "customer",
         }
     if "Sweet Crumb Bakery" in content:
@@ -317,7 +319,7 @@ def _relevance_answer(prompt):
             "decision": "relevant", "confidence": "medium", "company_name": "Coming soon",
             "explanation": "The team member says they build decks.",
             "evidence": [{"quote": "They build composite decks in Dayton", "url": "team-notes"}],
-            "recommended_service_id": "12", "prospect_fit": "customer",
+            "recommended_service_id": "3", "prospect_fit": "customer",
         }
     return {"decision": "insufficient_information", "evidence": []}
 
@@ -384,15 +386,20 @@ def _business_opportunity_answer(prompt):
     status = "complete" if complete_research and not inaccessible else "incomplete"
     opportunities = []
     if status == "complete" and kind == "automation" and any(name in prompt for name in ("Northwind Architects", "Summit Builders", "Dayton Composite Decks")):
-        name = ("Construction document drafting capacity" if "Northwind Architects" in prompt else
-                "Permit drawing support" if "Summit Builders" in prompt else "Deck project drawing support")
-        basis = "The business offers project-based design or construction services."
+        name = ("Customer support workflow" if "Northwind Architects" in prompt else
+                "Business application requirement" if "Summit Builders" in prompt else "Business software goal")
+        basis = "The supplied business evidence identifies services and a public way to contact the company; no specific internal workflow is verified."
+        finding = ("We manage every project from permits to final walkthrough."
+                   if "Summit Builders" in prompt else
+                   "During busy seasons we partner with outside drafters to keep construction documents on schedule."
+                   if "Northwind Architects" in prompt else
+                   "They build composite decks in Dayton, Ohio.")
         opportunities = [{"opportunity": name, "basis": basis,
-                         "evidence": [{"finding": "The business offers project-based design or construction services.",
-                                       "source": "Prompt 1 research", "evidence_type": "reasonable_possibility"}]}]
+                         "evidence": [{"finding": finding,
+                                        "source": "Prompt 1 research", "evidence_type": "reasonable_possibility"}]}]
     if status == "complete" and kind == "website_digital" and "Northwind Architects" in prompt:
-        opportunities = [{"opportunity": "Project inquiry workflow", "basis": "The public website provides a contact route; the intake process is unknown.",
-                         "evidence": [{"finding": "The intake process is not described in the supplied pages.",
+        opportunities = [{"opportunity": "Customer support workflow", "basis": "The public website provides a contact route; the inquiry process is unknown.",
+                          "evidence": [{"finding": "The intake process is not described in the supplied pages.",
                                        "source": "Prompt 1 research", "evidence_type": "reasonable_possibility"}]}]
     unknowns = (["Evidence confirms no official website was identified."] if no_website else
                 ["No website URL was supplied; website presence is unknown."] if missing_url else [])
@@ -420,6 +427,7 @@ def _prospect_assessment_answer(prompt):
     elif p2_items:
         kind, item = p2_items[0]
         suitability = "suitable"
+        # Prompt 3 may only select ids from the ONEXA intelligence catalogue.
         sid = "onexa.workflow_automation"
         evidence = [{"finding": item["basis"], "source": "Prompt 2 " + kind, "evidence_type": "reasonable_possibility"}]
         decisions = [{"opportunity": item["opportunity"], "score": 76, "decision": "pursue", "evidence": evidence}]

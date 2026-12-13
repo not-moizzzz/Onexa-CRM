@@ -13,9 +13,8 @@ import type { Draft } from "@/lib/types";
 const errMsg = (e: unknown) => (e instanceof ApiError ? e.message : String(e));
 
 const PURPOSE_LABELS: Record<string, string> = {
-  introduction: "Introduce US Archit",
-  outsourcing: "Offer drafting capacity / outsourcing",
-  upcoming_projects: "Ask about upcoming projects",
+  introduction: "Introduce ONEXA",
+  upcoming_projects: "Ask about a stated software, web, AI, or automation initiative",
 };
 
 const EMPTY = { email: "", name: "", company: "", industry: "", notes: "", service_id: "", purpose: "introduction", tone: "", instructions: "" };
@@ -77,7 +76,7 @@ export default function ManualEmailView() {
     <>
       <PageHeader
         title="Manual Email Generator"
-        description="Create a general introduction to US Archit's services using the recipient's email address and any additional details you provide."
+        description="Create a careful introduction to ONEXA using the recipient's email address and only the additional details you provide."
       />
       {refs.error && (
         <div className="mb-4">
