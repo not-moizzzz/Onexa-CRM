@@ -23,17 +23,18 @@ import {
 } from "recharts";
 import type { CrmCampaign, CrmTrendDay } from "@/lib/types";
 
+// Theme variables (src/app/theme.css), so charts follow the active theme.
 export const CHART_COLORS = {
-  brand: "#1d4a80",
-  brandLight: "#5a81b6",
-  green: "#2f9e52",
-  red: "#dc3340",
-  yellow: "#f6c51b",
-  slate: "#94a3b8",
+  brand: "rgb(var(--c-brand-600))",
+  brandLight: "rgb(var(--c-brand-300))",
+  green: "rgb(var(--c-emerald-500))",
+  red: "rgb(var(--c-red-500))",
+  yellow: "rgb(var(--c-amber-400))",
+  slate: "rgb(var(--c-slate-400))",
 };
 
-const AXIS = { fontSize: 11, fill: "#64748b" };
-const GRID = "#e2e8f0";
+const AXIS = { fontSize: 11, fill: "rgb(var(--t-slate-500))" };
+const GRID = "rgb(var(--c-slate-200))";
 
 function TooltipBox({
   active,
@@ -49,7 +50,7 @@ function TooltipBox({
   if (!active || !payload?.length) return null;
   return (
     <div className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs shadow-lift">
-      {label != null && <p className="mb-1 font-semibold text-brand-900">{label}</p>}
+      {label != null && <p className="mb-1 font-semibold text-slate-900">{label}</p>}
       {payload.map((p, i) => (
         <p key={i} className="flex items-center gap-2 text-slate-600">
           <span className="h-2 w-2 rounded-full" style={{ background: p.color }} aria-hidden="true" />

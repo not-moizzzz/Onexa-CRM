@@ -35,8 +35,8 @@ function missingReason(lead: Lead) {
 
 function status(lead: Lead) {
   const category = String(lead.website_email_section || "DISCARDED_NO_WEBSITE_EMAIL").toUpperCase();
-  if (category === "WITH_WEBSITE_EMAIL") return { label: "Businesses With Websites", dot: "bg-emerald-600", text: "text-emerald-800" };
-  if (category === "WITHOUT_WEBSITE_EMAIL") return { label: "Businesses Without Websites", dot: "bg-sky-600", text: "text-sky-800" };
+  if (category === "WITH_WEBSITE_EMAIL") return { label: "With website", dot: "bg-emerald-600", text: "text-emerald-800" };
+  if (category === "WITHOUT_WEBSITE_EMAIL") return { label: "Without website", dot: "bg-sky-600", text: "text-sky-800" };
   return { label: "Not eligible", dot: "bg-slate-400", text: "text-slate-600" };
 }
 
@@ -73,7 +73,7 @@ export default function BusinessDiscoveryMap({ leads, keyword, location, busy = 
           <p className="mt-1 text-xs text-slate-500">{leads.length} results · {mappedCount} mapped · {leads.length - mappedCount} without coordinates</p>
         </div>
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-[11px] text-slate-700 shadow-sm" aria-label="ONEXA lead category legend">
-          {[{ label: "Businesses With Websites", dot: "bg-emerald-600" }, { label: "Businesses Without Websites", dot: "bg-sky-600" }, { label: "Discarded", dot: "bg-slate-400" }].map((item) => (
+          {[{ label: "With websites", dot: "bg-emerald-600" }, { label: "Without websites", dot: "bg-sky-600" }, { label: "Not eligible", dot: "bg-slate-400" }].map((item) => (
             <span key={item.label} className="inline-flex items-center gap-1.5"><i className={`h-2 w-2 rounded-full ${item.dot}`} />{item.label}</span>
           ))}
         </div>

@@ -181,7 +181,7 @@ export function DataTable<T>({
       </div>
 
       {error && (
-        <div role="alert" className="mb-3 rounded-lg border border-l-4 border-red-200/25 border-l-red-600 bg-red-50 px-4 py-3 text-sm text-[#7f1d1d]">
+        <div role="alert" className="mb-3 rounded-lg border border-l-4 border-red-200/25 border-l-red-600 bg-red-50 px-4 py-3 text-sm text-red-900">
           {error}
         </div>
       )}

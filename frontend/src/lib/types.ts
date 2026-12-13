@@ -145,6 +145,33 @@ export interface Stats {
   emails_sent: number;
 }
 
+/** GET /api/dashboard — counts straight from the database. */
+export interface DashboardCampaign {
+  id: string;
+  name: string;
+  created_at: string | null;
+  drafts_review: number;
+  drafts_ready: number;
+  accepted: number;
+  failed: number;
+  jobs_pending: number;
+  progress: number;
+  paused: boolean;
+  cancelled: boolean;
+}
+
+export interface Dashboard {
+  leads: {
+    eligible_with_website: number;
+    eligible_without_website: number;
+    not_eligible: number;
+    discarded: number;
+    contacted: number;
+  };
+  drafts: { awaiting_review: number; approved: number; sending: number; sent: number; failed: number };
+  campaigns: { total: number; active: number; queued_emails: number; sent_last_7_days: number; recent: DashboardCampaign[] };
+}
+
 export interface PublicConfig {
   dry_run_default: boolean;
   max_emails_per_run: number;

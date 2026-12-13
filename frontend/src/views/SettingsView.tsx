@@ -10,10 +10,8 @@ import { useToast } from "@/components/toast";
 import { useAuth } from "@/components/auth-provider";
 import { formatDate } from "@/lib/format";
 import type { AppSettings, DnsCheck, ProviderPreset, RecipientType, SenderAccount, SettingsResponse } from "@/lib/types";
-import { applyAppearance, APPEARANCE_KEY, COLOR_NAMES, DEFAULT_APPEARANCE, PALETTES, paletteColors, UI_STYLES } from "@/lib/appearance";
-import type { Appearance } from "@/lib/appearance";
-import { applyLayout, DEFAULT_LAYOUT, LAYOUT_KEY } from "@/lib/layout";
-import type { LayoutConfig } from "@/lib/layout";
+import { useTheme } from "@/components/shell";
+import { THEMES } from "@/lib/theme";
 
 const errMsg = (e: unknown) => (e instanceof ApiError ? e.message : String(e));
 type TabKey = "general" | "accounts" | "suppression" | "appearance";
@@ -24,7 +22,7 @@ export default function SettingsView() {
     <>
       <PageHeader
         title="Settings"
-        description="Email settings you can change without editing code. Secrets (API keys, the .env SMTP password) stay in .env; passwords added here are stored encrypted and never shown again."
+        description="API keys stay in .env. Passwords added here are stored encrypted and never shown again."
       />
       <div className="mb-6 flex flex-wrap gap-1 border-b border-slate-200" role="tablist">
         {(
@@ -32,7 +30,7 @@ export default function SettingsView() {
             ["accounts", "Sending accounts"],
             ["general", "Email & AI settings"],
             ["suppression", "Do-not-email list"],
-            ["appearance", "Appearance"],
+            ["appearance", "Theme"],
           ] as [TabKey, string][]
         ).map(([k, label]) => (
           <button
@@ -58,150 +56,38 @@ export default function SettingsView() {
 }
 
 function AppearanceSettings() {
-  const [subtab, setSubtab] = useState<"theme" | "layout">("theme");
-  return <div className="space-y-5">
-    <div className="flex gap-2 border-b border-slate-200" role="tablist" aria-label="Appearance settings">
-      {([ ["theme", "Theme"], ["layout", "Layout"] ] as const).map(([key, label]) => <button key={key} role="tab" aria-selected={subtab === key} onClick={() => setSubtab(key)} className={cx("border-b-2 px-4 py-2 text-sm font-medium", subtab === key ? "border-brand-600 text-brand-700" : "border-transparent text-slate-500")}>{label}</button>)}
-    </div>
-    {subtab === "theme" ? <ThemeSettings /> : <LayoutSettings />}
-  </div>;
-}
-
-function ThemeSettings() {
-  const { user } = useAuth();
-  const key = `${APPEARANCE_KEY}.${user?.id ?? user?.username ?? "local"}`;
-  const [draft, setDraft] = useState<Appearance>(DEFAULT_APPEARANCE);
-  const [saved, setSaved] = useState<Appearance>(DEFAULT_APPEARANCE);
-  const [notice, setNotice] = useState("");
-
-  useEffect(() => {
-    try {
-      const value = localStorage.getItem(key);
-      const loaded = value ? { ...DEFAULT_APPEARANCE, ...JSON.parse(value) } : DEFAULT_APPEARANCE;
-      setDraft(loaded);
-      setSaved(loaded);
-      applyAppearance(loaded);
-    } catch {
-      setDraft(DEFAULT_APPEARANCE);
-      setSaved(DEFAULT_APPEARANCE);
-      applyAppearance(DEFAULT_APPEARANCE);
-    }
-  }, [key]);
-
-  const update = (next: Appearance) => {
-    setDraft(next);
-    applyAppearance(next);
-    setNotice("");
-  };
-  const colors = paletteColors(draft);
-  const selectedStyle = UI_STYLES.find(([id]) => id === draft.style)?.[1] || "Modern Enterprise";
-
-  const save = () => {
-    localStorage.setItem(key, JSON.stringify(draft));
-    applyAppearance(draft);
-    setSaved(draft);
-    setNotice("Appearance saved for this account.");
-  };
-
-  const reset = () => {
-    update(DEFAULT_APPEARANCE);
-    localStorage.removeItem(key);
-    applyAppearance(DEFAULT_APPEARANCE);
-    setSaved(DEFAULT_APPEARANCE);
-    setNotice("Default appearance restored.");
-  };
-
-  const setColor = (index: number, color: string) => {
-    const customColors = [...draft.customColors];
-    customColors[index] = color;
-    update({ ...draft, palette: "custom", customColors });
-  };
-
-  const changeHex = (index: number, color: string) => {
-    if (!/^#[0-9A-Fa-f]{6}$/.test(color)) return;
-    const base = draft.palette === "custom" ? draft.customColors : [...colors];
-    const customColors = [...base];
-    customColors[index] = color;
-    update({ ...draft, palette: "custom", customColors });
-  };
-
+  const [theme, change] = useTheme();
   return (
-    <div className="space-y-6">
-      <Card title="Current theme preview" description={`${selectedStyle} - ${PALETTES.find(p => p.id === draft.palette)?.name || "Custom Colors"} - ${draft.mode}`}>
-        <div className="theme-preview" aria-live="polite">
-          <div className="theme-preview-topbar"><strong>ONEXA <small>INSIGHT</small></strong><span>Overview</span><span>Prospecting⌄</span><span>Outreach⌄</span><span>Campaigns⌄</span><span>Insights⌄</span></div>
-          <div className="theme-preview-main"><div className="theme-preview-header">Your workspace</div><div className="theme-preview-content"><div className="theme-preview-card"><span className="theme-preview-muted">Qualified leads</span><strong>248</strong><button type="button">Primary action</button></div><label className="theme-preview-field">Search<input readOnly value="Construction companies" /></label></div></div>
-        </div>
-      </Card>
-
-      <Card title="UI design style" description="Choose how surfaces, borders, shadows, and controls look. Your color palette stays independent.">
-        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
-          {UI_STYLES.map(([id, name, description]) => (
-            <button key={id} type="button" aria-pressed={draft.style === id} onClick={() => update({ ...draft, style: id })} className={cx("appearance-style-card", draft.style === id && "is-selected")}>
-              <div className={`style-sample style-${id}`}>
-                <div className="style-sample-heading">Aa <small>Heading</small></div>
-                <div className="style-sample-row"><span className="style-sample-card">Card surface</span><span className="style-sample-badge">Status</span></div>
-                <div className="style-sample-row"><span className="style-sample-input">Input field</span><span className="style-sample-button">Button</span></div>
-              </div>
-              <span className="block text-sm font-semibold">{name}</span><span className="mt-1 block text-xs text-slate-500">{description}</span>
-            </button>
-          ))}
-        </div>
-      </Card>
-
-      <Card title="Color palette" description="Select a palette separately from the UI style. The custom editor changes the selected palette to Custom Colors.">
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-          {PALETTES.map(palette => (
-            <button key={palette.id} type="button" aria-pressed={draft.palette === palette.id} onClick={() => update({ ...draft, palette: palette.id, customColors: palette.id === "custom" ? [...draft.customColors] : draft.customColors })} className={cx("palette-choice", draft.palette === palette.id && "is-selected")}>
-              <span className="flex gap-1">{palette.colors.slice(0, 5).map((color, i) => <i key={i} style={{ backgroundColor: color }} />)}</span><span className="mt-2 block text-sm font-semibold">{palette.name}</span>
-            </button>
-          ))}
-        </div>
-      </Card>
-
-      <Card title="Appearance mode" description="System follows the device’s light or dark preference.">
-        <div className="flex flex-wrap gap-2">{(["light", "dark", "system"] as const).map(mode => <button key={mode} type="button" aria-pressed={draft.mode === mode} onClick={() => update({ ...draft, mode })} className={cx("rounded-lg border px-4 py-2 text-sm font-medium capitalize", draft.mode === mode ? "border-brand-600 bg-brand-50 text-brand-800" : "border-slate-200 hover:bg-slate-50")}>{mode}</button>)}</div>
-      </Card>
-
-      <Card title="Custom color editor" description="Choose colors with the picker or enter a HEX value. All 15 semantic colors are available.">
-        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-          {COLOR_NAMES.map((name, index) => <Field key={name} label={name} htmlFor={`theme-color-${index}`}><div className="flex gap-2"><input id={`theme-color-${index}`} aria-label={`${name} color picker`} type="color" value={colors[index]} onChange={e => setColor(index, e.target.value)} className="h-10 w-12 cursor-pointer rounded border border-slate-200 p-1"/><input aria-label={`${name} HEX value`} className={inputCls} defaultValue={colors[index]} key={`${draft.palette}-${draft.customColors[index]}-${index}`} pattern="^#[0-9A-Fa-f]{6}$" onChange={e => changeHex(index, e.target.value)} /></div></Field>)}
-        </div>
-      </Card>
-
-      <div className="flex flex-wrap items-center gap-3"><Button variant="secondary" onClick={reset}>Reset to default</Button><Button onClick={save}>Save appearance</Button>{notice && <span role="status" className="text-sm text-emerald-700">{notice}</span>}{JSON.stringify(draft) !== JSON.stringify(saved) && <span className="text-sm text-slate-500">Unsaved preview changes</span>}</div>
-    </div>
+    <Card title="Theme" description="Saved on this device.">
+      <div className="grid gap-3 sm:grid-cols-2" role="radiogroup" aria-label="Theme">
+        {THEMES.map((t) => (
+          <button
+            key={t.id}
+            type="button"
+            role="radio"
+            aria-checked={theme === t.id}
+            onClick={() => change(t.id)}
+            className={cx(
+              "flex items-center gap-3 rounded-lg border p-3 text-left transition-colors",
+              theme === t.id ? "border-brand-600 ring-2 ring-brand-600/20" : "border-slate-200 hover:border-slate-300",
+            )}
+          >
+            <span aria-hidden className="flex h-12 w-16 shrink-0 overflow-hidden rounded-md border border-slate-200">
+              <span className="w-4" style={{ background: t.preview.sidebar }} />
+              <span className="flex flex-1 flex-col gap-1 p-1.5" style={{ background: t.preview.page }}>
+                <span className="h-1.5 w-8 rounded-sm" style={{ background: t.preview.accent }} />
+                <span className="h-4 rounded-sm" style={{ background: t.preview.card }} />
+              </span>
+            </span>
+            <span>
+              <span className="block text-sm font-semibold text-slate-900">{t.name}</span>
+              <span className="block text-xs text-slate-500">{t.description}</span>
+            </span>
+          </button>
+        ))}
+      </div>
+    </Card>
   );
-}
-
-function LayoutSettings() {
-  const { user } = useAuth();
-  const key = `${LAYOUT_KEY}.${user?.id ?? user?.username ?? "local"}`;
-  const [draft, setDraft] = useState<LayoutConfig>(DEFAULT_LAYOUT);
-  const [saved, setSaved] = useState<LayoutConfig>(DEFAULT_LAYOUT);
-  const [notice, setNotice] = useState("");
-
-  useEffect(() => {
-    try {
-      const value = localStorage.getItem(key);
-      const loaded = value ? { ...DEFAULT_LAYOUT, ...JSON.parse(value) } : DEFAULT_LAYOUT;
-      const safe: LayoutConfig = { position: "top", workspaceTabs: loaded.workspaceTabs !== false };
-      setDraft(safe); setSaved(safe); applyLayout(safe); window.dispatchEvent(new Event("onexa-layout-change"));
-    } catch { setDraft(DEFAULT_LAYOUT); setSaved(DEFAULT_LAYOUT); applyLayout(DEFAULT_LAYOUT); window.dispatchEvent(new Event("onexa-layout-change")); }
-  }, [key]);
-
-  const update = (value: LayoutConfig) => { setDraft(value); applyLayout(value); window.dispatchEvent(new Event("onexa-layout-change")); setNotice(""); };
-  const save = () => { localStorage.setItem(key, JSON.stringify(draft)); setSaved(draft); applyLayout(draft); window.dispatchEvent(new Event("onexa-layout-change")); setNotice("Workspace preferences saved for this account."); };
-  const reset = () => { localStorage.removeItem(key); setDraft(DEFAULT_LAYOUT); setSaved(DEFAULT_LAYOUT); applyLayout(DEFAULT_LAYOUT); window.dispatchEvent(new Event("onexa-layout-change")); setNotice("Workspace defaults restored."); };
-
-  return <div className="space-y-6">
-      <Card title="Workspace navigation" description="Move between product areas from the top bar. Recent workspaces keep a short list of the modules you have visited.">
-        <div className="settings-workspace-preview"><div><strong>ONEXA</strong><span>Overview</span><span>Prospecting⌄</span><span>Outreach⌄</span><span>Campaigns⌄</span><span>Insights⌄</span></div><section><span>PROSPECTING</span><strong>Find businesses</strong><p>Recent workspace tabs</p></section></div>
-        <div className="mt-5 max-w-xl"><Toggle id="workspace-tabs" checked={draft.workspaceTabs} onChange={(checked) => update({ ...draft, workspaceTabs: checked })} label="Show recent workspace tabs" /><p className="mt-1 text-xs text-slate-500">Recent tabs are saved in this browser for your account. Closing a tab removes it from the list.</p></div>
-      </Card>
-
-    <div className="flex flex-wrap items-center gap-3"><Button variant="secondary" onClick={reset}>Reset to default</Button><Button onClick={save}>Save preferences</Button>{notice && <span role="status" className="text-sm text-emerald-700">{notice}</span>}{JSON.stringify(draft) !== JSON.stringify(saved) && <span className="text-sm text-slate-500">Unsaved preference</span>}</div>
-  </div>;
 }
 
 // ================================================================
@@ -536,7 +422,7 @@ function AccountCard({
         {a.blocked_reason && <Alert tone="warning">{a.blocked_reason}</Alert>}
         {a.last_test_ok === false && a.last_test_error && <Alert tone="error">{a.last_test_error}</Alert>}
         {a.warmup_enabled && (
-          <p className="rounded-lg bg-emerald-50 px-3 py-2 text-xs text-[#14532d]">
+          <p className="rounded-lg bg-emerald-50 px-3 py-2 text-xs text-emerald-900">
             Warm-up since {a.warmup_start_date}: started at {a.warmup_start_limit}/day, +{a.warmup_daily_increase} per day, up to {a.daily_limit}/day. Today’s limit:{" "}
             {a.effective_daily_limit}.
           </p>

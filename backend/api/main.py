@@ -212,6 +212,43 @@ def get_stats():
     return stats()
 
 
+@app.get("/api/dashboard")
+def get_dashboard():
+    """Overview numbers from the database: eligibility, drafts and campaign activity."""
+    from datetime import timedelta, timezone
+    from database.db import dashboard_summary
+
+    leads = dashboard_summary()
+    drafts = outreach_db.draft_counts()
+    campaigns = outreach_db.campaign_queue_overview()
+    active = [c for c in campaigns if not c.get("cancelled") and (
+        int(c.get("jobs_pending") or 0) or int(c.get("jobs_processing") or 0) or int(c.get("drafts_review") or 0)
+        or int(c.get("drafts_unqueued") or 0) or c.get("execution_status") in ("PENDING", "PROCESSING"))]
+    since = (datetime.now(timezone.utc) - timedelta(days=7)).isoformat(timespec="seconds")
+    return {
+        "leads": leads,
+        "drafts": {
+            "awaiting_review": int(drafts.get("AWAITING_REVIEW", 0)) + int(drafts.get("DRAFT", 0)),
+            "approved": int(drafts.get("APPROVED", 0)),
+            "sending": int(drafts.get("SENDING", 0)),
+            "sent": int(drafts.get("SENT", 0)),
+            "failed": int(drafts.get("FAILED", 0)),
+        },
+        "campaigns": {
+            "total": len(campaigns),
+            "active": len(active),
+            "queued_emails": sum(int(c.get("jobs_pending") or 0) + int(c.get("jobs_processing") or 0) for c in campaigns),
+            "sent_last_7_days": outreach_db.sent_total_since(since),
+            "recent": [{"id": c["id"], "name": c.get("name") or c["id"], "created_at": c.get("created_at"),
+                        "drafts_review": int(c.get("drafts_review") or 0), "drafts_ready": int(c.get("drafts_ready") or 0),
+                        "accepted": int(c.get("accepted") or 0), "failed": int(c.get("failed") or 0),
+                        "jobs_pending": int(c.get("jobs_pending") or 0), "progress": int(c.get("progress") or 0),
+                        "paused": bool(c.get("paused")), "cancelled": bool(c.get("cancelled"))}
+                       for c in campaigns[:5]],
+        },
+    }
+
+
 # ============================================================
 # SERVICES / LOCATIONS
 # ============================================================

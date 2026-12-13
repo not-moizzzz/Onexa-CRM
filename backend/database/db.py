@@ -788,6 +788,39 @@ def stats():
         for key, value in result[0].items()
     }
 
+def dashboard_summary():
+    """Real counts for the overview page.
+
+    Eligibility uses the same classify_lead rules as every other screen, so
+    the numbers match the Prospects lists. Leads already emailed are counted
+    as contacted, not as eligible.
+    """
+    from leads.discovery import classify_lead
+
+    init_db()
+    sections = {"WEBSITE": 0, "EMAIL": 0, "DISCARDED": 0}
+    discarded = contacted = 0
+    columns = ("id, business_name, email, email_status, email_confidence, website, website_status, "
+               "lead_status, email_sent")
+    with con() as c:
+        c.row_factory = sqlite3.Row
+        for row in c.execute(f"SELECT {columns} FROM leads"):
+            lead = dict(row)
+            if int(lead.get("email_sent") or 0) == 1:
+                contacted += 1
+                continue
+            if str(lead.get("lead_status") or "").upper() == "DISCARDED":
+                discarded += 1
+            sections[classify_lead(lead)["business_lead_type"]] += 1
+    return {
+        "eligible_with_website": sections["WEBSITE"],
+        "eligible_without_website": sections["EMAIL"],
+        "not_eligible": sections["DISCARDED"],
+        "discarded": discarded,
+        "contacted": contacted,
+    }
+
+
 def site_key(url):
     """'https://www.Acme.com/about' -> 'acme.com' (used to find the same company again)."""
     u = str(url or "").strip().lower()

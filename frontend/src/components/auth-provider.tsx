@@ -4,7 +4,6 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useState } 
 import type { ReactNode } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { accessToken, api, setAccessToken, type AuthUser } from "@/lib/api";
-import { APPEARANCE_KEY, applyAppearance, DEFAULT_APPEARANCE } from "@/lib/appearance";
 
 type AuthContextValue = {
   user: AuthUser | null;
@@ -36,11 +35,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     api.me().then(({ user: current }) => {
       if (!cancelled) {
         setUser(current);
-        try {
-          const saved = localStorage.getItem(`${APPEARANCE_KEY}.${current.id}`);
-          applyAppearance(saved ? { ...DEFAULT_APPEARANCE, ...JSON.parse(saved) } : DEFAULT_APPEARANCE);
-        } catch { applyAppearance(DEFAULT_APPEARANCE); }
-        if (current.role === "user") applyAppearance(DEFAULT_APPEARANCE);
       }
     }).catch(() => {
       if (!cancelled) {
@@ -65,11 +59,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const signIn = useCallback(async (username: string, password: string) => {
     const result = await api.login({ username, password });
     setUser(result.user);
-    try {
-      const saved = localStorage.getItem(`${APPEARANCE_KEY}.${result.user.id}`);
-      applyAppearance(saved ? { ...DEFAULT_APPEARANCE, ...JSON.parse(saved) } : DEFAULT_APPEARANCE);
-    } catch { applyAppearance(DEFAULT_APPEARANCE); }
-    if (result.user.role === "user") applyAppearance(DEFAULT_APPEARANCE);
     return result.user;
   }, []);
 

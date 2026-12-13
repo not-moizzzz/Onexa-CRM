@@ -11,9 +11,9 @@ type Props = { items: Item[]; selectedKey: string | number | null; onSelect: (ke
 
 function markerColor(category: string | null | undefined) {
   const value = String(category || "DISCARDED_NO_WEBSITE_EMAIL").toUpperCase();
-  if (value === "WITH_WEBSITE_EMAIL") return "#059669";
-  if (value === "WITHOUT_WEBSITE_EMAIL") return "#0284c7";
-  return "#64748b";
+  if (value === "WITH_WEBSITE_EMAIL") return "rgb(var(--c-emerald-600))";
+  if (value === "WITHOUT_WEBSITE_EMAIL") return "rgb(var(--c-sky-600))";
+  return "rgb(var(--c-slate-500))";
 }
 
 function Recenter({ points, resetKey }: { points: [number, number][]; resetKey: string }) {
@@ -85,11 +85,11 @@ export default function BusinessDiscoveryMapCanvas({ items, selectedKey, onSelec
         ))}
       </MapContainer>
       <style jsx global>{`
-        .onexa-leaflet-map { position:relative; width:100%; height:100%; min-height:360px; background:#e9eef3; }
-        .onexa-leaflet-map .leaflet-control-attribution { color:#52677f; background:rgba(255,255,255,.82); }
-        .onexa-leaflet-map .leaflet-control-attribution a { color:#234c73; }
-        .onexa-leaflet-map .leaflet-tooltip { color:#172b45; background:#fff; border:1px solid #dbe3ed; box-shadow:0 4px 14px rgba(15,35,62,.16); }
-        .onexa-leaflet-map .leaflet-tooltip-top:before { border-top-color:#fff; }
+        .onexa-leaflet-map { position:relative; width:100%; height:100%; min-height:360px; background:rgb(var(--c-slate-100)); }
+        .onexa-leaflet-map .leaflet-control-attribution { color:rgb(var(--t-slate-500)); background:rgb(var(--c-white) / .85); }
+        .onexa-leaflet-map .leaflet-control-attribution a { color:rgb(var(--t-brand-700)); }
+        .onexa-leaflet-map .leaflet-tooltip { color:rgb(var(--t-slate-900)); background:rgb(var(--c-white)); border:1px solid rgb(var(--c-slate-200)); box-shadow:0 4px 14px rgba(15,35,62,.16); }
+        .onexa-leaflet-map .leaflet-tooltip-top:before { border-top-color:rgb(var(--c-white)); }
         .onexa-leaflet-map .onexa-pin-icon { border:0; background:none; }
         .onexa-leaflet-map .onexa-pin { position:relative; display:block; width:30px; height:38px; transform-origin:50% 90%; animation:onexa-pin-in .35s cubic-bezier(.2,0,0,1) both; }
         .onexa-leaflet-map .onexa-pin-1 .onexa-pin { animation-delay:35ms; }
@@ -106,16 +106,16 @@ export default function BusinessDiscoveryMapCanvas({ items, selectedKey, onSelec
         @keyframes onexa-pin-in { from{opacity:0;transform:translateY(6px) scale(.6)} to{opacity:1;transform:translateY(0) scale(1)} }
         @keyframes onexa-pin-glow { 0%{transform:scale(.55);opacity:.45} 100%{transform:scale(1.8);opacity:0} }
         @media (prefers-reduced-motion:reduce) { .onexa-leaflet-map .onexa-pin,.onexa-leaflet-map .onexa-pin:after { animation:none;transition:none; } }
-        .onexa-map-controls { position:absolute; z-index:800; top:14px; left:14px; display:flex; flex-direction:column; overflow:hidden; border:1px solid #dbe3ed; border-radius:11px; background:rgba(255,255,255,.96); box-shadow:0 5px 16px rgba(15,35,62,.15); }
-        .onexa-map-controls button { display:flex; min-width:38px; height:38px; align-items:center; justify-content:center; gap:5px; border:0; color:#1b385a; background:transparent; font:600 20px/1 ui-sans-serif,system-ui; cursor:pointer; }
-        .onexa-map-controls button:hover:not(:disabled) { color:#0b5790; background:#f0f6fb; }
-        .onexa-map-controls button:focus-visible,.onexa-see-results:focus-visible { outline:3px solid rgba(20,86,145,.35); outline-offset:-3px; }
-        .onexa-map-controls button:disabled { color:#9aa9b9; cursor:not-allowed; }
+        .onexa-map-controls { position:absolute; z-index:800; top:14px; left:14px; display:flex; flex-direction:column; overflow:hidden; border:1px solid rgb(var(--c-slate-200)); border-radius:10px; background:rgb(var(--c-white) / .96); box-shadow:0 5px 16px rgba(15,35,62,.15); }
+        .onexa-map-controls button { display:flex; min-width:38px; height:38px; align-items:center; justify-content:center; gap:5px; border:0; color:rgb(var(--t-slate-700)); background:transparent; font:600 20px/1 ui-sans-serif,system-ui; cursor:pointer; }
+        .onexa-map-controls button:hover:not(:disabled) { color:rgb(var(--t-brand-700)); background:rgb(var(--c-slate-100)); }
+        .onexa-map-controls button:focus-visible,.onexa-see-results:focus-visible { outline:3px solid rgb(var(--c-brand-500) / .35); outline-offset:-3px; }
+        .onexa-map-controls button:disabled { color:rgb(var(--t-slate-400)); cursor:not-allowed; }
         .onexa-map-controls .onexa-fit-map { height:32px; font-size:14px; }
         .onexa-fit-map span { font-size:11px; }
-        .onexa-map-control-divider { height:1px; margin-inline:7px; background:#e5eaf0; }
-        .onexa-see-results { position:absolute; z-index:800; top:14px; right:14px; display:flex; align-items:center; gap:9px; padding:10px 14px; border:1px solid #dbe3ed; border-radius:11px; color:#173452; background:rgba(255,255,255,.96); box-shadow:0 5px 16px rgba(15,35,62,.15); font:650 12px/1.1 ui-sans-serif,system-ui; cursor:pointer; }
-        .onexa-see-results:hover { background:#f0f6fb; }
+        .onexa-map-control-divider { height:1px; margin-inline:7px; background:rgb(var(--c-slate-200)); }
+        .onexa-see-results { position:absolute; z-index:800; top:14px; right:14px; display:flex; align-items:center; gap:9px; padding:10px 14px; border:1px solid rgb(var(--c-slate-200)); border-radius:10px; color:rgb(var(--t-slate-900)); background:rgb(var(--c-white) / .96); box-shadow:0 5px 16px rgba(15,35,62,.15); font:650 12px/1.1 ui-sans-serif,system-ui; cursor:pointer; }
+        .onexa-see-results:hover { background:rgb(var(--c-slate-100)); }
       `}</style>
     </>
   );

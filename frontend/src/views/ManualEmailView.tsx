@@ -75,8 +75,8 @@ export default function ManualEmailView() {
   return (
     <>
       <PageHeader
-        title="Manual Email Generator"
-        description="Create a careful introduction to ONEXA using the recipient's email address and only the additional details you provide."
+        title="Compose email"
+        description="Write an introduction using only the details you provide."
       />
       {refs.error && (
         <div className="mb-4">

@@ -1,5 +1,6 @@
-import SearchView from "@/views/SearchView";
+import { redirect } from "next/navigation";
 
+// "Find businesses" lives on /leads; this keeps old links working.
 export default function Page() {
-  return <SearchView />;
+  redirect("/leads");
 }

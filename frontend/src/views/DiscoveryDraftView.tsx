@@ -43,13 +43,13 @@ export default function DiscoveryDraftView({ draftId }: { draftId: number }) {
     } catch (e) { setError(e instanceof ApiError ? e.message : String(e)); }
     finally { setBusy(false); }
   };
-  if (!draft) return <><PageHeader title="Email review" description="Review one discovery draft." />{error && <Alert tone="error">{error}</Alert>}</>;
+  if (!draft) return <><PageHeader title="Email review"  />{error && <Alert tone="error">{error}</Alert>}</>;
   const context = draft.context || {};
   const low = context.information_confidence === "LOW";
   return <>
-    <PageHeader title={`Review email — ${draft.business_name}`} description="Review and edit before any send action." actions={<Link className="text-sm text-brand-700 underline" href="/discovery">Back to business list</Link>} />
+    <PageHeader title={`Review email — ${draft.business_name}`}  actions={<Link className="text-sm text-brand-700 underline" href="/discovery">Back to business list</Link>} />
     {error && <Alert tone="error">{error}</Alert>}{message && <Alert tone="info">{message}</Alert>}
-    {low && <Alert tone="warning" title="LOW INFORMATION — MANUAL REVIEW">Limited business information found. Please review carefully before sending.</Alert>}
+    {low && <Alert tone="warning" title="Little information found">Limited business information found. Please review carefully before sending.</Alert>}
     <div className="grid gap-6 xl:grid-cols-[1fr_340px]">
       <Card title="Email preview" description={`Status: ${draft.status}${draft.edited ? " · edited" : ""}`}>
         <div className="space-y-4">

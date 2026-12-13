@@ -7,16 +7,49 @@ import { api, ApiError } from "@/lib/api";
 import { websiteHref } from "@/lib/format";
 import { canAnalyzeDirectoryLead } from "@/lib/directoryIntelligence";
 import type { Lead } from "@/lib/types";
-import { Alert, Button, Card, Field, inputCls, PageHeader } from "@/components/ui";
+import { Alert, Badge, Button, Card, Field, inputCls, PageHeader } from "@/components/ui";
 import CampaignSetupView from "./CampaignSetupView";
 import { clearCampaignSession, readCampaignSession, startCampaignSession } from "@/lib/campaign-session";
 import { emailStatusLabel, websiteStatusLabel } from "@/lib/website-status";
 
 const SECTIONS = [
-  { id: "WITH_WEBSITE_EMAIL", label: "Businesses With Websites", desc: "Usable email and a website confirmed working." },
-  { id: "WITHOUT_WEBSITE_EMAIL", label: "Businesses Without Websites", desc: "Usable email and confirmed evidence that the business has no website. A missing URL is not enough." },
-  { id: "DISCARDED_NO_WEBSITE_EMAIL", label: "Not Eligible · Excluded from Outreach", desc: "Retained in saved leads: no usable email, manually discarded, or the website is unknown or could not be reached." },
+  { id: "WITH_WEBSITE_EMAIL", label: "With websites", desc: "Usable email, website confirmed working." },
+  { id: "WITHOUT_WEBSITE_EMAIL", label: "Without websites", desc: "Usable email, confirmed to have no website." },
+  { id: "DISCARDED_NO_WEBSITE_EMAIL", label: "Not eligible", desc: "No usable email, discarded, or website unconfirmed." },
 ] as const;
+/** Stored lists arrive either parsed or as JSON text ('["Foursquare"]'). */
+function textList(value: unknown): string[] {
+  let v = value;
+  if (typeof v === "string") {
+    const t = v.trim();
+    if (!t) return [];
+    try { v = JSON.parse(t); } catch { return [t]; }
+  }
+  if (typeof v === "string") return [v];
+  return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string" && Boolean(x.trim())) : [];
+}
+
+/** Where the saved email was found (email provenance), e.g. "Contact page". */
+function emailSource(lead: any): string {
+  let rows: unknown = lead.email_sources;
+  if (typeof rows === "string") { try { rows = JSON.parse(rows); } catch { return ""; } }
+  if (!Array.isArray(rows)) return "";
+  const email = String(lead.email || "").toLowerCase();
+  const row: any = rows.find((r: any) => r && String(r.email || "").toLowerCase() === email) || rows.find((r: any) => r?.selected);
+  if (!row) return "";
+  return String(row.origin || textList(row.sources).join(", ") || "");
+}
+
+/** Address plus any city/county/state/country it does not already contain. */
+function locationText(lead: any): string {
+  const address = String(lead.address || "").trim();
+  const seen = address.toLowerCase();
+  const extra = [lead.city, lead.state, lead.country === "United States" ? "" : lead.country, lead.zip_code]
+    .map((x) => String(x || "").trim())
+    .filter((x) => x && !seen.includes(x.toLowerCase()));
+  return [address, ...extra].filter(Boolean).join(", ");
+}
+
 const PENDING_CAMPAIGN_KEY = "onexa.pending-discovery-campaign";
 const PAGE_SIZE = 100;
 
@@ -296,19 +329,19 @@ export default function LeadDiscoveryView() {
   }
 
   return <>
-    <PageHeader title="Business discovery & outreach" description="Browse every scraped business by whether it has a valid website, then prepare eligible email drafts for review." />
+    <PageHeader title="Prospects" description="Eligible businesses, grouped by website status." />
     {error && <Alert tone="error" title="Action unavailable">{error}</Alert>}
     {message && <Alert tone="info">{message}</Alert>}
     <div className="my-5 grid gap-3 sm:grid-cols-2">
       {SECTIONS.map((item) => <button key={item.id} type="button" onClick={() => { setSection(item.id); setPage(0); setSelected([]); setMessage(""); }} className={`rounded-xl border p-4 text-left ${section === item.id ? "border-brand-600 bg-brand-50" : "border-slate-200 bg-white"}`}>
         <span className="block font-semibold text-slate-900">{item.label}</span>
-        <span className="mt-1 block text-xs text-slate-500">{counts[item.id] ?? 0} businesses · {item.desc}</span>
+        <span className="mt-1 block text-xs text-slate-500"><span className="font-semibold tabular-nums text-slate-700">{counts[item.id] ?? 0}</span> · {item.desc}</span>
       </button>)}
     </div>
-    <Card title={label} description="Businesses without a usable email stay out of email campaigns and drafts.">
+    <Card title={label}>
       {auxiliaryError && <div className="mb-3"><Alert tone="warning">{auxiliaryError}</Alert></div>}
       <div className="mb-4 flex flex-wrap items-end gap-3">
-        <Field label="Search businesses" htmlFor="discovery-query"><input id="discovery-query" className={inputCls} value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Name, details, email, phone, or location" /></Field>
+        <Field label="Search businesses" htmlFor="discovery-query"><input id="discovery-query" className={inputCls} value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Name, email, phone or location" /></Field>
         <Button variant="secondary" onClick={refresh} loading={loadingLeads} disabled={busy}>Refresh</Button>
         <span className="text-sm text-slate-500">{debouncedQuery ? `${total} matching businesses` : `${counts[section] ?? 0} in this section`}</span>
       </div>
@@ -317,28 +350,21 @@ export default function LeadDiscoveryView() {
         <span className="text-sm text-slate-600">{selectedDraftLeads.length} of {selected.length} selected businesses are eligible for reviewable email drafts.</span>
         <Field label="Sending account (required)" htmlFor="discovery-account"><select id="discovery-account" className={inputCls} value={accountId} onChange={(event) => setAccountId(event.target.value)}><option value="">Choose account</option>{accounts.map((account: any) => <option key={account.id} value={account.id}>{account.label} — {account.from_name} &lt;{account.from_email}&gt;</option>)}</select></Field>
       </div>}
-      {section === "WITH_WEBSITE_EMAIL" && <p className="mb-3 text-xs text-slate-500">Only businesses whose website was confirmed working are listed here. Outreach additionally requires the email to be verified.</p>}
-      {section === "DISCARDED_NO_WEBSITE_EMAIL" && <p className="mb-3 text-xs text-slate-500">A business whose website is unknown or could not be reached stays here until the website is confirmed; it is never treated as a business without a website.</p>}
+            {section === "DISCARDED_NO_WEBSITE_EMAIL" && <p className="mb-3 text-xs text-slate-500">Unreachable or unknown websites stay here until confirmed; they are never treated as "no website".</p>}
       <div className="overflow-x-auto">
         <table className="w-full min-w-[1320px] text-left text-sm">
-          <thead><tr className="border-b text-xs uppercase text-slate-500">
-            <th className="p-2"><label className="flex items-center gap-1"><input type="checkbox" checked={allLoadedSelected} onChange={toggleAll} aria-label="Select all loaded businesses" /><span className="text-[10px] normal-case">Loaded</span></label></th>
-            <th className="p-2">Business & details</th><th className="p-2">Email</th><th className="p-2">Phone</th>
-            <th className="p-2">Location</th><th className="p-2">Website</th><th className="p-2">Source & outreach status</th><th className="p-2">Draft</th><th className="p-2">Business intelligence</th>
+          <thead><tr className="border-b border-slate-200 bg-slate-50 text-xs text-slate-500">
+            <th className="p-2"><label className="flex items-center gap-1"><input type="checkbox" checked={allLoadedSelected} onChange={toggleAll} aria-label="Select all loaded businesses" /></label></th>
+            <th className="p-2 font-medium">Business</th><th className="p-2 font-medium">Email</th><th className="p-2 font-medium">Phone</th>
+            <th className="p-2 font-medium">Location</th><th className="p-2 font-medium">Website</th><th className="p-2 font-medium">Source · eligibility</th><th className="p-2 font-medium">Draft</th><th className="p-2 font-medium">Research</th>
           </tr></thead>
           <tbody>{leads.map((lead) => {
             const draft = draftsByLead.get(Number(lead.id));
             const website = String(lead.website || "").trim();
-            const location = [lead.address, lead.city, lead.county, lead.state, lead.country, lead.zip_code].filter(Boolean).join(", ");
-            const rawSources: unknown = lead.sources;
-            const sources = Array.isArray(rawSources)
-              ? rawSources.filter((source: unknown): source is string => typeof source === "string" && Boolean(source.trim()))
-              : typeof rawSources === "string" && rawSources.trim()
-                ? [rawSources.trim()]
-                : typeof lead.source === "string" && lead.source.trim()
-                  ? [lead.source.trim()]
-                  : [];
-            return <tr key={lead.id} className="border-b align-top hover:bg-slate-50">
+            const location = locationText(lead);
+            const sources = textList(lead.sources).length ? textList(lead.sources) : textList(lead.source);
+            const foundOn = emailSource(lead);
+            return <tr key={lead.id} className="border-b border-slate-100 align-top hover:bg-slate-50">
               <td className="p-2"><input type="checkbox" checked={selectedSet.has(Number(lead.id))} onChange={() => toggle(Number(lead.id))} aria-label={`Select ${lead.business_name}`} /></td>
               <td className="p-2">
                 <div className="font-medium text-slate-900">{lead.business_name || "Unavailable"}</div>
@@ -346,7 +372,7 @@ export default function LeadDiscoveryView() {
                 {lead.description && <div className="mt-1 max-w-sm whitespace-normal text-xs text-slate-500">{lead.description}</div>}
                 {(lead.contact_name || lead.job_title || lead.linkedin_url) && <div className="mt-1 text-xs text-slate-500">{[lead.contact_name, lead.job_title, lead.linkedin_url].filter(Boolean).join(" · ")}</div>}
               </td>
-              <td className="p-2">{lead.email || "—"}{lead.email && <div className="mt-1 text-xs text-slate-500">{emailStatusLabel(lead.email_status)}</div>}</td>
+              <td className="p-2">{lead.email || "—"}{lead.email && <div className="mt-1 text-xs text-slate-500">{emailStatusLabel(lead.email_status)}</div>}{foundOn && <div className="mt-0.5 text-xs text-slate-500">Found on: {foundOn}</div>}</td>
               <td className="p-2">{lead.phone || "—"}</td>
               <td className="p-2 whitespace-normal">{location || "Unavailable"}</td>
               <td className="p-2">
@@ -355,7 +381,7 @@ export default function LeadDiscoveryView() {
                   : <><span className="font-medium text-slate-600">No valid website URL saved</span>{website && <div className="mt-1 break-all text-xs text-amber-700">Invalid saved URL: {website}</div>}<div className="mt-1 text-xs text-slate-500">{websiteStatusLabel(lead.website_status)}</div></>}
               </td>
               <td className="p-2">{sources.length ? sources.join(", ") : "—"}<div className="mt-1 text-xs text-slate-500">{SECTIONS.find((item) => item.id === lead.website_email_section)?.label || "Unclassified"}</div>{lead.eligibility_reason && <div className="mt-1 max-w-xs whitespace-normal text-xs text-amber-700">{lead.eligibility_reason}</div>}</td>
-              <td className="p-2">{draft ? <Link className="text-brand-700 underline" href={`/drafts/${draft.id}`}>{draft.status}</Link> : "—"}</td>
+              <td className="p-2">{draft ? <Link href={`/drafts?status=all&id=${draft.id}`} aria-label={`Open draft for ${lead.business_name}`}><Badge value={draft.status} /></Link> : "—"}</td>
               <td className="p-2">
                 {(lead.has_website ? Boolean(website) : canAnalyzeDirectoryLead(lead)) && (
                   <Button variant="secondary" onClick={() => void analyzeDirectoryLead(lead)} loading={analyzingLeadId === Number(lead.id)} disabled={analyzingLeadId !== null || busy}>{businessIntelligence(lead)?.workflow === "business_research_intelligence" ? "Analyze again" : "Analyze business"}</Button>

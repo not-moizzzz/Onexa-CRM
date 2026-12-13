@@ -381,8 +381,8 @@ export default function CampaignSetupView({
     return (
       <>
         <PageHeader
-          title="Set Up Campaign"
-          description="Choose recipients and campaign settings. Start preparation in the background, then review or edit the complete campaign from Campaign Queue."
+          title="New campaign"
+          description="Choose recipients and settings. Drafts are written in the background."
           actions={
             <Button variant="secondary" onClick={onBack} data-testid="back-to-search">
               ← Back to Find &amp; Qualify Leads
@@ -557,8 +557,8 @@ export default function CampaignSetupView({
   return (
     <>
       <PageHeader
-        title="Write Emails"
-        description="Review each email, fix anything that needs attention, then send — or dry run first. Nothing is sent until you confirm."
+        title="Review emails"
+        description="Nothing is sent until you confirm."
         actions={
           <div className="flex flex-wrap items-center gap-2">
             <Button variant="secondary" onClick={() => setPhase("setup")} data-testid="back-to-setup">
@@ -614,7 +614,7 @@ export default function CampaignSetupView({
               <p
                 className={cx(
                   "rounded-lg px-3 py-2 text-xs",
-                  dryRun ? "bg-brand-50 text-brand-800" : "bg-red-50 text-[#7f1d1d]",
+                  dryRun ? "bg-brand-50 text-brand-800" : "bg-red-50 text-red-900",
                 )}
               >
                 {dryRun

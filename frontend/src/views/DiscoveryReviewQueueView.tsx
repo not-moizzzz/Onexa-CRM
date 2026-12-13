@@ -65,12 +65,12 @@ export default function DiscoveryReviewQueueView({ sessionId }: { sessionId: str
     finally { setBusy(false); }
   };
 
-  if (!draft) return <><PageHeader title="Bulk email review" description="Review selected emails one at a time." />{error && <Alert tone="error">{error}</Alert>}<p className="text-sm text-slate-500">No draft selected or this review session is unavailable.</p></>;
+  if (!draft) return <><PageHeader title="Review emails" />{error && <Alert tone="error">{error}</Alert>}<p className="text-sm text-slate-500">No draft selected or this review session is unavailable.</p></>;
   const confidence = draft.context?.information_confidence || "LOW";
   return <>
-    <PageHeader title="Bulk email review" description={`Email ${index + 1} of ${drafts.length}: ${draft.business_name}`} actions={<Link href="/discovery" className="text-sm text-brand-700 underline">Return to list</Link>} />
+    <PageHeader title="Review emails" description={`Email ${index + 1} of ${drafts.length}: ${draft.business_name}`} actions={<Link href="/discovery" className="text-sm text-brand-700 underline">Return to list</Link>} />
     {error && <Alert tone="error">{error}</Alert>}{notice && <Alert tone="info">{notice}</Alert>}
-    {confidence === "LOW" && <Alert tone="warning" title="LOW INFORMATION — MANUAL REVIEW">Limited business information found. Please review carefully before sending.</Alert>}
+    {confidence === "LOW" && <Alert tone="warning" title="Little information found">Limited business information found. Please review carefully before sending.</Alert>}
     <div className="grid gap-6 xl:grid-cols-[1fr_320px]">
       <Card title="Email draft" description={`Status: ${draft.status}`}>
         <div className="space-y-4">

@@ -1,6 +1,7 @@
 // Centralised API client. Every backend call in the UI goes through here.
 
 import type {
+  Dashboard,
   AppSettings,
   CampaignSummary,
   CampaignQueueResponse,
@@ -249,6 +250,7 @@ export const api = {
   health: () => get<{ status: string; active_job: Job | null }>("/api/health"),
   config: () => get<PublicConfig>("/api/config"),
   stats: () => get<Stats>("/api/stats"),
+  dashboard: () => get<Dashboard>("/api/dashboard"),
 
   suggestServices: (q: string) =>
     get<{ suggestions: string[] }>(`/api/services/suggest?q=${encodeURIComponent(q)}`),

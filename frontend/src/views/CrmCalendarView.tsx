@@ -61,8 +61,8 @@ export default function CrmCalendarView() {
   return (
     <>
       <PageHeader
-        title="Active & Archive"
-        description="Campaigns that sent in the last 24 hours, plus a calendar archive of every past sending day."
+        title="Calendar"
+        description="Sending activity by day."
         actions={
           <Button variant="secondary" onClick={load} loading={loading}>
             Refresh

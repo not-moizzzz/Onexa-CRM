@@ -145,8 +145,8 @@ export default function CampaignQueueView() {
   return (
     <>
       <PageHeader
-        title="Campaign Queue"
-        description="Run approved campaigns independently and track each recipient as it moves through the shared sending queue."
+        title="Campaign queue"
+        description="Send approved campaigns and track each email."
         actions={
           <>
             <label className="flex items-center gap-2 text-sm text-slate-600">

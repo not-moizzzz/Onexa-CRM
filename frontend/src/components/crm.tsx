@@ -16,9 +16,9 @@ const TONE_TEXT: Record<CrmTone, string> = {
 };
 
 const TONE_PILL: Record<CrmTone, string> = {
-  good: "bg-emerald-50 text-[#14532d] ring-emerald-600/25",
-  warn: "bg-amber-50 text-[#713f12] ring-amber-400/40",
-  bad: "bg-red-50 text-[#7f1d1d] ring-red-600/25",
+  good: "bg-emerald-50 text-emerald-900 ring-emerald-600/25",
+  warn: "bg-amber-50 text-amber-900 ring-amber-400/40",
+  bad: "bg-red-50 text-red-900 ring-red-600/25",
 };
 
 const TONE_ACCENT: Record<CrmTone, string> = {
@@ -28,9 +28,9 @@ const TONE_ACCENT: Record<CrmTone, string> = {
 };
 
 const STATUS_PILL: Record<CrmStatus, string> = {
-  healthy: "bg-emerald-50 text-[#14532d] ring-emerald-600/25",
-  warning: "bg-amber-50 text-[#713f12] ring-amber-400/40",
-  critical: "bg-red-50 text-[#7f1d1d] ring-red-600/25",
+  healthy: "bg-emerald-50 text-emerald-900 ring-emerald-600/25",
+  warning: "bg-amber-50 text-amber-900 ring-amber-400/40",
+  critical: "bg-red-50 text-red-900 ring-red-600/25",
   inactive: "bg-slate-100 text-slate-500 ring-slate-400/25",
 };
 

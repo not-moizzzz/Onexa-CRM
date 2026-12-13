@@ -74,8 +74,8 @@ export default function HistoryView() {
   return (
     <>
       <PageHeader
-        title="Campaign History"
-        description="Every campaign with its emails: still being prepared, ready, sent, failed or practised in a dry run."
+        title="History"
+        description="Every campaign and its emails."
         actions={
           <>
             <label className="flex items-center gap-2 text-sm text-slate-600">

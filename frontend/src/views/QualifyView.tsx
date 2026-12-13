@@ -64,8 +64,8 @@ export default function QualifyView() {
   return (
     <>
       <PageHeader
-        title="Qualify Leads"
-        description="Qualifies the businesses from your most recent FIND BUSINESSES search: website enrichment and email extraction, proposal-engine analysis, email validation and lead scoring, then Gemini qualification for leads scoring 40 or more."
+        title="Qualification"
+        description="Checks websites, finds and validates emails, then scores the businesses from your last search. Leads scoring 40 or more get an AI review."
       />
       <StatsRow />
 
@@ -78,7 +78,7 @@ export default function QualifyView() {
             <Field label="Service / Keyword" htmlFor="q-keyword">
               <input id="q-keyword" className={inputCls} value={criteria.keyword} onChange={(e) => setCriteria({ keyword: e.target.value })} />
             </Field>
-            <Field label="State" htmlFor="q-state" hint={<Link className="text-brand-700 underline" href="/search">Change on Find Businesses</Link>}>
+            <Field label="State" htmlFor="q-state" hint={<Link className="text-brand-700 underline" href="/leads">Change on Find Businesses</Link>}>
               <input id="q-state" className={inputCls} value={criteria.state} disabled />
             </Field>
             <Field label="City (Optional)" htmlFor="q-city">
@@ -104,7 +104,7 @@ export default function QualifyView() {
             ) : lastSearch ? (
               <Alert tone="info">
                 No search yet. Run{" "}
-                <Link href="/search" className="font-semibold underline">
+                <Link href="/leads" className="font-semibold underline">
                   FIND BUSINESSES
                 </Link>{" "}
                 first — Qualify only processes the businesses from your latest search.

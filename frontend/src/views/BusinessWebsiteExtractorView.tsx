@@ -95,7 +95,7 @@ export default function BusinessWebsiteExtractorView() {
   const progress = job?.progress;
 
   return <div className="space-y-6">
-    <PageHeader title="Directory leads" description="Collect public company website links from permitted business directories, then review them in Website Outreach." />
+    <PageHeader title="Directory import" description="Import company websites from a public directory." />
     <Tabs active={section} onChange={setSection} tabs={[{ id: "extension", label: "Directory Website Extractor" }, { id: "server", label: "Local demo extractor" }]} />
     {section === "extension" ? <>
       <Alert tone="info" title="Extract from the directory page open in Chrome">Open a public directory search page, run the Onexa Chrome extension, and paste its JSON or URL list below. The extension reads only visible links on the current tab; it does not bypass sign-in, CAPTCHA, paywalls, or anti-bot controls. No real directory adapter is permission-verified yet, so extension results are unverified candidates until reviewed.</Alert>

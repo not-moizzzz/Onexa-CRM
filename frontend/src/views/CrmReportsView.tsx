@@ -77,7 +77,7 @@ export default function CrmReportsView() {
     <>
       <PageHeader
         title="Reports"
-        description="Save point-in-time snapshots of your campaign metrics and export the raw data for any date range."
+        description="Save snapshots and export data for any date range."
       />
 
       {error && (

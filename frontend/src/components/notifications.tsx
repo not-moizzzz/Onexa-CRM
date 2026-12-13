@@ -243,7 +243,7 @@ function NotificationPanel() {
           </div>
 
           {error && (
-            <p role="alert" className="rounded-lg bg-red-50 px-3 py-2 text-sm text-[#7f1d1d]">
+            <p role="alert" className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-900">
               {error}
             </p>
           )}

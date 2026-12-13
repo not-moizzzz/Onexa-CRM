@@ -1,9 +1,9 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect } from "react";
 import type { ButtonHTMLAttributes, ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { TriBar } from "./brand";
 
 export function cx(...parts: (string | false | null | undefined)[]) {
   return parts.filter(Boolean).join(" ");
@@ -12,12 +12,34 @@ export function cx(...parts: (string | false | null | undefined)[]) {
 type Variant = "primary" | "secondary" | "danger" | "ghost" | "success";
 
 const variants: Record<Variant, string> = {
-  primary: "bg-brand-700 text-white hover:bg-brand-800 focus-visible:ring-brand-400 disabled:bg-brand-700/45",
-  secondary: "bg-white text-brand-800 ring-1 ring-inset ring-slate-300 hover:bg-brand-50 hover:ring-brand-300 disabled:text-slate-400 disabled:hover:bg-white",
-  danger: "bg-red-600 text-white hover:bg-red-700 focus-visible:ring-red-600/50 disabled:bg-red-600/45",
-  success: "bg-emerald-600 text-white hover:bg-emerald-800 focus-visible:ring-emerald-600/50 disabled:bg-emerald-600/45",
-  ghost: "text-slate-600 hover:bg-slate-100 hover:text-brand-800 disabled:text-slate-400",
+  primary: "bg-brand-600 text-white shadow-sm hover:bg-brand-700 focus-visible:ring-brand-500/40 disabled:bg-brand-600/45",
+  secondary: "bg-white text-slate-800 shadow-sm ring-1 ring-inset ring-slate-300 hover:bg-slate-50 focus-visible:ring-brand-500/40 disabled:text-slate-400 disabled:hover:bg-white",
+  danger: "bg-red-600 text-white shadow-sm hover:bg-red-700 focus-visible:ring-red-600/40 disabled:bg-red-600/45",
+  success: "bg-emerald-600 text-white shadow-sm hover:bg-emerald-700 focus-visible:ring-emerald-600/40 disabled:bg-emerald-600/45",
+  ghost: "text-slate-600 hover:bg-slate-100 hover:text-slate-900 disabled:text-slate-400",
 };
+
+const BUTTON_BASE =
+  "workspace-button inline-flex min-h-9 items-center justify-center gap-2 whitespace-nowrap rounded-md px-3.5 py-1.5 text-sm font-medium transition-colors focus:outline-none focus-visible:ring-4 disabled:cursor-not-allowed";
+
+/** Button styles for a Next.js <Link> (navigation, not an action). */
+export function LinkButton({
+  href,
+  variant = "secondary",
+  className,
+  children,
+}: {
+  href: string;
+  variant?: Variant;
+  className?: string;
+  children: ReactNode;
+}) {
+  return (
+    <Link href={href} className={cx(BUTTON_BASE, "no-underline", variants[variant], className)}>
+      {children}
+    </Link>
+  );
+}
 
 export function Button({
   variant = "primary",
@@ -31,7 +53,7 @@ export function Button({
       {...props}
       disabled={props.disabled || loading}
       className={cx(
-        "workspace-button inline-flex items-center justify-center gap-2 rounded-lg px-4 py-2 text-sm font-semibold shadow-sm transition focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-1 active:translate-y-px disabled:cursor-not-allowed disabled:active:translate-y-0",
+        BUTTON_BASE,
         variants[variant],
         className,
       )}
@@ -57,25 +79,28 @@ export function Card({
   actions,
   children,
   className,
+  bodyClassName,
 }: {
   title?: ReactNode;
   description?: ReactNode;
   actions?: ReactNode;
   children?: ReactNode;
   className?: string;
+  /** Replaces the default body padding (e.g. "p-0" for an edge-to-edge table). */
+  bodyClassName?: string;
 }) {
   return (
-    <section className={cx("workspace-card rounded-2xl border border-slate-200/80 bg-white shadow-card", className)}>
+    <section className={cx("workspace-card rounded-xl border border-slate-200 bg-white shadow-card", className)}>
       {(title || actions) && (
-        <header className="workspace-card-header flex flex-wrap items-start justify-between gap-3 border-b border-slate-100 px-5 py-4">
+        <header className="workspace-card-header flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-5 py-3.5">
           <div className="min-w-0">
-            {title && <h2 className="workspace-card-title text-[15px] font-semibold text-brand-900">{title}</h2>}
-            {description && <p className="workspace-card-description mt-0.5 text-sm text-slate-500">{description}</p>}
+            {title && <h2 className="workspace-card-title text-sm font-semibold text-slate-900">{title}</h2>}
+            {description && <p className="workspace-card-description mt-0.5 text-xs text-slate-500">{description}</p>}
           </div>
           {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
         </header>
       )}
-      <div className="workspace-card-content p-5">{children}</div>
+      <div className={cx("workspace-card-content", bodyClassName ?? "p-5")}>{children}</div>
     </section>
   );
 }
@@ -83,10 +108,10 @@ export function Card({
 type Tone = "info" | "success" | "warning" | "error";
 
 const tones: Record<Tone, string> = {
-  info: "border-brand-100 border-l-brand-500 bg-brand-50 text-brand-900",
-  success: "border-emerald-600/25 border-l-emerald-600 bg-emerald-50 text-[#14532d]",
-  warning: "border-amber-400/40 border-l-amber-400 bg-amber-50 text-[#713f12]",
-  error: "border-red-200/25 border-l-red-600 bg-red-50 text-[#7f1d1d]",
+  info: "border-sky-200 bg-sky-50 text-sky-900",
+  success: "border-emerald-200 bg-emerald-50 text-emerald-900",
+  warning: "border-amber-200 bg-amber-50 text-amber-900",
+  error: "border-red-200 bg-red-50 text-red-900",
 };
 
 export function Alert({
@@ -101,7 +126,7 @@ export function Alert({
   onClose?: () => void;
 }) {
   return (
-    <div role={tone === "error" ? "alert" : "status"} className={cx("flex gap-3 rounded-lg border border-l-4 px-4 py-3 text-sm", tones[tone])}>
+    <div role={tone === "error" ? "alert" : "status"} className={cx("flex gap-3 rounded-lg border px-4 py-3 text-sm", tones[tone])}>
       <div className="min-w-0 flex-1">
         {title && <p className="font-semibold">{title}</p>}
         {children && <div className={cx(title ? "mt-1" : "", "break-words")}>{children}</div>}
@@ -141,6 +166,10 @@ const statusColors: Record<string, string> = {
   SENDING: "bg-sky-50 text-sky-700 ring-sky-600/20",
   FAILED: "bg-rose-50 text-rose-700 ring-rose-600/20",
   CANCELLED: "bg-slate-100 text-slate-500 ring-slate-500/20",
+  // Campaign states
+  QUEUED: "bg-violet-50 text-violet-700 ring-violet-600/20",
+  COMPLETED: "bg-indigo-50 text-indigo-700 ring-indigo-600/20",
+  PAUSED: "bg-amber-50 text-amber-700 ring-amber-600/20",
   // Plain-language draft states (components/drafts.tsx STATUS_LABELS)
   "Needs attention": "bg-amber-50 text-amber-700 ring-amber-600/20",
   "Ready to send": "bg-emerald-50 text-emerald-700 ring-emerald-600/20",
@@ -170,18 +199,39 @@ const statusColors: Record<string, string> = {
   uncertain: "bg-slate-50 text-slate-600 ring-slate-500/20",
 };
 
+const BADGE_LABELS: Record<string, string> = {
+  AWAITING_REVIEW: "Awaiting review",
+  "DRY RUN": "Dry run",
+  limit_reached: "Limit reached",
+  "NEW CONTACT": "New contact",
+  "PREVIOUSLY CONTACTED": "Contacted before",
+  "NEW ACCOUNT": "New account",
+  "EXISTING ACCOUNT": "Existing account",
+};
+
+/** Human-readable label for a stored status value ("AWAITING_REVIEW" -> "Awaiting review"). */
+export function statusLabel(value: string | null | undefined): string {
+  const v = String(value ?? "").trim();
+  if (!v) return "—";
+  if (BADGE_LABELS[v]) return BADGE_LABELS[v];
+  if (/[a-z]/.test(v) && /[A-Z]/.test(v[0]) && !v.includes("_")) return v; // already readable
+  const words = v.replace(/[_-]+/g, " ").toLowerCase();
+  return words.charAt(0).toUpperCase() + words.slice(1);
+}
+
 export function Badge({ value, title }: { value: string | null | undefined; title?: string }) {
   const v = value || "—";
   const key = v.startsWith("FAILED") ? "REJECTED" : v;
   return (
     <span
       title={title}
+      data-status={v}
       className={cx(
-        "inline-flex max-w-[16rem] items-center truncate rounded-md px-2 py-0.5 text-xs font-medium ring-1 ring-inset",
+        "inline-flex max-w-[16rem] items-center truncate rounded-full px-2 py-0.5 text-xs font-medium ring-1 ring-inset",
         statusColors[key] || "bg-slate-50 text-slate-600 ring-slate-500/20",
       )}
     >
-      {v}
+      {statusLabel(v)}
     </span>
   );
 }
@@ -204,7 +254,7 @@ export function ProgressBar({ current, total }: { current: number; total: number
   return (
     <div className="h-2 w-full overflow-hidden rounded-full bg-slate-100" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100}>
       <div
-        className={cx("h-2 rounded-full bg-gradient-to-r from-emerald-600 to-amber-400 transition-all", total === 0 && "w-1/3 animate-pulse")}
+        className={cx("h-2 rounded-full bg-brand-600 transition-all", total === 0 && "w-1/3 animate-pulse")}
         style={total > 0 ? { width: `${pct}%` } : undefined}
       />
     </div>
@@ -216,51 +266,21 @@ export function Metric({
   value,
   hint,
   tone,
-  accentColor,
 }: {
   label: string;
   value: ReactNode;
-  hint?: string;
+  hint?: ReactNode;
   tone?: "default" | "good" | "warn" | "bad";
-  /** Tailwind bg class for the top accent strip when tone is default. */
+  /** Kept for callers; metrics no longer draw a coloured strip. */
   accentColor?: string;
 }) {
   const toneCls =
-    tone === "good"
-      ? "text-emerald-800"
-      : tone === "warn"
-        ? "text-amber-800"
-        : tone === "bad"
-          ? "text-red-700"
-          : "text-brand-900";
-
-  const accent =
-    tone === "good"
-      ? "bg-emerald-600"
-      : tone === "warn"
-        ? "bg-amber-400"
-        : tone === "bad"
-          ? "bg-red-600"
-          : accentColor || "bg-brand-600";
-
+    tone === "good" ? "text-emerald-700" : tone === "warn" ? "text-amber-700" : tone === "bad" ? "text-red-700" : "text-slate-900";
   return (
-    <div className="relative flex h-full w-full flex-col overflow-hidden rounded-xl border border-slate-200/80 bg-white px-4 py-4 text-center shadow-card">
-      <span
-        className={cx("absolute inset-x-0 top-0 h-1", accent)}
-        aria-hidden="true"
-      />
-
-      <p className=" flex h-8 items-center justify-center text-center text-[13px] font-semibold uppercase leading-4 tracking-wider text-slate-500">
-  <span className=" whitespace-normal">{label}</span>
-</p>
-
-      <p className={cx("mt-1 text-2xl font-semibold tabular-nums", toneCls)}>
-        {value}
-      </p>
-
-      {hint && (
-        <p className="mt-0.5 text-xs leading-snug text-slate-400">{hint}</p>
-      )}
+    <div className="flex h-full w-full min-w-0 flex-col rounded-xl border border-slate-200 bg-white px-4 py-3.5 shadow-card">
+      <p className="truncate text-xs font-medium text-slate-500">{label}</p>
+      <p className={cx("mt-1 text-2xl font-semibold tabular-nums tracking-tight", toneCls)}>{value}</p>
+      {hint && <p className="mt-0.5 truncate text-xs text-slate-500">{hint}</p>}
     </div>
   );
 }
@@ -268,7 +288,7 @@ export function Metric({
 export function Field({ label, hint, children, htmlFor }: { label: string; hint?: ReactNode; children: ReactNode; htmlFor?: string }) {
   return (
     <div>
-      <label htmlFor={htmlFor} className="mb-1 block text-sm font-medium text-brand-900">
+      <label htmlFor={htmlFor} className="mb-1.5 block text-xs font-medium text-slate-700">
         {label}
       </label>
       {children}
@@ -278,7 +298,7 @@ export function Field({ label, hint, children, htmlFor }: { label: string; hint?
 }
 
 export const inputCls =
-  "block w-full rounded-lg border-0 bg-white px-3 py-2 text-sm text-slate-900 shadow-sm ring-1 ring-inset ring-slate-300 transition placeholder:text-slate-400 hover:ring-slate-400 focus:outline-none focus:ring-2 focus:ring-inset focus:ring-brand-500 disabled:bg-slate-50 disabled:text-slate-400";
+  "block min-h-9 w-full rounded-md border-0 bg-white px-3 py-1.5 text-sm text-slate-900 shadow-sm ring-1 ring-inset ring-slate-300 transition placeholder:text-slate-400 hover:ring-slate-400 focus:outline-none focus:ring-2 focus:ring-inset focus:ring-brand-500 disabled:bg-slate-50 disabled:text-slate-400";
 
 export function Toggle({ checked, onChange, label, id }: { checked: boolean; onChange: (v: boolean) => void; label: ReactNode; id?: string }) {
   return (
@@ -293,17 +313,17 @@ export function Toggle({ checked, onChange, label, id }: { checked: boolean; onC
       >
         <span className={cx("absolute top-0.5 h-5 w-5 rounded-full bg-white shadow transition", checked ? "left-[22px]" : "left-0.5")} />
       </button>
-      <span className="text-sm font-medium text-brand-900">{label}</span>
+      <span className="text-sm font-medium text-slate-800">{label}</span>
     </label>
   );
 }
 
 export function PageHeader({ title, description, actions }: { title: string; description?: ReactNode; actions?: ReactNode }) {
   return (
-    <div className="page-heading workspace-page-heading mb-7 flex min-w-0 flex-wrap items-end justify-between gap-4">
+    <div className="page-heading workspace-page-heading mb-6 flex min-w-0 flex-wrap items-center justify-between gap-4">
       <div className="min-w-0 flex-1">
-        <h1 className="workspace-page-title mt-1 text-2xl font-semibold tracking-tight text-brand-900 sm:text-[28px]">{title}</h1>
-        {description && <p className="workspace-page-description mt-2 max-w-3xl text-sm leading-6 text-slate-500">{description}</p>}
+        <h1 className="workspace-page-title text-xl font-semibold tracking-tight text-slate-900">{title}</h1>
+        {description && <p className="workspace-page-description mt-1 max-w-3xl text-sm text-slate-500">{description}</p>}
       </div>
       {actions && <div className="flex max-w-full flex-wrap items-center gap-2">{actions}</div>}
     </div>
@@ -341,7 +361,7 @@ export function Stepper({
               className={cx(
                 "flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs font-semibold ring-1 ring-inset",
                 done && "bg-emerald-600/15 text-emerald-700 ring-emerald-600/30",
-                active && "bg-brand-700 text-white ring-brand-700",
+                active && "bg-brand-600 text-white ring-brand-600",
                 !done && !active && "bg-slate-50 text-slate-400 ring-slate-200",
               )}
               aria-hidden="true"
@@ -351,7 +371,7 @@ export function Stepper({
             <span
               className={cx(
                 "whitespace-nowrap font-medium",
-                active ? "text-brand-900" : done ? "text-emerald-700" : "text-slate-400",
+                active ? "text-slate-900" : done ? "text-emerald-700" : "text-slate-500",
               )}
             >
               {label}
@@ -404,7 +424,7 @@ export function Modal({
   return createPortal((
     <div
       data-popup-overlay="modal"
-      className="fixed inset-0 z-[1000] flex items-center justify-center overflow-hidden overscroll-contain bg-brand-950/50 p-3 backdrop-blur-[2px] sm:p-4"
+      className="fixed inset-0 z-[1000] flex items-center justify-center overflow-hidden overscroll-contain bg-slate-950/50 p-3 sm:p-4"
       onClick={onClose}
     >
       <div
@@ -413,17 +433,17 @@ export function Modal({
         aria-modal="true"
         aria-label={title}
         className={cx(
-          "flex max-h-[90vh] max-h-[90dvh] w-full max-w-[90vw] min-h-0 flex-col overflow-hidden overscroll-contain rounded-2xl bg-white shadow-lift",
+          "flex max-h-[90vh] max-h-[90dvh] w-full max-w-[90vw] min-h-0 flex-col overflow-hidden overscroll-contain rounded-xl border border-slate-200 bg-white shadow-lift",
           size === "xl" ? "max-w-6xl" : "max-w-lg",
         )}
         onClick={(e) => e.stopPropagation()}
       >
-        <TriBar className="rounded-none" />
-        <div className="shrink-0 border-b border-slate-100 px-5 py-4">
-          <h3 className="text-base font-semibold text-brand-900">{title}</h3>
+        <div className="flex shrink-0 items-center justify-between gap-4 border-b border-slate-200 px-5 py-3.5">
+          <h3 className="text-sm font-semibold text-slate-900">{title}</h3>
+          <button type="button" onClick={onClose} className="rounded-md p-1 text-slate-500 hover:bg-slate-100 hover:text-slate-800" aria-label="Close">✕</button>
         </div>
         <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 py-4 text-sm text-slate-700">{children}</div>
-        {footer && <div className="shrink-0 border-t border-slate-100 bg-slate-50/70 px-5 py-3"><div className="flex justify-end gap-2">{footer}</div></div>}
+        {footer && <div className="shrink-0 border-t border-slate-200 bg-slate-50 px-5 py-3"><div className="flex justify-end gap-2">{footer}</div></div>}
       </div>
     </div>
   ), portalTarget);
@@ -457,7 +477,7 @@ export function Tabs({
             onClick={() => onChange(t.id)}
             className={cx(
               "-mb-px inline-flex items-center gap-2 border-b-2 px-3 py-2 text-sm font-medium transition focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-400",
-              on ? "border-emerald-600 text-brand-900" : "border-transparent text-slate-500 hover:border-slate-300 hover:text-brand-800",
+              on ? "border-brand-600 text-slate-900" : "border-transparent text-slate-500 hover:border-slate-300 hover:text-slate-800",
             )}
           >
             {t.label}
@@ -487,7 +507,7 @@ export function Tooltip({
       <span
         role="tooltip"
         className={cx(
-          "pointer-events-none absolute left-1/2 z-30 hidden w-max max-w-[16rem] -translate-x-1/2 rounded-md bg-brand-950 px-2 py-1 text-center text-xs font-medium leading-snug text-white shadow-lg group-hover/tt:block group-focus-within/tt:block",
+          "pointer-events-none absolute left-1/2 z-30 hidden w-max max-w-[16rem] -translate-x-1/2 rounded-md bg-slate-950 px-2 py-1 text-center text-xs font-medium leading-snug text-white shadow-lg ring-1 ring-white/10 group-hover/tt:block group-focus-within/tt:block",
           side === "top" ? "bottom-full mb-1.5" : "top-full mt-1.5",
         )}
       >
@@ -539,7 +559,7 @@ export function Drawer({
   const portalTarget = typeof document !== "undefined" ? document.body : null;
   if (!portalTarget) return null;
   return createPortal((
-    <div data-popup-overlay="drawer" className="fixed inset-0 z-[1000] flex items-stretch justify-end overflow-hidden overscroll-contain bg-brand-950/40 backdrop-blur-[2px]" onClick={onClose}>
+    <div data-popup-overlay="drawer" className="fixed inset-0 z-[1000] flex items-stretch justify-end overflow-hidden overscroll-contain bg-slate-950/40" onClick={onClose}>
       <aside
         role="dialog"
         data-popup-drawer
@@ -548,15 +568,14 @@ export function Drawer({
         className={cx("flex h-full max-h-screen min-h-0 w-full flex-col overflow-hidden overscroll-contain bg-white shadow-lift", w)}
         onClick={(e) => e.stopPropagation()}
       >
-        <TriBar className="rounded-none" />
-        <div className="shrink-0 flex items-start justify-between gap-4 border-b border-slate-100 px-5 py-4">
-          <h3 className="text-base font-semibold text-brand-900">{title}</h3>
+        <div className="shrink-0 flex items-start justify-between gap-4 border-b border-slate-200 px-5 py-3.5">
+          <h3 className="text-sm font-semibold text-slate-900">{title}</h3>
           <button onClick={onClose} className="rounded p-1 text-slate-500 hover:bg-slate-100" aria-label="Close">
             ✕
           </button>
         </div>
         <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 py-4 text-sm text-slate-700">{children}</div>
-        {footer && <div className="shrink-0 border-t border-slate-100 bg-slate-50/70 px-5 py-3"><div className="flex justify-end gap-2">{footer}</div></div>}
+        {footer && <div className="shrink-0 border-t border-slate-200 bg-slate-50 px-5 py-3"><div className="flex justify-end gap-2">{footer}</div></div>}
       </aside>
     </div>
   ), portalTarget);

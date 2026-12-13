@@ -64,8 +64,8 @@ export default function CrmOverviewView() {
   return (
     <>
       <PageHeader
-        title="Business Overview"
-        description="Project-wide campaign, lead and email-health metrics. Spam complaints are only counted when they are recorded — SMTP servers do not report them."
+        title="Performance"
+        description="Campaign, lead and email-health metrics. Spam complaints count only when recorded."
         actions={
           <Button variant="secondary" onClick={load} loading={loading}>
             Refresh

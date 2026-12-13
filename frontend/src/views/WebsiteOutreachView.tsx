@@ -438,8 +438,8 @@ export default function WebsiteOutreachView() {
   return (
     <>
       <PageHeader
-        title="Website-Based Smart Outreach"
-        description="Analyze imported websites for business relevance, find contact details, review drafts, then send when ready."
+        title="Website outreach"
+        description="Check imported websites, find contacts and write drafts."
       />
       {refs.error && (
         <div className="mb-4">

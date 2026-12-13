@@ -21,8 +21,8 @@ const BusinessDiscoveryMap = dynamic(() => import("@/components/business-discove
 const WORKFLOW_STEPS = ["Find Businesses", "Select Leads", "Review Emails"];
 const SOURCE_ORDER = ["Foursquare", "OpenStreetMap", "Overture Maps"];
 const LEAD_SECTIONS = [
-  ["WITH_WEBSITE_EMAIL", "Businesses With Websites"],
-  ["WITHOUT_WEBSITE_EMAIL", "Businesses Without Websites"],
+  ["WITH_WEBSITE_EMAIL", "With websites"],
+  ["WITHOUT_WEBSITE_EMAIL", "Without websites"],
   ["DISCARDED_NO_WEBSITE_EMAIL", NOT_ELIGIBLE_LABEL],
 ] as const;
 const PENDING_CAMPAIGN_KEY = "onexa.pending-discovery-campaign";
@@ -372,8 +372,8 @@ export default function LeadGenView() {
   return (
     <>
       <PageHeader
-        title="Google leads"
-        description="Find businesses across configured sources and view each one in its ONEXA category."
+        title="Find businesses"
+        description="Search Foursquare, OpenStreetMap and Overture Maps."
       />
       <Stepper steps={WORKFLOW_STEPS} current={1} className="mb-4" />
 
@@ -510,11 +510,9 @@ export default function LeadGenView() {
                   <Button type="submit" className="w-full" loading={busy} data-testid="find-businesses-button">
                     {busy
                       ? (criteria.quantity_enabled ? "Searching Foursquare first…" : "Searching all sources…")
-                      : "Find Businesses"}
+                      : "Find businesses"}
                   </Button>
-                  <p className="text-xs text-slate-500">{criteria.quantity_enabled
-                    ? "Foursquare is searched first. OpenStreetMap and Overture Maps are only used if more businesses are needed."
-                    : "Searches Foursquare, OpenStreetMap and Overture Maps together."}</p>
+                  {criteria.quantity_enabled && <p className="text-xs text-slate-500">Foursquare is searched first; other sources only if more businesses are needed.</p>}
                 </form>
               </div>
               <div className="lead-results-panel">
@@ -638,15 +636,6 @@ export default function LeadGenView() {
             </Card>
           )}
 
-          {!job && !pollError && (
-            <Card>
-              <p className="text-sm text-slate-500">
-                Enter a business type and location, then press <strong>Find Businesses</strong>. Foursquare,
-                OpenStreetMap and Overture Maps are searched together; duplicates are merged and every matching
-                business is listed — with or without a website, email or phone.
-              </p>
-            </Card>
-          )}
         </div>
       </div>
 

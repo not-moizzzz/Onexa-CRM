@@ -59,8 +59,8 @@ export default function CrmCampaignsView() {
   return (
     <>
       <PageHeader
-        title="Campaigns"
-        description="Per-campaign performance. Spam rate is only meaningful when complaints have been recorded for that campaign."
+        title="By campaign"
+        description="Performance per campaign."
         actions={
           <Button variant="secondary" onClick={load} loading={loading}>
             Refresh
