@@ -48,7 +48,7 @@ from config.settings import settings
 from database import outreach_db as odb
 from database.db import campaign_exists, get_by_ids, log_email, update_lead_fields
 from ai import service_knowledge
-from leads.discovery import classify_lead, information_confidence, usable_email, website_accessible
+from leads.discovery import classify_lead, information_confidence, usable_email, usable_website, website_accessible
 from mailer import accounts
 from mailer.smtp_sender import SMTPMailer, is_permanent_recipient_error, is_safe_temporary_rejection
 from mailer.templates import load_template
@@ -300,11 +300,17 @@ def generate_drafts(lead_ids, sender_account_id=None, recipient_type=None,
             if existing:
                 reason = f"Already has an open draft (#{existing['id']}, {existing['status']})."
         lead_channel = channel
+        site_state = _saved_website_state(lead)
         if channel in {"DISCOVERY", "AUTO"}:
             email_status = str(lead.get("email_status") or "").upper()
             # Campaign membership is governed by verified, usable email. Route
             # a lead with an unavailable website as EMAIL rather than dropping it.
-            lead_channel = classify_lead(lead, website_accessible=None, email_verified=email_status in {"VALID", "VERIFIED"})["business_lead_type"]
+            # Use the website status saved at discovery (no network probe here);
+            # a website that is not known to be down is tried as WEBSITE and the
+            # research below decides, falling back to EMAIL if it cannot be read.
+            lead_channel = classify_lead(lead, website_accessible=site_state, email_verified=email_status in {"VALID", "VERIFIED"})["business_lead_type"]
+            if lead_channel == "EMAIL" and site_state is None and usable_website(lead.get("website")):
+                lead_channel = "WEBSITE"
             if lead_channel == "DISCARDED" and usable_email(
                 email,
                 status=email_status,
@@ -313,9 +319,12 @@ def generate_drafts(lead_ids, sender_account_id=None, recipient_type=None,
                 lead_channel = "WEBSITE" if lead.get("website") else "EMAIL"
         if not reason and channel not in {"DISCOVERY", "AUTO"} and lead_channel in {"WEBSITE", "EMAIL"}:
             email_status = str(lead.get("email_status") or "").upper()
-            route = classify_lead(lead, website_accessible=None, email_verified=email_status in {"VALID", "VERIFIED"})
+            route = classify_lead(lead, website_accessible=site_state, email_verified=email_status in {"VALID", "VERIFIED"})
             expected = lead_channel
-            if expected != route["business_lead_type"]:
+            if (expected == "WEBSITE" and route["business_lead_type"] == "EMAIL" and site_state is None
+                    and usable_website(lead.get("website"))):
+                pass  # website status unknown: the research below decides
+            elif expected != route["business_lead_type"]:
                 reason = f"Lead now routes to {route['business_lead_type']}, not {expected}."
         if reason:
             skipped.append({"lead_id": lead["id"], "business": name, "reason": reason})
@@ -364,27 +373,44 @@ def generate_drafts(lead_ids, sender_account_id=None, recipient_type=None,
             ctx = _context(lead, rtype, rsource, evidence, pid, h)
             ctx.update(kind="bulk", tone=tone or "")
             if lead_channel in {"WEBSITE", "EMAIL"}:
-                routing = classify_lead(lead)
+                research_failed = ""
                 if lead_channel == "WEBSITE":
                     from scraper.website_scraper import WebsiteScraper
-                    research = WebsiteScraper().scrape(lead.get("website") or "")
-                    if not isinstance(research, dict) or research.get("error"):
-                        raise OutreachError("Website research failed; this lead must be reclassified before drafting.")
+                    research = WebsiteScraper().research(lead.get("website") or "")
+                    if not isinstance(research, dict) or research.get("error") or not research.get("reachable"):
+                        research_failed = (research or {}).get("error") if isinstance(research, dict) else ""
+                        research_failed = research_failed or "Website could not be read."
+                        if channel not in {"DISCOVERY", "AUTO"}:
+                            # The caller asked for Website leads only; never switch channel silently.
+                            reason = f"Website research failed: {research_failed}"
+                            skipped.append({"lead_id": lead["id"], "business": name, "reason": reason})
+                            log(f"Skipped {name}: {reason}")
+                            continue
+                        log(f"Website research failed for {name} ({research_failed}); writing an Email Lead draft instead.")
+                        lead_channel = "EMAIL"
+                if lead_channel == "WEBSITE":
                     facts = [str(research.get(key))[:500] for key in ("title", "description", "services", "products") if research.get(key)]
                     unknowns = [key for key in ("customers", "business_model", "workflow") if not research.get(key)]
-                    ctx.update(kind="website", website=lead.get("website") or "", website_status="accessible", website_research=research)
+                    ctx.update(kind="website", website=_website_analysis(lead, research), website_url=lead.get("website") or "",
+                               website_status="accessible", website_research=research)
                     ctx["website_summary"] = "; ".join(facts)
                 else:
                     facts = [lead.get(key) for key in ("business_name", "industry", "description", "city", "state", "country", "address") if lead.get(key)]
                     unknowns = [key for key in ("business_model", "products", "customers", "website") if not lead.get(key)]
-                    ctx.update(kind="listing", website_status="missing" if not lead.get("website") else "unavailable", website_research={})
+                    website_status = ("missing" if not lead.get("website")
+                                      else "inaccessible" if research_failed or site_state is False else "unknown")
+                    ctx.update(kind="listing", website_status=website_status, website_research={})
+                    if research_failed:
+                        ctx["website_research_error"] = research_failed[:300]
                 ctx.update(discovery_channel=lead_channel, business_lead_type=lead_channel,
                            information_confidence=information_confidence(lead, facts), verified_facts=facts,
                            inferred_opportunities=[], unknowns=unknowns, contact_history_informational=h)
                 if ctx["information_confidence"] == "LOW":
                     ctx["low_information_warning"] = "Limited business information found. Manual review required before sending."
             log(f"Generating draft for {name} -> {email}")
-            subject, body, source, ai_error = build_content(lead, rtype, pid, account_id, ai, tone=tone, ctx=ctx)
+            # Website drafts use the researched-website prompt; other kinds keep the bulk prompt.
+            content_kind = "website" if ctx.get("kind") == "website" else "bulk"
+            subject, body, source, ai_error = build_content(lead, rtype, pid, account_id, ai, kind=content_kind, tone=tone, ctx=ctx)
             draft = new_draft({
                 "lead_id": lead["id"],
                 "recipient_email": email,
@@ -416,6 +442,42 @@ def generate_drafts(lead_ids, sender_account_id=None, recipient_type=None,
             "ready_count": ready, "needs_attention_count": len(created) - ready,
             "campaign_id": campaign["id"] if campaign else None,
             "campaign_name": campaign["name"] if campaign else None}
+
+
+def _saved_website_state(lead):
+    """Website reachability saved at discovery: True, False, or None when unknown."""
+    if not usable_website(lead.get("website")):
+        return False
+    saved = str(lead.get("website_status") or "").strip().lower()
+    if saved in {"accessible", "available"}:
+        return True
+    if saved in {"inaccessible", "unavailable", "missing"}:
+        return False
+    return None
+
+
+def _website_analysis(lead, research):
+    """Shape website research like the staged analysis build_website_prompt reads.
+
+    Only facts read from the website are included; nothing is inferred.
+    """
+    source = research.get("final_url") or research.get("url") or lead.get("website") or ""
+    evidence = [{"evidence_type": "website", "source": source, "finding": str(research.get(key))[:500]}
+                for key in ("title", "description") if research.get(key)]
+    return {
+        "research": {
+            "business_identity": {"business_name": lead.get("business_name") or research.get("site_name") or "",
+                                  "industry": lead.get("industry") or "", "website_url": source,
+                                  "website_status": "available"},
+            "business_understanding": {"description": str(research.get("description") or "")[:500],
+                                       "main_services": list(research.get("headings") or [])[:8],
+                                       "target_customers": []},
+            "digital_presence": {"website_features": []},
+            "evidence": evidence,
+        },
+        "opportunities": {},
+        "prospect_assessment": {},
+    }
 
 
 def campaign_name_from_criteria(criteria):
