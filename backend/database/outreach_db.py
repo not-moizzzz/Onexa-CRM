@@ -263,6 +263,28 @@ def init_outreach():
             UNIQUE(lead_id, phone)
         )""")
         c.execute("CREATE INDEX IF NOT EXISTS ix_whatsapp_drafts_status ON whatsapp_drafts(status)")
+        # Campaign membership (AUD-02 B5): every lead selected for a campaign,
+        # whether it was drafted or skipped and why. Additive table; on first
+        # creation, existing campaigns are backfilled from their drafts.
+        had_campaign_leads = c.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='campaign_leads'").fetchone()
+        c.execute("""CREATE TABLE IF NOT EXISTS campaign_leads (
+            campaign_id TEXT NOT NULL,
+            lead_id INTEGER NOT NULL,
+            state TEXT NOT NULL DEFAULT 'SELECTED',
+            reason TEXT NOT NULL DEFAULT '',
+            draft_id INTEGER,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            PRIMARY KEY (campaign_id, lead_id)
+        )""")
+        c.execute("CREATE INDEX IF NOT EXISTS ix_campaign_leads_lead ON campaign_leads(lead_id)")
+        if not had_campaign_leads:
+            c.execute("""INSERT OR IGNORE INTO campaign_leads
+                (campaign_id,lead_id,state,reason,draft_id,created_at,updated_at)
+                SELECT campaign_id, lead_id, 'DRAFTED', '', MAX(id), MIN(created_at), MAX(updated_at)
+                FROM email_drafts WHERE campaign_id IS NOT NULL AND campaign_id <> '' AND lead_id IS NOT NULL
+                GROUP BY campaign_id, lead_id""")
         # Columns added by later versions; existing databases get them
         # without any data being changed.
         for table, cols in (
@@ -1020,6 +1042,8 @@ def campaign_queue_overview():
         (SELECT COUNT(*) FROM email_drafts d WHERE d.campaign_id=c.id AND d.status='APPROVED'
             AND NOT EXISTS (SELECT 1 FROM campaign_queue_jobs q WHERE q.campaign_id=c.id AND q.draft_id=d.id
                             AND q.status IN ('PENDING','RETRYING','PROCESSING','ACCEPTED'))) AS drafts_unqueued,
+        (SELECT COUNT(*) FROM campaign_leads m WHERE m.campaign_id=c.id) AS leads_total,
+        (SELECT COUNT(*) FROM campaign_leads m WHERE m.campaign_id=c.id AND m.state='SKIPPED') AS leads_skipped,
         (SELECT COUNT(*) FROM campaign_queue_jobs q WHERE q.campaign_id=c.id) AS jobs_total,
         (SELECT COUNT(*) FROM campaign_queue_jobs q WHERE q.campaign_id=c.id AND q.status IN ('PENDING','RETRYING')) AS jobs_pending,
         (SELECT COUNT(*) FROM campaign_queue_jobs q WHERE q.campaign_id=c.id AND q.status='PROCESSING') AS jobs_processing,
@@ -1169,7 +1193,48 @@ def campaign_queue_detail(cid):
     c["jobs"] = _rows("""SELECT q.*,d.subject,d.business_name,d.recipient_name,d.message_id,d.sent_at
         FROM campaign_queue_jobs q LEFT JOIN email_drafts d ON d.id=q.draft_id
         WHERE q.campaign_id=? ORDER BY q.id""", (str(cid),))
+    c["leads"] = campaign_leads(cid)
     return c
+
+
+CAMPAIGN_LEAD_STATES = ("SELECTED", "DRAFTED", "SKIPPED")
+
+
+def add_campaign_leads(cid, lead_ids):
+    """Record leads selected for a campaign; existing rows keep their state."""
+    init_outreach()
+    now = now_iso()
+    ids = list(dict.fromkeys(int(i) for i in lead_ids or []))
+    with con() as c:
+        c.executemany("""INSERT OR IGNORE INTO campaign_leads
+            (campaign_id,lead_id,state,reason,draft_id,created_at,updated_at)
+            VALUES (?,?,'SELECTED','',NULL,?,?)""", [(str(cid), i, now, now) for i in ids])
+        c.commit()
+
+
+def set_campaign_lead(cid, lead_id, state, reason="", draft_id=None):
+    """Record what happened to one lead. A drafted lead is never downgraded to skipped."""
+    if state not in CAMPAIGN_LEAD_STATES:
+        raise ValueError(f"Unknown campaign lead state: {state}")
+    init_outreach()
+    now = now_iso()
+    with con() as c:
+        c.execute("""INSERT OR IGNORE INTO campaign_leads
+            (campaign_id,lead_id,state,reason,draft_id,created_at,updated_at)
+            VALUES (?,?,'SELECTED','',NULL,?,?)""", (str(cid), int(lead_id), now, now))
+        guard = " AND state <> 'DRAFTED'" if state != "DRAFTED" else ""
+        c.execute(f"""UPDATE campaign_leads SET state=?, reason=?, draft_id=COALESCE(?, draft_id), updated_at=?
+            WHERE campaign_id=? AND lead_id=?{guard}""",
+                  (state, str(reason or "")[:500], draft_id, now, str(cid), int(lead_id)))
+        c.commit()
+
+
+def campaign_leads(cid):
+    """Every lead recorded for a campaign, with its state, reason and draft."""
+    return _rows("""SELECT m.campaign_id, m.lead_id, m.state, m.reason, m.draft_id, m.created_at, m.updated_at,
+            l.business_name, l.email
+        FROM campaign_leads m LEFT JOIN leads l ON l.id = m.lead_id
+        WHERE m.campaign_id=? ORDER BY m.created_at, m.lead_id""", (str(cid),))
 
 
 def _utc_from_iso(value):

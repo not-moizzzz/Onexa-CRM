@@ -213,7 +213,9 @@ export default function CampaignSetupView({
       if (j.id !== myJobId.current) return;
       if (j.status !== "succeeded" || !j.result) return;
       const r = j.result;
-      setCampaignId(r.campaign_id);
+      // The campaign now exists even when every lead was skipped; with nothing new
+      // written, keep showing the selected leads' existing drafts as before.
+      setCampaignId(r.created_count > 0 ? r.campaign_id : null);
       setCreatedIds(r.created);
       setPhase("emails");
       setTab(r.ready_count === 0 && r.created_count > 0 ? "AWAITING_REVIEW" : "APPROVED");

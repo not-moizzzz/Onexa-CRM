@@ -495,7 +495,22 @@ export interface CampaignQueueItem {
   drafts_review?: number;
   drafts_unqueued?: number;
   has_pending_drafts?: boolean;
+  leads_total?: number;
+  leads_skipped?: number;
+  leads?: CampaignLead[];
   jobs?: CampaignQueueJob[];
+}
+
+export interface CampaignLead {
+  campaign_id: string;
+  lead_id: number;
+  state: "SELECTED" | "DRAFTED" | "SKIPPED";
+  reason: string;
+  draft_id: number | null;
+  created_at: string;
+  updated_at: string;
+  business_name: string | null;
+  email: string | null;
 }
 
 export interface CampaignQueueResponse {

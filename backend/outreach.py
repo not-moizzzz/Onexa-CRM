@@ -273,6 +273,28 @@ def generate_drafts(lead_ids, sender_account_id=None, recipient_type=None,
         log("AI is not configured: drafts will use the proposal/template text.")
 
     created = []
+    if campaign is None and lead_ids:
+        # Create the campaign before any lead is processed, so it exists (with
+        # every selected lead recorded) even when all leads are skipped or the
+        # job stops part-way.
+        label = forced_proposal.get("category") if forced_proposal else "Matched proposal per lead"
+        campaign = odb.create_campaign(
+            # A name the user typed wins; search criteria only fill a blank name
+            # (same rule as campaign_prepare and create_campaign_execution).
+            str(campaign_name or "").strip() or campaign_name_from_criteria(search_criteria) or f"{label} - {now_iso()[:10]}", "bulk",
+            str(proposal_id) if forced_proposal else "", forced_proposal.get("category", "") if forced_proposal else "")
+        log(f"Campaign {campaign['id']}: {campaign['name']}")
+    if campaign is not None:
+        odb.add_campaign_leads(campaign["id"], lead_ids)
+        for item in skipped:
+            odb.set_campaign_lead(campaign["id"], item["lead_id"], "SKIPPED", item["reason"])
+
+    def skip(lead_id, business, why):
+        skipped.append({"lead_id": lead_id, "business": business, "reason": why})
+        log(f"Skipped {business}: {why}")
+        if campaign is not None:
+            odb.set_campaign_lead(campaign["id"], lead_id, "SKIPPED", why)
+
     for i, lead in enumerate(leads, start=1):
         lead["ai_analysis"] = _ai_notes(lead)
         name, email = lead.get("business_name", ""), str(lead.get("email") or "").strip()
@@ -327,23 +349,12 @@ def generate_drafts(lead_ids, sender_account_id=None, recipient_type=None,
             elif expected != route["business_lead_type"]:
                 reason = f"Lead now routes to {route['business_lead_type']}, not {expected}."
         if reason:
-            skipped.append({"lead_id": lead["id"], "business": name, "reason": reason})
-            log(f"Skipped {name}: {reason}")
+            skip(lead["id"], name, reason)
             continue
 
-        if campaign is None:
-            label = forced_proposal.get("category") if forced_proposal else "Matched proposal per lead"
-            campaign = odb.create_campaign(
-                # A name the user typed wins; search criteria only fill a blank name
-                # (same rule as campaign_prepare and create_campaign_execution).
-                str(campaign_name or "").strip() or campaign_name_from_criteria(search_criteria) or f"{label} - {now_iso()[:10]}", "bulk",
-                str(proposal_id) if forced_proposal else "", forced_proposal.get("category", "") if forced_proposal else "")
-            log(f"Campaign {campaign['id']}: {campaign['name']}")
         claim = odb.claim_draft_generation(lead["id"], campaign["id"])
         if not claim:
-            skipped.append({"lead_id": lead["id"], "business": name,
-                            "reason": "A draft already exists or another campaign is preparing this lead."})
-            log(f"Skipped {name}: a draft already exists or is being prepared by another campaign.")
+            skip(lead["id"], name, "A draft already exists or another campaign is preparing this lead.")
             continue
         try:
             if forced_type:
@@ -382,9 +393,7 @@ def generate_drafts(lead_ids, sender_account_id=None, recipient_type=None,
                         research_failed = research_failed or "Website could not be read."
                         if channel not in {"DISCOVERY", "AUTO"}:
                             # The caller asked for Website leads only; never switch channel silently.
-                            reason = f"Website research failed: {research_failed}"
-                            skipped.append({"lead_id": lead["id"], "business": name, "reason": reason})
-                            log(f"Skipped {name}: {reason}")
+                            skip(lead["id"], name, f"Website research failed: {research_failed}")
                             continue
                         log(f"Website research failed for {name} ({research_failed}); writing an Email Lead draft instead.")
                         lead_channel = "EMAIL"
@@ -431,6 +440,7 @@ def generate_drafts(lead_ids, sender_account_id=None, recipient_type=None,
                 "context": ctx,
             })
             created.append(draft["id"])
+            odb.set_campaign_lead(campaign["id"], lead["id"], "DRAFTED", draft_id=draft["id"])
             if ai_error:
                 log(f"  {ai_error}")
         finally:
