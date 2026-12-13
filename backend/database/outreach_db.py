@@ -1229,6 +1229,14 @@ def set_campaign_lead(cid, lead_id, state, reason="", draft_id=None):
         c.commit()
 
 
+def campaign_draft_for_lead(cid, lead_id, statuses):
+    """Newest draft of this lead in this campaign with one of the given statuses, or None."""
+    marks = ",".join("?" for _ in statuses)
+    rows = _rows(f"SELECT * FROM email_drafts WHERE campaign_id=? AND lead_id=? AND status IN ({marks}) ORDER BY id DESC LIMIT 1",
+                 (str(cid), int(lead_id), *statuses))
+    return rows[0] if rows else None
+
+
 def campaign_leads(cid):
     """Every lead recorded for a campaign, with its state, reason and draft."""
     return _rows("""SELECT m.campaign_id, m.lead_id, m.state, m.reason, m.draft_id, m.created_at, m.updated_at,

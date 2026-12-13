@@ -95,6 +95,9 @@ export default function CampaignSetupView({
   const [genError, setGenError] = useState<string | null>(null);
   const [generating, setGenerating] = useState(false);
   const [campaignId, setCampaignId] = useState<string | null>(null);
+  // The campaign the next "write emails" run adds to (retry / more recipients),
+  // so one setup session never splits its leads across several campaigns.
+  const [targetCampaign, setTargetCampaign] = useState<{ id: string; name: string } | null>(null);
   const [createdIds, setCreatedIds] = useState<number[]>([]);
   // Leads we asked to write for. Needed when generation skips every lead
   // because an open draft already exists: there is no new campaign id then,
@@ -211,11 +214,20 @@ export default function CampaignSetupView({
     jobIds.drafts,
     (j) => {
       if (j.id !== myJobId.current) return;
+      if (j.status === "failed") {
+        // The job publishes its campaign as soon as it exists; a retry adds to it.
+        const published = j.partial as unknown as { campaign_id?: string; campaign_name?: string } | null | undefined;
+        if (published?.campaign_id) {
+          setTargetCampaign({ id: published.campaign_id, name: published.campaign_name || published.campaign_id });
+        }
+        return;
+      }
       if (j.status !== "succeeded" || !j.result) return;
       const r = j.result;
+      if (r.campaign_id) setTargetCampaign({ id: r.campaign_id, name: r.campaign_name || r.campaign_id });
       // The campaign now exists even when every lead was skipped; with nothing new
       // written, keep showing the selected leads' existing drafts as before.
-      setCampaignId(r.created_count > 0 ? r.campaign_id : null);
+      setCampaignId((prev) => (r.created_count > 0 ? r.campaign_id : prev && prev === r.campaign_id ? prev : null));
       setCreatedIds(r.created);
       setPhase("emails");
       setTab(r.ready_count === 0 && r.created_count > 0 ? "AWAITING_REVIEW" : "APPROVED");
@@ -270,6 +282,7 @@ export default function CampaignSetupView({
         proposal_id: settings.proposal,
         campaign_name: settings.campaignName.trim(),
         ...(searchCriteria ? { search_criteria: searchCriteria } : {}),
+        ...(targetCampaign ? { campaign_id: targetCampaign.id } : {}),
         tone: settings.tone,
       });
       myJobId.current = job.id;
@@ -372,12 +385,24 @@ export default function CampaignSetupView({
                 {hasWritten ? (
                   <>
                     <Alert tone="success" title="Emails already written">
-                      This campaign already has emails. Open them to review or send — writing again would create a
-                      duplicate campaign.
+                      This campaign already has emails. Open them to review or send, or add more recipients to the
+                      same campaign. Recipients who already have an email are skipped.
                     </Alert>
                     <Button className="w-full" onClick={() => setPhase("emails")} data-testid="view-emails">
                       View written emails →
                     </Button>
+                    {targetCampaign && (
+                      <Button
+                        className="w-full"
+                        variant="secondary"
+                        onClick={generate}
+                        loading={generating || genJob.running}
+                        disabled={selectedLeads.size === 0}
+                        data-testid="add-to-campaign"
+                      >
+                        Add selected recipients to this campaign
+                      </Button>
+                    )}
                   </>
                 ) : (
                   <>
@@ -394,6 +419,20 @@ export default function CampaignSetupView({
                       <p className="text-xs text-slate-500">Tick at least one recipient in the list.</p>
                     )}
                   </>
+                )}
+
+                {targetCampaign && (
+                  <p className="text-xs text-slate-600" data-testid="target-campaign">
+                    New emails will be added to “{targetCampaign.name}”; the campaign name above is not used.{" "}
+                    <button
+                      type="button"
+                      className="font-medium text-brand-700 underline hover:text-brand-900"
+                      onClick={() => setTargetCampaign(null)}
+                      disabled={generating || genJob.running}
+                    >
+                      Start a new campaign instead
+                    </button>
+                  </p>
                 )}
 
                 {genError && <Alert tone="error">{genError}</Alert>}

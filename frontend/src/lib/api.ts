@@ -328,6 +328,7 @@ export const api = {
     channel?: "WEBSITE" | "EMAIL" | "AUTO";
     discovery?: boolean;
     search_criteria?: { keyword?: string; state?: string; county?: string };
+    campaign_id?: string;
   }) => post<Job<GenerateResult>>("/api/drafts/generate", req),
   updateDraft: (id: number, body: DraftPatch) => patch<Draft>(`/api/drafts/${id}`, body),
   regenerateDraft: (

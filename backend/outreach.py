@@ -243,7 +243,7 @@ def _ai_notes(lead):
 def generate_drafts(lead_ids, sender_account_id=None, recipient_type=None,
                     progress: Callable = _noop, log: Callable = _noop, ai_factory=None,
                     proposal_id=None, campaign_name="", tone="", campaign_id=None,
-                    search_criteria=None, channel=None):
+                    search_criteria=None, channel=None, on_campaign: Callable = _noop):
     """
     Create one draft per lead in a new campaign.
 
@@ -285,6 +285,7 @@ def generate_drafts(lead_ids, sender_account_id=None, recipient_type=None,
             str(proposal_id) if forced_proposal else "", forced_proposal.get("category", "") if forced_proposal else "")
         log(f"Campaign {campaign['id']}: {campaign['name']}")
     if campaign is not None:
+        on_campaign(campaign)  # lets the caller learn the campaign before any lead is processed
         odb.add_campaign_leads(campaign["id"], lead_ids)
         for item in skipped:
             odb.set_campaign_lead(campaign["id"], item["lead_id"], "SKIPPED", item["reason"])
@@ -321,6 +322,9 @@ def generate_drafts(lead_ids, sender_account_id=None, recipient_type=None,
             existing = odb.active_draft_for_lead(lead["id"])
             if existing:
                 reason = f"Already has an open draft (#{existing['id']}, {existing['status']})."
+            elif campaign is not None and odb.campaign_draft_for_lead(campaign["id"], lead["id"], (odb.SENT, odb.SENDING)):
+                # Adding to an existing campaign must never email the same lead twice.
+                reason = "Already emailed in this campaign."
         lead_channel = channel
         site_state = _saved_website_state(lead)
         if channel in {"DISCOVERY", "AUTO"}:

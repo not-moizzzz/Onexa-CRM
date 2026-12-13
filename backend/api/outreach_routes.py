@@ -515,6 +515,24 @@ class GenerateIn(BaseModel):
     tone: str = ""
     channel: Optional[str] = None
     discovery: bool = False
+    # Add to an existing campaign (retry / more recipients) instead of creating one.
+    campaign_id: Optional[str] = Field(None, max_length=64)
+
+
+def _target_campaign(campaign_id):
+    """Validate a campaign a draft run should add to; None means create a new one."""
+    if not campaign_id:
+        return None
+    campaign = odb.get_campaign(campaign_id)
+    if not campaign:
+        raise HTTPException(404, "Campaign not found.")
+    if campaign.get("cancelled"):
+        raise HTTPException(409, "This campaign was cancelled; start a new campaign instead.")
+    return campaign
+
+
+def _publish_campaign(partial):
+    return lambda campaign: partial({"campaign_id": campaign["id"], "campaign_name": campaign["name"]})
 
 
 def _validate_discovery_campaign_leads(lead_ids):
@@ -567,6 +585,9 @@ def campaign_prepare(req: GenerateIn):
         account = _call(accounts.get_account, req.sender_account_id, False)
         if not account.get("is_active"):
             raise HTTPException(422, "Selected sending account is disabled.")
+    if req.campaign_id and not req.discovery:
+        raise HTTPException(422, "Adding to an existing campaign is only supported for discovery campaigns.")
+    _target_campaign(req.campaign_id)
     payload = req.model_dump()
     if payload.get("discovery"):
         payload["channel"] = "DISCOVERY"
@@ -601,10 +622,11 @@ def campaign_prepare(req: GenerateIn):
         payload["campaign_name"] = search_name
     if payload.get("discovery"):
         try:
-            return jobs.start_job("drafts", payload, lambda progress, log: outreach.generate_drafts(
+            return jobs.start_job("drafts", payload, lambda progress, log, partial: outreach.generate_drafts(
                 payload["lead_ids"], payload["sender_account_id"], payload.get("recipient_type"), progress=progress, log=log,
                 proposal_id=payload.get("proposal_id"), campaign_name=payload.get("campaign_name"), tone=payload.get("tone"),
-                search_criteria=payload.get("search_criteria"), channel="DISCOVERY"))
+                search_criteria=payload.get("search_criteria"), channel="DISCOVERY",
+                campaign_id=payload.get("campaign_id"), on_campaign=_publish_campaign(partial)))
         except jobs.JobBusy as exc:
             return _busy(exc)
     try:
@@ -692,13 +714,15 @@ def drafts_generate(req: GenerateIn):
         account = _call(accounts.get_account, req.sender_account_id, False)
         if not account.get("is_active"):
             raise HTTPException(422, "Selected sending account is disabled.")
+    _target_campaign(req.campaign_id)
     try:
         return jobs.start_job(
             "drafts", req.model_dump(),
-            lambda progress, log: outreach.generate_drafts(
+            lambda progress, log, partial: outreach.generate_drafts(
                 req.lead_ids, req.sender_account_id, req.recipient_type, progress=progress, log=log,
                 proposal_id=req.proposal_id, campaign_name=req.campaign_name, tone=req.tone,
-                search_criteria=req.search_criteria, channel="DISCOVERY" if req.discovery else req.channel),
+                search_criteria=req.search_criteria, channel="DISCOVERY" if req.discovery else req.channel,
+                campaign_id=req.campaign_id, on_campaign=_publish_campaign(partial)),
         )
     except jobs.JobBusy as e:
         return _busy(e)
