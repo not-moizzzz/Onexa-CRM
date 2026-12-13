@@ -38,7 +38,9 @@ EXTRA_FIELDS = (
     "first_discovered_at last_discovered_at discovery_count "
     "business_lead_type website_status email_confidence email_confidence_reason "
     "research_summary verified_facts inferred_opportunities unknowns research_updated_at "
-    "source_metadata_by_source"
+    "source_metadata_by_source "
+    # AUD-03 Phase 2: every email candidate with its sources and verdict (JSON).
+    "email_sources"
 ).split()
 
 FIELDS = FIELDS + EXTRA_FIELDS

@@ -1,5 +1,6 @@
 import requests
 from config.settings import settings
+from enrichment import email_selection
 from scraper import website_analyzer
 
 
@@ -8,18 +9,26 @@ class WebsiteScraper:
         self.s = requests.Session()
         self.s.headers["User-Agent"] = settings.user_agent
 
-    def enrich(self, website):
+    def enrich(self, website, business_name=""):
         # Reuse the richer crawler used by Website Outreach: it follows actual
         # same-site contact/about links, honors the page limit, and filters
-        # placeholder addresses consistently.
+        # placeholder addresses consistently. Addresses are ranked by evidence
+        # (enrichment.email_selection), never alphabetically.
         site = website_analyzer.fetch_site(website, session=self.s)
-        emails = website_analyzer.clean_emails(site.get("emails") or [])
+        scraped = [{"email": item["email"], "sources": ["website"], "contexts": item.get("placements") or
+                    [{"url": url} for url in item.get("source_urls") or []]}
+                   for item in site.get("email_candidates") or []]
+        if not scraped:
+            scraped = [{"email": email, "sources": ["website"], "contexts": []}
+                       for email in website_analyzer.clean_emails(site.get("emails") or [])]
+        ranked = email_selection.rank(scraped, website=site.get("final_url") or website, business_name=business_name)
+        chosen = email_selection.best(ranked)
         phones = site.get("phones") or []
         headings = [heading for page in site.get("pages") or [] for heading in page.get("headings") or []]
-        candidates = list(dict.fromkeys(emails))
         return {
-            "email": candidates[0] if candidates else "",
-            "emails": candidates,
+            "email": chosen["email"] if chosen else "",
+            "emails": [item["email"] for item in ranked if item["tier"] != "excluded"],
+            "email_candidates": scraped,
             "phone": phones[0] if phones else "",
             "services": ", ".join(dict.fromkeys(headings))[:1000],
         }

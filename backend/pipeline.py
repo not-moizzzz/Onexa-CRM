@@ -25,6 +25,7 @@ only differences are:
   email_log table for sending history.
 """
 
+import json
 import traceback
 import concurrent.futures
 import math
@@ -48,6 +49,7 @@ from scraper.website_scraper import WebsiteScraper
 from leads.cleaner import deduplicate
 from leads.discovery import classify_lead, information_confidence, website_email_section
 from leads.scorer import score
+from enrichment import email_selection
 from enrichment.email_verifier import validate as validate_email
 from ai.gemini_client import GeminiClient
 from ai.email_generator import generate_email, recipient_name
@@ -76,6 +78,42 @@ def _merge_business_records(records):
     """Backward-compatible wrapper around discovery.merge.merge_records."""
     merged, _ = merge_records(records)
     return merged
+
+
+def _email_source(lead):
+    """Where the saved email came from (provider name, website, or saved)."""
+    for key in ("email_sources", "field_sources"):
+        value = lead.get(key)
+        if isinstance(value, str):
+            try:
+                value = json.loads(value or "null")
+            except ValueError:
+                value = None
+        if key == "email_sources" and isinstance(value, list):
+            chosen = next((item for item in value if isinstance(item, dict) and item.get("selected")), None)
+            if chosen and chosen.get("sources"):
+                return chosen["sources"][0]
+        if key == "field_sources" and isinstance(value, dict) and value.get("email"):
+            return str(value["email"])
+    return str(lead.get("source") or "").split(",")[0].strip() or "saved"
+
+
+def _select_email(lead, scraped):
+    """Choose the lead's email with provider precedence and record provenance.
+
+    An existing usable address is never replaced by a scraped one; see
+    enrichment.email_selection for the rules.
+    """
+    email, chosen, ranked, decision = email_selection.choose_email(
+        lead.get("email"), existing_source=_email_source(lead), scraped=scraped,
+        website=lead.get("website") or "", business_name=lead.get("business_name") or "")
+    if not ranked:
+        return
+    lead["email"] = email
+    lead["email_sources"] = email_selection.provenance(ranked, email)
+    lead["email_confidence"] = chosen["tier"] if chosen else ""
+    reasons = "; ".join((chosen or {}).get("reasons", [])[:3])
+    lead["email_confidence_reason"] = (decision + (f" - {reasons}" if reasons else ""))[:500]
 
 
 def _probe_website(lead):
@@ -319,29 +357,21 @@ def qualify_leads(keyword, state, city,
 
         stage("Collecting contact information...")
 
+        previous_email = str(lead.get("email") or "").strip().lower()
+        scraped = []
         if lead.get("website"):
             try:
-                previous_email = str(lead.get("email") or "").strip().lower()
-                enriched = scraper.enrich(lead["website"])
-                lead.update({k: v for k, v in enriched.items() if v})
-                email_candidates = list(enriched.get("emails") or [])
-                if enriched.get("email"):
-                    email_candidates.insert(0, enriched["email"])
-                existing_email = str(lead.get("email") or "").strip()
-                if existing_email:
-                    email_candidates.insert(0, existing_email)
-                seen_emails = set()
-                email_candidates = [email for email in email_candidates
-                                    if email and not (email.strip().lower() in seen_emails
-                                                      or seen_emails.add(email.strip().lower()))]
-                valid_candidates = [email for email in email_candidates if validate_email(email) == "VALID"]
-                if valid_candidates:
-                    lead["email"] = valid_candidates[0]
-                new_email = str(lead.get("email") or "").strip().lower()
-                if new_email != previous_email:
-                    lead["email_status"] = "UNKNOWN"
+                enriched = scraper.enrich(lead["website"], business_name=lead.get("business_name") or "")
+                # Phone/services as before; the email is decided below with
+                # provider precedence, never by a blind overwrite.
+                lead.update({k: v for k, v in enriched.items()
+                             if v and k not in ("email", "emails", "email_candidates")})
+                scraped = list(enriched.get("email_candidates") or [])
             except Exception as e:
                 lead["last_error"] = str(e)
+        _select_email(lead, scraped)
+        if str(lead.get("email") or "").strip().lower() != previous_email:
+            lead["email_status"] = "UNKNOWN"
 
         # Preserve proposal context for existing email-draft workflows using
         # provider/company fields only. This metadata never affects status.

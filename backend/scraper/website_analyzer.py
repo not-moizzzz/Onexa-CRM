@@ -129,6 +129,7 @@ def _page(url, html):
         "text": text[:PAGE_TEXT_LIMIT],
         "_links": links,
         "_emails": contacts["emails"],
+        "_email_context": contacts.get("email_context") or {},
         "_phones": contacts["phones"],
         "_js_likely": js_likely,
     }
@@ -232,24 +233,45 @@ def _email_category(email):
     return "general"
 
 
-def _email_candidates(pages):
-    """Merge page-level findings while retaining all source pages."""
+def _email_candidates(pages, website="", business_name=""):
+    """Merge page-level findings, keeping every source page, ranked by evidence.
+
+    Ranking (enrichment.email_selection) uses domain relevance, contact-page
+    placement, mailbox type and third-party signals - never alphabetical order.
+    Excluded addresses (no-reply, platform/host, web-agency credits) stay in
+    the list with tier "excluded" so the decision is visible.
+    """
+    from enrichment import email_selection
+
     by_email = {}
+    found = []
     for page in pages:
-        for raw in page.get("_emails", []) or []:
-            for email in clean_emails([raw]):
-                item = by_email.setdefault(email, {
-                    "email": email,
-                    "source_url": page.get("url", ""),
-                    "source_urls": [],
-                    "category": _email_category(email),
-                    "syntax_valid": bool(_EMAIL.fullmatch(email)),
-                    "verification_status": "not_independently_verified",
-                })
-                source_url = page.get("url", "")
-                if source_url and source_url not in item["source_urls"]:
-                    item["source_urls"].append(source_url)
-    return list(by_email.values())[:50]
+        context = page.get("_email_context") or {}
+        page_emails = sorted(clean_emails(page.get("_emails", []) or []),
+                             key=lambda email: (context.get(email) or {}).get("position", 10 ** 9))
+        for email in page_emails:
+            placement = {"url": page.get("url", ""), **(context.get(email) or {})}
+            found.append({"email": email, "sources": ["website"], "contexts": [placement]})
+            item = by_email.setdefault(email, {
+                "email": email,
+                "source_url": page.get("url", ""),
+                "source_urls": [],
+                "category": _email_category(email),
+                "syntax_valid": bool(_EMAIL.fullmatch(email)),
+                "verification_status": "not_independently_verified",
+            })
+            source_url = page.get("url", "")
+            if source_url and source_url not in item["source_urls"]:
+                item["source_urls"].append(source_url)
+    ranked = email_selection.rank(found, website=website, business_name=business_name)
+    out = []
+    for judged in ranked[:50]:
+        item = by_email[judged["email"]]
+        item.update(tier=judged["tier"], score=judged["score"], reasons=judged["reasons"],
+                    placements=[{k: v for k, v in c.items() if k in ("url", "mailto", "footer", "before")}
+                                for c in found if c["email"] == judged["email"] for c in c["contexts"]][:5])
+        out.append(item)
+    return out
 
 
 def _render_dynamic_pages(urls, base_url, limit, session):
@@ -400,6 +422,7 @@ def fetch_site(raw_url, session=None):
     result["reachable"] = True
     result["final_url"] = home.url or url
     first = _page(result["final_url"], home_html)
+    site_hint = first["site_name"] or re.split(r"\s[|\-–—:]\s", first["title"])[0].strip()
     pages = [first]
     seen = {result["final_url"].rstrip("/"), url.rstrip("/")}
     # Visit email-specific contact pages early; a page limit or unrelated
@@ -419,7 +442,7 @@ def fetch_site(raw_url, session=None):
         except (requests.RequestException, RuntimeError) as e:
             result["failed_pages"].append({"url": link, "error": str(e)[:120]})
 
-    candidates = _email_candidates(pages)
+    candidates = _email_candidates(pages, result["final_url"], site_hint)
     if not candidates and any(page.get("_js_likely") for page in pages):
         dynamic_urls = [result["final_url"]]
         dynamic_urls.extend(link for link in related if not any(page.get("url", "").rstrip("/") == link.rstrip("/") for page in pages))
@@ -437,10 +460,12 @@ def fetch_site(raw_url, session=None):
                         rendered_by_url[key] = page
                     else:
                         existing_page["_emails"] = list(dict.fromkeys(existing_page.get("_emails", []) + page.get("_emails", [])))
+                        existing_page["_email_context"] = {**(page.get("_email_context") or {}),
+                                                           **(existing_page.get("_email_context") or {})}
                 elif len(pages) < MAX_PAGES:
                     pages.append(page)
                     rendered_by_url[key] = page
-            candidates = _email_candidates(pages)
+            candidates = _email_candidates(pages, result["final_url"], site_hint)
         result["rendering_error"] = render_error
     result["email_candidates"] = candidates
     result["javascript_rendered"] = bool(result["javascript_rendered"])
@@ -448,11 +473,14 @@ def fetch_site(raw_url, session=None):
     emails, phones = [], []
     for p in pages:
         emails += clean_emails(p.pop("_emails"))
+        p.pop("_email_context", None)
         phones += p.pop("_phones")
         p.pop("_links", None)
         p.pop("_js_likely", None)
     result["pages"] = pages
-    result["emails"] = [item["email"] for item in candidates[:10]] or list(dict.fromkeys(emails))[:10]
+    # Best first; excluded addresses (no-reply, platform, agency credit) are not offered.
+    result["emails"] = ([item["email"] for item in candidates if item.get("tier") != "excluded"][:10]
+                        if candidates else list(dict.fromkeys(emails))[:10])
     result["phones"] = list(dict.fromkeys(phones))[:5]
     result["site_name"] = first["site_name"] or re.split(r"\s[|\-–—:]\s", first["title"])[0].strip()
     result["text_chars"] = sum(len(p["text"]) for p in pages)
