@@ -17,6 +17,7 @@ import { Alert, Badge, Button, Card, cx, Metric, PageHeader, Stepper, Toggle } f
 import { useToast } from "@/components/toast";
 import { useAppState, useJob } from "@/lib/app-state";
 import { api, ApiError } from "@/lib/api";
+import { readCampaignSession, updateCampaignSession } from "@/lib/campaign-session";
 import type { Draft, DraftStatus, GenerateResult, Lead, Proposal, RecipientType, SenderAccount } from "@/lib/types";
 
 const MAX_GENERATE = 100;
@@ -70,7 +71,13 @@ export default function CampaignSetupView({
   const sendable = useMemo(() => leads.filter(isSendable), [leads]);
   const noEmail = useMemo(() => leads.filter((l) => !isSendable(l)), [leads]);
 
-  const [phase, setPhase] = useState<"setup" | "emails">("setup");
+  // State saved for this setup session survives a page refresh (AUD-02 B7).
+  const [restored] = useState(() => {
+    const saved = readCampaignSession();
+    const same = !!saved && !!initialLeadIds?.length && initialLeadIds.every((id) => saved.lead_ids.includes(Number(id)));
+    return same ? saved : null;
+  });
+  const [phase, setPhase] = useState<"setup" | "emails">(restored?.phase === "emails" ? "emails" : "setup");
   const [accounts, setAccounts] = useState<SenderAccount[]>([]);
   const [proposals, setProposals] = useState<Proposal[]>([]);
   const [recipientTypes, setRecipientTypes] = useState<RecipientType[]>([]);
@@ -94,10 +101,10 @@ export default function CampaignSetupView({
   }));
   const [genError, setGenError] = useState<string | null>(null);
   const [generating, setGenerating] = useState(false);
-  const [campaignId, setCampaignId] = useState<string | null>(null);
+  const [campaignId, setCampaignId] = useState<string | null>(restored?.campaign_id ?? null);
   // The campaign the next "write emails" run adds to (retry / more recipients),
   // so one setup session never splits its leads across several campaigns.
-  const [targetCampaign, setTargetCampaign] = useState<{ id: string; name: string } | null>(null);
+  const [targetCampaign, setTargetCampaign] = useState<{ id: string; name: string } | null>(restored?.campaign ?? null);
   const [createdIds, setCreatedIds] = useState<number[]>([]);
   // Leads we asked to write for. Needed when generation skips every lead
   // because an open draft already exists: there is no new campaign id then,
@@ -107,7 +114,7 @@ export default function CampaignSetupView({
   const [drafts, setDrafts] = useState<Draft[]>([]);
   const [draftsLoading, setDraftsLoading] = useState(false);
   const [draftsError, setDraftsError] = useState<string | null>(null);
-  const [tab, setTab] = useState<DraftStatus>("APPROVED");
+  const [tab, setTab] = useState<DraftStatus>(restored?.tab ?? "APPROVED");
   const [editorId, setEditorId] = useState<number | null>(null);
   const [bulkMsg, setBulkMsg] = useState<{ tone: "success" | "warning"; text: string } | null>(null);
   const [approving, setApproving] = useState(false);
@@ -119,7 +126,12 @@ export default function CampaignSetupView({
 
   // Only react to the generation job this view started, never to a finished
   // job left behind by the standalone Campaigns page.
-  const myJobId = useRef<string | null>(null);
+  // After a refresh, the draft job this setup session started is still ours.
+  const myJobId = useRef<string | null>(restored?.job_id ?? null);
+
+  useEffect(() => {
+    updateCampaignSession({ campaign_id: campaignId, campaign: targetCampaign, phase, tab });
+  }, [campaignId, targetCampaign, phase, tab]);
 
   const loadRefs = useCallback(async () => {
     try {
@@ -149,6 +161,9 @@ export default function CampaignSetupView({
         if (cancelled) return;
         if (j.status === "running" || j.status === "queued") {
           if (kind === "drafts") myJobId.current = id;
+        } else if (kind === "drafts" && id === myJobId.current) {
+          // Finished while the page was reloading: keep it so its result
+          // (campaign, drafts, or the campaign of a failed run) is applied once.
         } else {
           setJobId(kind, undefined);
         }
@@ -191,7 +206,8 @@ export default function CampaignSetupView({
   // open that draft instead of showing an empty setup form. Only once, and only
   // when this view has not written emails itself, so the user can still go back
   // to the setup step afterwards.
-  const autoOpenedDraft = useRef(false);
+  // A restored setup session already knows its own phase: never auto-jump.
+  const autoOpenedDraft = useRef(!!restored);
   const generatedHere = useRef(false);
   useEffect(() => {
     if (autoOpenedDraft.current) return;
@@ -214,6 +230,7 @@ export default function CampaignSetupView({
     jobIds.drafts,
     (j) => {
       if (j.id !== myJobId.current) return;
+      updateCampaignSession({ job_id: null });
       if (j.status === "failed") {
         // The job publishes its campaign as soon as it exists; a retry adds to it.
         const published = j.partial as unknown as { campaign_id?: string; campaign_name?: string } | null | undefined;
@@ -247,6 +264,17 @@ export default function CampaignSetupView({
     },
     () => setJobId("drafts", undefined),
   );
+
+  // Save the campaign as soon as the running job publishes it, so a refresh (or a
+  // backend restart that loses the in-memory job) can still retry into it.
+  const publishedCampaign = genJob.job?.id === myJobId.current
+    ? (genJob.job?.partial as unknown as { campaign_id?: string; campaign_name?: string } | null | undefined)
+    : null;
+  useEffect(() => {
+    if (publishedCampaign?.campaign_id && targetCampaign?.id !== publishedCampaign.campaign_id) {
+      setTargetCampaign({ id: publishedCampaign.campaign_id, name: publishedCampaign.campaign_name || publishedCampaign.campaign_id });
+    }
+  }, [publishedCampaign?.campaign_id, publishedCampaign?.campaign_name, targetCampaign?.id]);
 
   const sender = useDraftSender(() => {
     setSelectedReady(new Set());
@@ -286,6 +314,7 @@ export default function CampaignSetupView({
         tone: settings.tone,
       });
       myJobId.current = job.id;
+      updateCampaignSession({ job_id: job.id });
       setJobId("drafts", job.id);
       toast.success(`Draft generation started for ${ids.length} lead${ids.length === 1 ? "" : "s"}. All generated drafts require individual review.`, "Drafts queued");
     } catch (e) {

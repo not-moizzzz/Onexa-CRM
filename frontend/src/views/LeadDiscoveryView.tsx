@@ -9,6 +9,7 @@ import { canAnalyzeDirectoryLead } from "@/lib/directoryIntelligence";
 import type { Lead } from "@/lib/types";
 import { Alert, Button, Card, Field, inputCls, PageHeader } from "@/components/ui";
 import CampaignSetupView from "./CampaignSetupView";
+import { clearCampaignSession, readCampaignSession, startCampaignSession } from "@/lib/campaign-session";
 
 const SECTIONS = [
   { id: "WITH_WEBSITE_EMAIL", label: "Businesses With Websites", desc: "A valid website URL and email are saved; reachability is checked separately." },
@@ -114,36 +115,56 @@ export default function LeadDiscoveryView() {
   useEffect(() => { setSelected([]); }, [section, query]);
 
   useEffect(() => {
-    if (pendingCampaignHandled.current || new URLSearchParams(window.location.search).get("campaignSetup") !== "1") return;
+    if (pendingCampaignHandled.current) return;
     pendingCampaignHandled.current = true;
-    const raw = sessionStorage.getItem(PENDING_CAMPAIGN_KEY);
-    sessionStorage.removeItem(PENDING_CAMPAIGN_KEY);
-    router.replace("/discovery", { scroll: false });
-    if (!raw) {
-      setError("Campaign setup could not load the selected businesses. Return to Google leads and select them again.");
-      return;
+    const fromHandoff = new URLSearchParams(window.location.search).get("campaignSetup") === "1";
+    let ids: number[] = [];
+    let criteria: { keyword?: string; state?: string; county?: string } | null | undefined;
+    if (fromHandoff) {
+      const raw = sessionStorage.getItem(PENDING_CAMPAIGN_KEY);
+      sessionStorage.removeItem(PENDING_CAMPAIGN_KEY);
+      router.replace("/discovery", { scroll: false });
+      if (!raw) {
+        setError("Campaign setup could not load the selected businesses. Return to Google leads and select them again.");
+        return;
+      }
+      try {
+        const pending = JSON.parse(raw) as { lead_ids?: number[]; search_criteria?: { keyword?: string; state?: string; county?: string } };
+        ids = Array.isArray(pending.lead_ids) ? pending.lead_ids.filter((id) => Number.isFinite(Number(id))).map(Number) : [];
+        criteria = pending.search_criteria;
+        if (!ids.length) throw new Error("No selected businesses were included.");
+      } catch (e) {
+        setError(e instanceof Error ? e.message : String(e));
+        return;
+      }
+    } else {
+      // A page refresh during Campaign Setup: reopen it for the same businesses.
+      const saved = readCampaignSession();
+      if (!saved) return;
+      ids = saved.lead_ids;
+      criteria = saved.search_criteria;
     }
-    try {
-      const pending = JSON.parse(raw) as { lead_ids?: number[]; search_criteria?: { keyword?: string; state?: string; county?: string } };
-      const ids = Array.isArray(pending.lead_ids) ? pending.lead_ids.filter((id) => Number.isFinite(Number(id))).map(Number) : [];
-      if (!ids.length) throw new Error("No selected businesses were included.");
-      setBusy(true);
-      void api.validateDiscoveryCampaignSelection(ids).then((selection) => {
-        if (selection.rejected.length) {
-          setError(selection.rejected.map((item) => `${item.business_name}: ${item.reason}`).join(" "));
-          return;
-        }
-        if (!selection.leads.length) return;
-        setCampaignLeads(selection.leads);
-        setCampaignLeadIds(selection.leads.map((lead) => Number(lead.id)));
-        setCampaignSearchCriteria(pending.search_criteria || selection.search_criteria || null);
-        setCampaignStep(true);
-      }).catch((e) => {
-        setError(e instanceof ApiError ? e.message : String(e));
-      }).finally(() => setBusy(false));
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-    }
+    setBusy(true);
+    void api.validateDiscoveryCampaignSelection(ids).then((selection) => {
+      if (selection.rejected.length) {
+        if (!fromHandoff) clearCampaignSession();
+        setError(selection.rejected.map((item) => `${item.business_name}: ${item.reason}`).join(" "));
+        return;
+      }
+      if (!selection.leads.length) {
+        if (!fromHandoff) clearCampaignSession();
+        return;
+      }
+      const leadIds = selection.leads.map((lead) => Number(lead.id));
+      const searchCriteria = criteria || selection.search_criteria || null;
+      if (fromHandoff) startCampaignSession(leadIds, searchCriteria);
+      setCampaignLeads(selection.leads);
+      setCampaignLeadIds(leadIds);
+      setCampaignSearchCriteria(searchCriteria);
+      setCampaignStep(true);
+    }).catch((e) => {
+      setError(e instanceof ApiError ? e.message : String(e));
+    }).finally(() => setBusy(false));
   }, [router]);
 
   const draftsByLead = useMemo(() => new Map(drafts.map((draft) => [Number(draft.lead_id), draft])), [drafts]);
@@ -254,6 +275,7 @@ export default function LeadDiscoveryView() {
       setCampaignLeads(selection.leads);
       setCampaignLeadIds(selection.leads.map((lead) => Number(lead.id)));
       setCampaignSearchCriteria(selection.search_criteria || null);
+      startCampaignSession(selection.leads.map((lead) => Number(lead.id)), selection.search_criteria || null);
       setCampaignStep(true);
     } catch (e) {
       setError(e instanceof ApiError ? e.message : String(e));
@@ -268,7 +290,7 @@ export default function LeadDiscoveryView() {
       leads={campaignLeads}
       initialLeadIds={campaignLeadIds}
       searchCriteria={campaignSearchCriteria}
-      onBack={() => { setCampaignStep(false); router.replace("/discovery", { scroll: false }); }}
+      onBack={() => { clearCampaignSession(); setCampaignStep(false); router.replace("/discovery", { scroll: false }); }}
     />;
   }
 
