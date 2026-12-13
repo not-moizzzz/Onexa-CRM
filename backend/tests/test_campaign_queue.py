@@ -233,6 +233,52 @@ class CampaignQueueTests(unittest.TestCase):
         self.assertIn(done["id"], [c["id"] for c in everything["campaigns"]])
         self.assertEqual(everything["totals"]["campaigns"], len(everything["campaigns"]))
 
+    # --- AUD-02 B2: a typed campaign name is not replaced by search criteria ---
+
+    def _generate_named(self, campaign_name, search_criteria, tag):
+        import outreach
+        from database.db import get_all, upsert_leads
+        from models.lead import normalize
+
+        email = f"info@{tag}-b2.example.org"
+        upsert_leads([normalize({"business_name": f"{tag} Co", "email": email, "email_status": "VALID",
+                                 "city": "Austin", "state": "Texas", "industry": "Plumbing"}, "test")])
+        lead = next(row for row in get_all() if row["email"] == email)
+        with patch.object(outreach, "build_content", lambda *a, **k: ("Subject", "Body", "template", None)), \
+             patch.object(outreach, "_ai_client", lambda factory: None), \
+             patch.object(outreach.accounts, "default_account_id", lambda: None):
+            result = outreach.generate_drafts([lead["id"]], None, None, campaign_name=campaign_name,
+                                              search_criteria=search_criteria, channel="DISCOVERY")
+        self.assertEqual(result["created_count"], 1, result)
+        return result
+
+    CRITERIA = {"keyword": "plumber", "state": "Texas", "county": "Travis"}
+
+    def test_b2_typed_campaign_name_wins_over_search_criteria(self):
+        result = self._generate_named("My Spring Campaign", self.CRITERIA, "typed")
+        self.assertEqual(result["campaign_name"], "My Spring Campaign")
+        self.assertEqual(odb.get_campaign(result["campaign_id"])["name"], "My Spring Campaign")
+        queue_row = next(c for c in odb.campaign_queue_overview() if c["id"] == result["campaign_id"])
+        self.assertEqual(queue_row["name"], "My Spring Campaign")
+
+    def test_b2_typed_campaign_name_is_trimmed(self):
+        result = self._generate_named("  Spaced Name  ", self.CRITERIA, "trimmed")
+        self.assertEqual(odb.get_campaign(result["campaign_id"])["name"], "Spaced Name")
+
+    def test_b2_blank_name_falls_back_to_search_criteria(self):
+        for tag, blank in (("empty", ""), ("spaces", "   "), ("none", None)):
+            result = self._generate_named(blank, self.CRITERIA, tag)
+            self.assertEqual(odb.get_campaign(result["campaign_id"])["name"], "plumber / Texas / Travis", tag)
+
+    def test_b2_blank_name_without_criteria_uses_dated_default(self):
+        result = self._generate_named("", None, "default")
+        self.assertTrue(odb.get_campaign(result["campaign_id"])["name"].startswith("Matched proposal per lead - "))
+
+    def test_b2_prefilled_criteria_label_is_unchanged(self):
+        # The setup form prefills "keyword / state / county"; sending it untouched keeps today's name.
+        result = self._generate_named("plumber / Texas / Travis", self.CRITERIA, "prefilled")
+        self.assertEqual(odb.get_campaign(result["campaign_id"])["name"], "plumber / Texas / Travis")
+
     def test_website_batch_persistence_keeps_urls_and_source_associations(self):
         batch = odb.create_website_batch(
             "website-test-batch", ["https://one.example", "https://two.example"],

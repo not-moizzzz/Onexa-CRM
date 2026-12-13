@@ -325,7 +325,9 @@ def generate_drafts(lead_ids, sender_account_id=None, recipient_type=None,
         if campaign is None:
             label = forced_proposal.get("category") if forced_proposal else "Matched proposal per lead"
             campaign = odb.create_campaign(
-                campaign_name_from_criteria(search_criteria) or str(campaign_name or "").strip() or f"{label} - {now_iso()[:10]}", "bulk",
+                # A name the user typed wins; search criteria only fill a blank name
+                # (same rule as campaign_prepare and create_campaign_execution).
+                str(campaign_name or "").strip() or campaign_name_from_criteria(search_criteria) or f"{label} - {now_iso()[:10]}", "bulk",
                 str(proposal_id) if forced_proposal else "", forced_proposal.get("category", "") if forced_proposal else "")
             log(f"Campaign {campaign['id']}: {campaign['name']}")
         claim = odb.claim_draft_generation(lead["id"], campaign["id"])
